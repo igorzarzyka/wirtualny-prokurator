@@ -1,0 +1,6 @@
+{
+  "name": "Praca inżynierska demo",
+  "description": "A prototype for an engineering thesis project: Real-time LLM-driven interrogation of 4 suspects with live graph and timeline visualization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
