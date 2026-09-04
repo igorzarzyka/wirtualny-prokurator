@@ -1,0 +1,629 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import CytoscapeComponent from 'react-cytoscapejs';
+import { Core, ElementDefinition, StylesheetJson } from 'cytoscape';
+import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
+import { TestimonyNode, TestimonyLink, CaseData } from '../../types';
+import { EmptyStateOverlay } from '../common/EmptyStateOverlay';
+
+interface Props {
+  nodes: TestimonyNode[];
+  links: TestimonyLink[];
+  focusedNodeId?: string | null;
+  caseData: CaseData;
+  activeSuspectName?: string;
+  /** Wywoływane przy najechaniu/zjechaniu z węzła — App podświetla powiązane elementy osi czasu. */
+  onNodeHover?: (nodeId: string | null) => void;
+}
+
+const SUSPECT_HEX: Record<string, string> = {
+  amber: '#f59e0b',
+  cyan: '#06b6d4',
+  rose: '#f43f5e',
+  violet: '#8b5cf6',
+  emerald: '#10b981',
+};
+
+type NodeRole = 'victim' | 'suspect' | 'contradiction' | 'parsed';
+
+function roleOf(node: TestimonyNode, caseData: CaseData): NodeRole {
+  if (node.id === 'victim') return 'victim';
+  if (caseData.suspects.some((s) => s.id === node.id)) return 'suspect';
+  if (node.status === 'contradiction') return 'contradiction';
+  return 'parsed';
+}
+
+function colorFor(node: TestimonyNode, caseData: CaseData, role: NodeRole): string {
+  if (role === 'victim') return '#dc2626';
+  if (role === 'contradiction') return '#ef4444';
+  if (role === 'suspect') {
+    const s = caseData.suspects.find((sus) => sus.id === node.id);
+    return s ? SUSPECT_HEX[s.color] ?? '#94a3b8' : '#94a3b8';
+  }
+  // parsed — kolor podmiotu (jeśli wskazany).
+  const subj = node.suspects[0];
+  const subjSuspect = caseData.suspects.find((sus) => sus.id === subj);
+  return subjSuspect ? SUSPECT_HEX[subjSuspect.color] + 'cc' : '#64748b';
+}
+
+/** Layout preset — używamy własnych pozycji obliczanych w `computePresetPositions`. */
+const presetLayout: any = { name: 'preset', fit: true, padding: 40, animate: false };
+
+/** Oblicza pozycje wszystkich węzłów w oparciu o role: ofiara u góry, podejrzany w centrum,
+ *  sprzeczności po bokach, encje z zeznań wachlarzem wokół podejrzanego. */
+function computePresetPositions(
+  nodes: TestimonyNode[],
+  caseData: CaseData,
+  width: number,
+  height: number
+): Record<string, { x: number; y: number }> {
+  const cx = width / 2;
+  const cy = height / 2;
+  // Elipsa: osobne promienie dla szerokości i wysokości — graf wykorzystuje CAŁĄ przestrzeń panelu.
+  const Rx = width * 0.4;
+  const Ry = height * 0.4;
+
+  const positions: Record<string, { x: number; y: number }> = {};
+  const isSuspect = (id: string) => caseData.suspects.some((s) => s.id === id);
+
+  const victim = nodes.find((n) => n.id === 'victim');
+  const suspect = nodes.find((n) => isSuspect(n.id));
+  const contradictions = nodes.filter((n) => n.status === 'contradiction' && n.id !== 'victim' && !isSuspect(n.id));
+  const parsed = nodes.filter(
+    (n) => n.id !== 'victim' && !isSuspect(n.id) && n.status !== 'contradiction'
+  );
+
+  // Ofiara u góry środek.
+  if (victim) positions[victim.id] = { x: cx, y: cy - Ry * 0.9 };
+  // Podejrzany w centrum-dole — visual focus.
+  if (suspect) positions[suspect.id] = { x: cx, y: cy + Ry * 0.1 };
+
+  // Sprzeczności — szeroki łuk po lewej stronie; przy >4 druga warstwa dalej od środka.
+  const cCount = contradictions.length;
+  contradictions.forEach((n, i) => {
+    const layer = Math.floor(i / 4);
+    const idxInLayer = i % 4;
+    const perLayer = Math.min(cCount - layer * 4, 4);
+    const t = perLayer > 1 ? idxInLayer / (perLayer - 1) : 0.5;
+    // Łuk 1.2 rad po lewej stronie (od góry-lewo do dołu-lewo).
+    const angle = Math.PI * 0.75 + t * 1.2;
+    const scale = 0.85 + layer * 0.3;
+    positions[n.id] = {
+      x: cx + Math.cos(angle) * Rx * scale,
+      // 0.75 zamiast 0.5 — mniej spłaszczony klaster, etykiety rombów się nie nakładają.
+      y: cy + Math.sin(angle) * Ry * 0.75 * scale,
+    };
+  });
+
+  // Encje z zeznań — wachlarz otaczający podejrzanego, rozciągnięty na pełną szerokość.
+  const pCount = parsed.length;
+  parsed.forEach((n, i) => {
+    if (pCount === 1) {
+      // Pojedyncza encja — po prawej stronie środka.
+      positions[n.id] = { x: cx + Rx * 0.9, y: cy + Ry * 0.1 };
+      return;
+    }
+    // Rozkładamy w łuku 279° od lewo-dołu przez dół do prawo-dołu (unikamy góry gdzie jest ofiara).
+    const startAngle = Math.PI * 0.6; // ~108° (lewo-dół)
+    const totalAngle = Math.PI * 1.55; // ~279°
+    const t = i / (pCount - 1);
+    const angle = startAngle + t * totalAngle;
+    positions[n.id] = {
+      x: cx + Math.cos(angle) * Rx,
+      y: cy + Ry * 0.1 + Math.sin(angle) * Ry * 0.8,
+    };
+  });
+
+  // Fallback dla wszystkiego innego — po prawej ofiary.
+  nodes.forEach((n) => {
+    if (positions[n.id]) return;
+    positions[n.id] = { x: cx + Rx * 0.5, y: cy };
+  });
+
+  resolveCollisions(positions, nodes, caseData);
+  return positions;
+}
+
+/** Deterministyczny post-pass rozpychający kolizje węzłów.
+ *  Elipsa kolizji musi pomieścić ETYKIETĘ: wrapowana etykieta ma do 170px szerokości
+ *  i renderuje się pod węzłem, stąd półosie 150/84px.
+ *  Kotwice (ofiara, aktywny podejrzany) są nieruchome — cały push idzie w ruchomy węzeł. */
+function resolveCollisions(
+  positions: Record<string, { x: number; y: number }>,
+  nodes: TestimonyNode[],
+  caseData: CaseData
+) {
+  const RX = 150;
+  const RY = 84;
+  const isAnchor = (id: string) => id === 'victim' || caseData.suspects.some((s) => s.id === id);
+  const ids = nodes.map((n) => n.id).filter((id) => positions[id]);
+
+  for (let iter = 0; iter < 40; iter++) {
+    let moved = false;
+    for (let i = 0; i < ids.length; i++) {
+      for (let j = i + 1; j < ids.length; j++) {
+        const a = positions[ids[i]];
+        const b = positions[ids[j]];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        // Węzły dokładnie w tym samym punkcie — sztuczne przesunięcie żeby dało się rozepchnąć.
+        if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) {
+          dx = (i % 2 === 0 ? 1 : -1) * 5;
+          dy = (j % 2 === 0 ? 1 : -1) * 5;
+        }
+        const d = Math.sqrt((dx / RX) ** 2 + (dy / RY) ** 2);
+        if (d >= 1) continue;
+        const aFixed = isAnchor(ids[i]);
+        const bFixed = isAnchor(ids[j]);
+        if (aFixed && bFixed) continue;
+        const push = (1 - d) / 2;
+        const px = dx * push;
+        const py = dy * push * 0.9;
+        if (aFixed) {
+          b.x += px * 2;
+          b.y += py * 2;
+        } else if (bFixed) {
+          a.x -= px * 2;
+          a.y -= py * 2;
+        } else {
+          a.x -= px;
+          a.y -= py;
+          b.x += px;
+          b.y += py;
+        }
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+}
+
+const stylesheet: StylesheetJson = [
+  {
+    selector: 'node',
+    style: {
+      'background-color': 'data(bg)',
+      label: 'data(label)',
+      color: '#f1f5f9',
+      'font-size': 12,
+      'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace',
+      'font-weight': 600,
+      'text-outline-color': '#020617',
+      'text-outline-width': 3,
+      'text-valign': 'bottom',
+      'text-margin-y': 6,
+      'border-width': 2,
+      'border-color': '#020617',
+      'text-wrap': 'wrap',
+      // 150px = pozioma półoś elipsy kolizji (RX w resolveCollisions) — etykiety
+      // sąsiadujących węzłów fizycznie nie mogą się nałożyć w poziomie.
+      'text-max-width': '150px',
+      'transition-property': 'opacity, border-color, border-width',
+      'transition-duration': 200,
+    } as any,
+  },
+  {
+    selector: 'node[role = "victim"]',
+    style: {
+      width: 56,
+      height: 56,
+      'border-color': '#fecaca',
+      'border-width': 3,
+      'font-size': 14,
+      'font-weight': 700,
+      'z-index': 10,
+    } as any,
+  },
+  {
+    selector: 'node[role = "suspect"]',
+    style: {
+      width: 48,
+      height: 48,
+      'border-color': '#f8fafc',
+      'font-size': 13,
+      'font-weight': 700,
+      'z-index': 9,
+    } as any,
+  },
+  {
+    selector: 'node[role = "contradiction"]',
+    style: {
+      width: 36,
+      height: 36,
+      shape: 'diamond',
+      'border-color': '#fecaca',
+      'border-style': 'dashed',
+      'border-width': 2,
+      'font-size': 12,
+      'z-index': 8,
+    } as any,
+  },
+  {
+    selector: 'node[role = "parsed"]',
+    style: {
+      width: 30,
+      height: 30,
+      'font-size': 12,
+    } as any,
+  },
+  {
+    selector: 'edge',
+    style: {
+      width: 1.6,
+      'line-color': 'data(color)',
+      'curve-style': 'straight',
+      'target-arrow-color': 'data(color)',
+      opacity: 0.75,
+      'transition-property': 'opacity, width',
+      'transition-duration': 200,
+    } as any,
+  },
+  {
+    selector: 'edge[etype = "contradicts"]',
+    style: {
+      width: 2.6,
+      'line-style': 'dashed',
+      'target-arrow-shape': 'triangle',
+    } as any,
+  },
+  {
+    selector: 'edge[etype = "supports"]',
+    style: {
+      width: 2,
+      'line-style': 'solid',
+    } as any,
+  },
+  {
+    selector: '.faded',
+    style: { opacity: 0.15 } as any,
+  },
+  {
+    selector: 'node.highlighted',
+    style: {
+      'border-color': '#22d3ee',
+      'border-width': 4,
+    } as any,
+  },
+  {
+    selector: 'edge.highlighted',
+    style: {
+      'line-color': '#22d3ee',
+      'target-arrow-color': '#22d3ee',
+      opacity: 1,
+      width: 3,
+    } as any,
+  },
+];
+
+function edgeColor(t: TestimonyLink['type']): string {
+  if (t === 'contradicts') return '#ef4444';
+  if (t === 'supports') return '#22c55e';
+  return '#475569';
+}
+
+export const TestimonyGraphCytoscape: React.FC<Props> = ({ nodes, links, caseData, focusedNodeId, activeSuspectName, onNodeHover }) => {
+  const cyRef = useRef<Core | null>(null);
+  const [activeNode, setActiveNode] = useState<TestimonyNode | null>(null);
+  const lastLayoutSignature = useRef('');
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  // attachEvents biega tylko raz — handlery czytają nody i callback przez refy,
+  // inaczej zamykałyby się nad wartościami z pierwszego renderu (stale closure).
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const onNodeHoverRef = useRef(onNodeHover);
+  onNodeHoverRef.current = onNodeHover;
+
+  const elements = useMemo<ElementDefinition[]>(() => {
+    const els: ElementDefinition[] = [];
+    for (const n of nodes) {
+      const role = roleOf(n, caseData);
+      els.push({
+        data: {
+          id: n.id,
+          label: n.label,
+          role,
+          type: n.type,
+          bg: colorFor(n, caseData, role),
+        },
+      });
+    }
+    for (const l of links) {
+      const s = typeof l.source === 'string' ? l.source : (l.source as any).id;
+      const t = typeof l.target === 'string' ? l.target : (l.target as any).id;
+      els.push({
+        data: {
+          id: `e-${s}-${t}-${l.type}`,
+          source: s,
+          target: t,
+          etype: l.type,
+          color: edgeColor(l.type),
+        },
+      });
+    }
+    return els;
+  }, [nodes, links, caseData]);
+
+  /** Aplikuje ręcznie obliczone pozycje preset — natychmiastowo lub z animacją. */
+  const applyPresetLayout = (cy: Core, animate: boolean) => {
+    const w = cy.width();
+    const h = cy.height();
+    if (w <= 0 || h <= 0) return;
+    const positions = computePresetPositions(nodes, caseData, w, h);
+    if (animate) {
+      cy.nodes().forEach((n: any) => {
+        const target = positions[n.id()];
+        if (!target) return;
+        n.animate({ position: target, duration: 400, easing: 'ease-in-out' });
+      });
+      setTimeout(() => smartFit(cy), 450);
+    } else {
+      cy.nodes().positions((n: any) => positions[n.id()] ?? n.position());
+      smartFit(cy);
+    }
+  };
+
+  // Ref na najświeższą wersję layoutu — ResizeObserver biega raz i nie może
+  // zamknąć się nad przestarzałym `nodes`.
+  const applyLayoutRef = useRef(applyPresetLayout);
+  applyLayoutRef.current = applyPresetLayout;
+
+  // Re-layout gdy zmieni się ZBIÓR węzłów (nie sama liczba!) — przełączenie karty
+  // podejrzanego podmienia zbiór przy tej samej liczbie, a nowe elementy bez layoutu
+  // lądowałyby wszystkie w punkcie (0,0).
+  const nodeSignature = useMemo(() => nodes.map((n) => n.id).sort().join('|'), [nodes]);
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    if (nodeSignature !== lastLayoutSignature.current) {
+      const wasInitial = lastLayoutSignature.current === '';
+      lastLayoutSignature.current = nodeSignature;
+      if (nodes.length > 0) {
+        applyPresetLayout(cy, !wasInitial);
+      }
+    }
+  }, [nodeSignature]);
+
+  // Zmiana rozmiaru kontenera → przelicz pozycje (layout skaluje się z width/height panelu).
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let raf = 0;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const observer = new ResizeObserver(() => {
+      if (timeout) clearTimeout(timeout);
+      timeout = setTimeout(() => {
+        raf = requestAnimationFrame(() => {
+          const cy = cyRef.current;
+          if (!cy) return;
+          cy.resize();
+          applyLayoutRef.current(cy, false);
+        });
+      }, 150);
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (timeout) clearTimeout(timeout);
+      cancelAnimationFrame(raf);
+    };
+  }, []);
+
+  // Focus zewnętrzny (fokus przez focusedNodeId prop).
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy || !focusedNodeId) return;
+    const node = cy.getElementById(focusedNodeId);
+    if (node && node.length > 0) {
+      cy.animate({ center: { eles: node }, zoom: 1.4, duration: 500 });
+    }
+  }, [focusedNodeId]);
+
+  const attachEvents = (cy: Core) => {
+    cy.on('mouseover', 'node', (evt) => {
+      const node = evt.target;
+      const neighborhood = node.closedNeighborhood();
+      cy.elements().addClass('faded');
+      neighborhood.removeClass('faded').addClass('highlighted');
+      node.removeClass('faded');
+      const data = node.data();
+      onNodeHoverRef.current?.(data.id);
+      const tNode = nodesRef.current.find((n) => n.id === data.id);
+      if (tNode) setActiveNode(tNode);
+    });
+    cy.on('mouseout', 'node', () => {
+      cy.elements().removeClass('faded').removeClass('highlighted');
+      onNodeHoverRef.current?.(null);
+      setActiveNode(null);
+    });
+    cy.on('tap', 'node', (evt) => {
+      const data = evt.target.data();
+      const tNode = nodesRef.current.find((n) => n.id === data.id);
+      if (tNode) setActiveNode(tNode);
+    });
+    cy.on('tap', (evt) => {
+      if (evt.target === cy) setActiveNode(null);
+    });
+    // Auto-fit po każdym zakończonym re-layoucie — czekamy klatkę żeby animacja się skończyła.
+    cy.on('layoutstop', () => {
+      requestAnimationFrame(() => smartFit(cy));
+    });
+  };
+
+  /** Fit — pozwala cytoscape swobodnie dopasować widok, tak żeby wszystkie węzły były widoczne. */
+  const smartFit = (cy: Core) => {
+    cy.fit(cy.elements(), 30);
+  };
+
+  const fitView = () => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    smartFit(cy);
+  };
+
+  const zoomIn = () => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    cy.zoom({ level: cy.zoom() * 1.3, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
+  };
+
+  const zoomOut = () => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    cy.zoom({ level: cy.zoom() / 1.3, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
+  };
+
+  // Skróty klawiaturowe: F = fit, +/- zoom, Escape = reset.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const cy = cyRef.current;
+      if (!cy) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === 'f' || e.key === 'F') {
+        fitView();
+      } else if (e.key === '+' || e.key === '=') {
+        cy.zoom({ level: cy.zoom() * 1.2, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
+      } else if (e.key === '-') {
+        cy.zoom({ level: cy.zoom() / 1.2, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
+      } else if (e.key === 'Escape') {
+        fitView();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const parsedCount = nodes.filter((n) => {
+    if (n.id === 'victim') return false;
+    return !caseData.suspects.some((s) => s.id === n.id);
+  }).length;
+
+  return (
+    <div ref={containerRef} className="w-full h-full bg-slate-950/50 rounded-lg border border-slate-800 relative overflow-hidden">
+      <div className="absolute top-3 left-4 z-20 pointer-events-none">
+        <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-widest flex items-center gap-2 font-mono">
+          <div className="w-2 h-2 rounded-full bg-cyan-500 animate-pulse shadow-[0_0_8px_rgba(6,182,212,0.6)]" />
+          Graf zeznań{activeSuspectName ? ` — ${activeSuspectName}` : ''} • {nodes.length} węzłów • {parsedCount} z zeznań
+        </h3>
+      </div>
+
+      <div className="absolute bottom-3 left-4 z-20 pointer-events-none flex flex-wrap gap-3 text-[9px] font-mono uppercase tracking-widest bg-slate-950/70 px-2 py-1 rounded">
+        <span className="flex items-center gap-1.5 text-slate-300">
+          <span className="w-2 h-2 rounded-full bg-red-600" /> Ofiara
+        </span>
+        <span className="flex items-center gap-1.5 text-slate-300">
+          <span className="w-2 h-2 rounded-full bg-amber-500" /> Podejrzany
+        </span>
+        <span className="flex items-center gap-1.5 text-slate-300">
+          <span className="w-2 h-2 rotate-45 bg-rose-500" /> Sprzeczność
+        </span>
+        <span className="flex items-center gap-1.5 text-slate-400">
+          <span className="w-2 h-2 rounded-full bg-slate-500" /> Encja z zeznań
+        </span>
+      </div>
+
+      {/* Przyciski sterowania: zoom in/out + dopasuj widok. */}
+      <div className="absolute top-3 right-4 z-30 flex items-center gap-1">
+        <button
+          type="button"
+          onClick={zoomOut}
+          className="bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg p-1.5 text-slate-300 hover:text-white shadow-lg transition-all"
+          title="Oddal (−)"
+        >
+          <ZoomOut className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={zoomIn}
+          className="bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg p-1.5 text-slate-300 hover:text-white shadow-lg transition-all"
+          title="Przybliż (+)"
+        >
+          <ZoomIn className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={fitView}
+          className="bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-[10px] font-mono uppercase tracking-widest text-slate-300 hover:text-white flex items-center gap-2 shadow-lg transition-all"
+          title="Dopasuj widok (F)"
+        >
+          <Maximize2 className="w-3 h-3" /> Dopasuj widok
+          <span className="text-slate-500 font-bold">F</span>
+        </button>
+      </div>
+
+      {activeNode && (() => {
+        const role = roleOf(activeNode, caseData);
+        const roleLabel: Record<NodeRole, string> = {
+          victim: 'Ofiara',
+          suspect: 'Podejrzany',
+          contradiction: 'Sprzeczność',
+          parsed: 'Wątek z zeznania',
+        };
+        const typeLabel: Record<string, string> = {
+          event: 'zdarzenie',
+          person: 'osoba',
+          location: 'miejsce',
+          evidence: 'dowód',
+        };
+        const relatedSuspects = activeNode.suspects
+          .map((sid) => caseData.suspects.find((s) => s.id === sid))
+          .filter((s): s is (typeof caseData.suspects)[number] => Boolean(s));
+
+        return (
+          <div className="absolute top-14 right-4 z-20 max-w-sm bg-slate-900/95 border border-slate-700 rounded-lg px-3 py-2.5 shadow-xl pointer-events-none">
+            <p className="text-[9px] font-mono uppercase tracking-widest text-cyan-400 mb-1">
+              {roleLabel[role]} · {typeLabel[activeNode.type] ?? activeNode.type}
+            </p>
+            <p className="text-[13px] text-slate-100 font-bold leading-snug mb-1.5">{activeNode.label}</p>
+            {role === 'parsed' && relatedSuspects.length > 0 && (
+              <p className="text-[10px] text-slate-400 mb-0.5">
+                Wspomniane w zeznaniach:{' '}
+                {relatedSuspects.map((s, i) => (
+                  <span key={s.id}>
+                    <span
+                      className="font-bold"
+                      style={{ color: (SUSPECT_HEX[s.color] ?? '#94a3b8') }}
+                    >
+                      {s.fullName.split(/\s+/).slice(-1)[0]}
+                    </span>
+                    {i < relatedSuspects.length - 1 ? ', ' : ''}
+                  </span>
+                ))}
+              </p>
+            )}
+            {role === 'contradiction' && (
+              <p className="text-[10px] text-rose-400/90 font-mono">Wykryta w konfrontacji dowodu</p>
+            )}
+            {role === 'suspect' && (
+              <p className="text-[10px] text-slate-400">
+                Aktywny świadek grafu — centrum sieci wątków.
+              </p>
+            )}
+            {role === 'victim' && (
+              <p className="text-[10px] text-slate-400">
+                Ofiara sprawy — wszystkie wątki prowadzą do niej.
+              </p>
+            )}
+          </div>
+        );
+      })()}
+
+      {nodes.length === 0 ? (
+        <EmptyStateOverlay>Oczekiwanie na zeznania…</EmptyStateOverlay>
+      ) : (
+        <CytoscapeComponent
+          elements={elements}
+          style={{ width: '100%', height: '100%', background: 'transparent' }}
+          stylesheet={stylesheet}
+          layout={presetLayout}
+          cy={(cy) => {
+            if (cyRef.current === cy) return;
+            cyRef.current = cy;
+            attachEvents(cy);
+          }}
+          wheelSensitivity={0.2}
+          minZoom={0.2}
+          maxZoom={4}
+        />
+      )}
+    </div>
+  );
+};

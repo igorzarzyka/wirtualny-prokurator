@@ -1,10 +1,35 @@
 import { CaseData } from '../types';
 
-export const CASE_DATA: CaseData = {
+export const CASE_DATA_OLIMPIA: CaseData = {
   caseTitle: 'Sprawa Olimpia',
   caseCode: 'KR/2025/0315/HOMO',
-  synopsis: `Noc z soboty na niedzielę, 15/16 marca 2025, godz. 23:47. Wiktor Nowak (42 l.), właściciel restauracji "La Bella" przy ul. Różanej 11 w Krakowie, znaleziony martwy przez sprzątaczkę poranną o godz. 1:00. Przyczyna zgonu: tępe uderzenie w tył głowy szklaną popielniczką marki Murano. Okno zgonu wyznaczone przez sekcję zwłok: 22:30–00:30. Brak śladów włamania — sprawca miał klucze lub wszedł przez otwarte wejście boczne.`,
+  synopsis: `Noc z soboty na niedzielę, 15/16 marca 2025, godz. 23:47. Wiktor Nowak (42 l.), właściciel restauracji "La Bella" przy ul. Różanej 11 w Krakowie, znaleziony martwy przez sprzątaczkę o godz. 1:00. Przyczyna zgonu: tępe uderzenie w tył głowy szklaną popielniczką marki Murano. Okno zgonu wyznaczone przez sekcję zwłok: 22:30–00:30. Brak śladów włamania — sprawca miał klucze lub wszedł przez otwarte wejście boczne.`,
   crimeDate: '2025-03-15',
+  victim: {
+    fullName: 'Wiktor Nowak',
+    role: 'właściciel restauracji La Bella przy ul. Różanej 11 w Krakowie',
+    deathTime: '22:30–00:30',
+  },
+
+  timelineConfig: {
+    startHour: 19,
+    endHour: 1,
+    displayDate: '15.03.2025',
+    crimeWindow: { start: '22:30', end: '00:30' },
+  },
+
+  mapConfig: {
+    center: { lat: 50.0565, lng: 19.938 },
+    zoom: 13,
+  },
+
+  knownLocations: {
+    'Restauracja La Bella': { lat: 50.0552, lng: 19.9385, address: 'ul. Różana 11, Kraków' },
+    'Żabka ul. Różana': { lat: 50.0554, lng: 19.9389, address: 'ul. Różana 11b, Kraków' },
+    'Bar Neon': { lat: 50.0613, lng: 19.9375, address: 'ul. Szewska, Kraków' },
+    'Podchorążych (Tomasz)': { lat: 50.0577, lng: 19.9250, address: 'ul. Podchorążych, Kraków' },
+    'Mieszkanie Artura': { lat: 50.048, lng: 19.940, address: 'ul. Krakowska 17, Kraków-Kazimierz' },
+  },
 
   suspects: [
     {
@@ -13,9 +38,9 @@ export const CASE_DATA: CaseData = {
       role: 'Żona ofiary',
       color: 'amber',
       gender: 'F',
-      truthful: true,
+      scenarioTruthful: true,
       publicProfile: 'Była nauczycielka, 38 lat. Mężatka z Wiktorem od 15 lat. Wiedziała o romansie z Marią (kelnerką) — wybaczyła mu dwa tygodnie przed zbrodnią. Twierdziła że tego wieczoru była na wieczorze panieńskim.',
-      privateNotes: `Joanna mówi prawdę w 100%. Alibi żelazne: bar "Neon" ul. Szewska 19:30-23:30 (monitoring + 11 świadków), taksówka Bolt do domu paragon 23:41, policja zadzwoniła o 01:15.
+      scenarioNotes: `Joanna mówi prawdę w 100%. Alibi żelazne: bar "Neon" ul. Szewska 19:30-23:30 (monitoring + 11 świadków), taksówka Bolt do domu paragon 23:41, policja zadzwoniła o 01:15.
 Ważne informacje, które ujawni gdy zostanie o to zapytana:
 - W piątek słyszała kłótnię Wiktora z Arturem przez telefon: "Nie obchodzi mnie co mówi inwestor, to moja firma!"
 - Wiktor był tego wieczoru spokojny, mówił że "to się w końcu rozwiąże"
@@ -29,9 +54,9 @@ Można ją naciskać o romans (reaguje emocjonalnie ale utrzyma alibi).`,
       role: 'Szef kuchni restauracji',
       color: 'cyan',
       gender: 'M',
-      truthful: true,
+      scenarioTruthful: true,
       publicProfile: 'Szef kuchni, 45 lat, 8 lat w "La Bella". Miał napięte relacje z Wiktorem przez ostatni rok (obcięta premia). Dwa tygodnie temu Wiktor umorzył mu pożyczkę 15 000 PLN. Twierdzi że wyszedł z restauracji ok. 22:45.',
-      privateNotes: `Tomasz mówi prawdę. Alibi mocne: paragon Żabka ul. Różana 11b godz. 23:02 (piwo i papierosy), sąsiad widział go wchodzącego do mieszkania na ul. Podchorążych ~23:20.
+      scenarioNotes: `Tomasz mówi prawdę. Alibi mocne: paragon Żabka ul. Różana 11b godz. 23:02 (piwo i papierosy), sąsiad widział go wchodzącego do mieszkania na ul. Podchorążych ~23:20.
 Kluczowe zeznania które ujawni:
 - O ~22:40 słyszał jak Wiktor mówił do telefonu: "OK, przyjedź. Mam tu dokumenty, które musisz zobaczyć."
 - Przez okno kuchenne widział o ok. 22:50 na parkingu tylnym czerwone Audi A4, numer rejestracyjny KR 7744U — to auto Artura, widział je wielokrotnie
@@ -45,9 +70,9 @@ Można go naciskać o motyw (umorzenie długu), ale powie że właśnie Wiktor b
       role: 'Wspólnik restauracji (40% udziałów)',
       color: 'rose',
       gender: 'M',
-      truthful: false,
+      scenarioTruthful: false,
       publicProfile: 'Wspólnik "La Bella" od 5 lat, 40 lat. Wcześniej prowadził upadłą firmę cateringową. Historia hazardu (dług 80k PLN spłacony rok temu). Twierdzi że od 21:00 był w domu. Temperamentny, w przeszłości kłótnie z Wiktorem.',
-      privateNotes: `Artur KŁAMIE. Jego prawdziwa historia:
+      scenarioNotes: `Artur KŁAMIE. Jego prawdziwa historia:
 CHRONOLOGIA ZBRODNI:
 - 19:32 — telefonował do Wiktora przez 4 min (twierdzi że "nie pamięta tej rozmowy")
 - 22:15 — odebrał SMS od Wiktora: "Przyjedź do restauracji. Mam dokumenty od inwestora. Musimy porozmawiać."

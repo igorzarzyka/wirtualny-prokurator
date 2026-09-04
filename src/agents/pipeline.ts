@@ -1,6 +1,6 @@
-import { Message, LLMResponse, CaseData, InterrogationPhase, CharacterBrief, FactSpec, CrossWitnessContradiction, ParseResult } from '../types';
+import { Message, LLMResponse, CaseData, InterrogationPhase, CharacterBrief, FactSpec, CrossWitnessContradiction, ParseResult, SuspectId } from '../types';
 import { runParser } from './Parser';
-import { generateProsecutorQuestion } from './Prosecutor';
+import { generateProsecutorQuestion, generateVerificationQuestion } from './Prosecutor';
 import { checkAnswerRelevance } from './InsultCheck';
 import { analyzeCrossWitness } from './CrossWitnessAnalyzer';
 
@@ -18,7 +18,7 @@ export function getCrossWitnessCache(): CrossWitnessContradiction[] {
   return crossWitnessCache;
 }
 
-export { ACTIVE_PROVIDER } from './llmClient';
+export { getSessionUsage, resetSessionUsage } from './llmClient';
 
 export type AgentStep = 'analyst' | 'strategist' | 'questioner' | 'parser';
 
@@ -53,7 +53,7 @@ function composeQuestion(addressing: string, body: string): string {
 
 interface ProsecutorAction {
   phase: InterrogationPhase;
-  targetSuspectId: 'S1' | 'S2' | 'S3';
+  targetSuspectId: SuspectId;
   questionText: string;
   citedEvidenceId?: string;
   verdict?: string;
@@ -65,16 +65,61 @@ interface ProsecutorAction {
   availableTopics?: string[];
   /** Indeks pytania weryfikacyjnego (jeśli to weryfikacja). */
   verificationIdx?: number;
+  /** Weryfikacja generowana dynamicznie przez LLM (brak skryptu). */
+  dynamicVerification?: boolean;
 }
 
-function countProsecutorQuestionsTo(messages: Message[], suspectId: string): number {
+/** Ostatni podejrzany, do którego prokurator skierował pytanie (nie licząc napomnień) —
+ *  wyprowadzone z żywego transkryptu, NIGDY z ukrytej flagi "kto jest sprawcą". Sesja nie
+ *  zna odpowiedzi z góry — kieruje uwagę tam, gdzie faktycznie skupiła się rozmowa. */
+export function lastProsecutorTargetId(messages: Message[]): SuspectId | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.sender === 'prosecutor' && !m.isAdmonition && m.suspectId) return m.suspectId as SuspectId;
+  }
+  return undefined;
+}
+
+export function countProsecutorQuestionsTo(messages: Message[], suspectId: string): number {
   // Napomnienia nie liczą się do progresji fazy.
   return messages.filter(
     (m) => m.sender === 'prosecutor' && m.suspectId === suspectId && !m.isAdmonition
   ).length;
 }
 
-function alreadyConfrontedEvidence(messages: Message[]): Set<string> {
+/** Sekwencja konfrontacji: skryptowa jeśli istnieje; inaczej budowana z dowodów —
+ *  najpierw alibi prawdomównych, potem dowody obciążające kłamcę (spójny ciąg dramaturgiczny).
+ *  Eksportowana, żeby UI (panel "Dowody Konfrontacji") pokazywał tę samą kolejność,
+ *  z której faktycznie korzysta przesłuchanie — nie surowe, często puste `caseData.confrontationSequence`. */
+export function effectiveConfrontationSequence(caseData: CaseData): string[] {
+  if (caseData.confrontationSequence && caseData.confrontationSequence.length > 0) {
+    return caseData.confrontationSequence;
+  }
+  const isVictimEvent = (e: CaseData['keyEvidence'][number]) =>
+    e.id === 'ev-ofiara' || e.label.toLowerCase().includes('ofiar');
+  const candidates = caseData.keyEvidence.filter((e) => !isVictimEvent(e) && e.suspectIds.length > 0);
+  // Czysto strukturalna heurystyka, bez znajomości winy z góry: dowody dotyczące wielu osób
+  // (wspólny kontekst, alibi) budują scenę najpierw; dowody wskazujące wąsko na jedną osobę
+  // (z natury najbardziej konfrontacyjne) zostają na koniec.
+  const broad = candidates.filter((e) => e.suspectIds.length > 1);
+  const narrow = candidates.filter((e) => e.suspectIds.length === 1);
+  return [...broad.map((e) => e.id), ...narrow.map((e) => e.id)];
+}
+
+/** Domyślna konfrontacja dla dowodu bez skryptu: target = kogo dowód wymienia, tekst z opisu.
+ *  LLM Prosecutora formułuje z tego naturalne pytanie w kontekście dotychczasowych zeznań. */
+function defaultConfrontation(
+  evidence: CaseData['keyEvidence'][number],
+  caseData: CaseData
+): { targetSuspectId: SuspectId; text: string } {
+  const target = (evidence.suspectIds[0] as SuspectId) ?? caseData.suspects[0].id;
+  return {
+    targetSuspectId: target,
+    text: `w aktach sprawy znajduje się dowód: ${evidence.label}${evidence.time ? ` (godz. ${evidence.time})` : ''}. ${evidence.description} Proszę się do tego odnieść.`,
+  };
+}
+
+export function alreadyConfrontedEvidence(messages: Message[]): Set<string> {
   // Czytamy bezpośrednio pole Message.citedEvidenceId — to deterministyczny tracker, nie tekst.
   const used = new Set<string>();
   for (const m of messages) {
@@ -86,20 +131,22 @@ function alreadyConfrontedEvidence(messages: Message[]): Set<string> {
   return used;
 }
 
-function pickProsecutorAction(messages: Message[], caseData: CaseData): ProsecutorAction {
-  const qPerSuspect: Record<string, number> = {
-    S1: countProsecutorQuestionsTo(messages, 'S1'),
-    S2: countProsecutorQuestionsTo(messages, 'S2'),
-    S3: countProsecutorQuestionsTo(messages, 'S3'),
-  };
+export function pickProsecutorAction(messages: Message[], caseData: CaseData): ProsecutorAction {
+  const allSuspectIds = caseData.suspects.map((s) => s.id);
+  const qPerSuspect: Record<string, number> = {};
+  for (const id of allSuspectIds) {
+    qPerSuspect[id] = countProsecutorQuestionsTo(messages, id);
+  }
 
   // ── Faza 1: POUCZENIE — every suspect gets one (art. 300 KPK procedural requirement) ──
-  // qPerSuspect[id] === 0 means they haven't been addressed yet, needs pouczenie first
-  const needsPouczenie = (['S1', 'S2', 'S3'] as const).find((id) => qPerSuspect[id] === 0);
+  const needsPouczenie = allSuspectIds.find((id) => qPerSuspect[id] === 0);
   if (needsPouczenie) {
     const target = caseData.suspects.find((s) => s.id === needsPouczenie)!;
     const g = genderedForms(target);
-    const body = `zgodnie z art. 300 Kodeksu Postępowania Karnego informuję o przysługujących ${g.panuPani} prawach: prawo do odmowy składania wyjaśnień, prawo do obrońcy z urzędu lub z wyboru, prawo do składania wniosków dowodowych. Proszę o swobodną wypowiedź na temat sprawy.`;
+    // Czysto formalne pouczenie — BEZ zaproszenia do pełnej wypowiedzi (to zadanie Fazy 2).
+    // Obie fazy to statyczny szablon bez LLM; gdyby pouczenie też prosiło o opowiedzenie
+    // wieczoru, świadek odpowiadałby na to samo pytanie dwukrotnie, dla każdej sprawy.
+    const body = `zgodnie z art. 300 Kodeksu Postępowania Karnego informuję o przysługujących ${g.panuPani} prawach: prawo do odmowy składania wyjaśnień, prawo do obrońcy z urzędu lub z wyboru, prawo do składania wniosków dowodowych. Proszę potwierdzić, że rozumie ${g.panPani} powyższe pouczenie.`;
     return {
       phase: 'pouczenie',
       targetSuspectId: needsPouczenie,
@@ -108,7 +155,7 @@ function pickProsecutorAction(messages: Message[], caseData: CaseData): Prosecut
   }
 
   // ── Faza 2: SWOBODNA WYPOWIEDŹ — every suspect gets one (after pouczenie, qPerSuspect[id] === 1) ──
-  const needsOpening = (['S1', 'S2', 'S3'] as const).find((id) => qPerSuspect[id] === 1);
+  const needsOpening = allSuspectIds.find((id) => qPerSuspect[id] === 1);
   if (needsOpening) {
     const target = caseData.suspects.find((s) => s.id === needsOpening)!;
     const g = genderedForms(target);
@@ -120,11 +167,16 @@ function pickProsecutorAction(messages: Message[], caseData: CaseData): Prosecut
     };
   }
 
-  // ── Faza 3: PYTANIA SZCZEGÓŁOWE — each suspect gets exactly one (after pouczenie + swobodna, qPerSuspect[id] === 2) ──
-  const needsSzczegolowe = (['S1', 'S2', 'S3'] as const).find((id) => qPerSuspect[id] === 2);
+  // ── Faza 3: PYTANIA SZCZEGÓŁOWE — każdy podejrzany dostaje jedno (po pouczeniu + swobodnej).
+  // Skrypt (szczegolowePerSuspect) ma pierwszeństwo; przy jego braku prokurator i tak generuje
+  // pytanie LLM-em z faktycznej swobodnej wypowiedzi świadka (tryb extract_from_swobodna).
+  const needsSzczegolowe = allSuspectIds.find((id) => qPerSuspect[id] === 2);
   if (needsSzczegolowe) {
     const target = caseData.suspects.find((s) => s.id === needsSzczegolowe)!;
-    const entry = caseData.szczegolowePerSuspect[needsSzczegolowe];
+    const entry = caseData.szczegolowePerSuspect[needsSzczegolowe] ?? {
+      text: 'proszę opisać szczegółowo przebieg wieczoru — konkretne miejsca, godziny oraz osoby, które mogą to potwierdzić.',
+      expectedFacts: [],
+    };
     return {
       phase: 'pytania_szczegolowe',
       targetSuspectId: needsSzczegolowe,
@@ -139,7 +191,7 @@ function pickProsecutorAction(messages: Message[], caseData: CaseData): Prosecut
   // After every 2 consecutive S3 confrontations, insert one verification question to S1/S2
   // for narrative balance (so truthful witnesses get more screen time).
   const used = alreadyConfrontedEvidence(messages);
-  const nextEvidenceId = caseData.confrontationSequence.find((id) => !used.has(id));
+  const nextEvidenceId = effectiveConfrontationSequence(caseData).find((id) => !used.has(id));
 
   // Tracking weryfikacji przez Message.verificationIdx zamiast porównywania tekstu.
   const usedVerificationIdx = new Set<number>();
@@ -148,16 +200,18 @@ function pickProsecutorAction(messages: Message[], caseData: CaseData): Prosecut
     if (typeof m.verificationIdx === 'number') usedVerificationIdx.add(m.verificationIdx);
   }
 
-  // Check if last 2 prosecutor questions in konfrontacja phase both targeted S3 (the accused)
+  // Sprawdzamy czy dwa ostatnie pytania w fazie konfrontacji były skierowane do TEJ SAMEJ osoby
+  // (kimkolwiek jest) — bez znajomości "kto jest sprawcą" z góry.
   const last2ProsecutorTargets = messages
     .filter((m) => m.sender === 'prosecutor' && !m.isAdmonition)
     .slice(-2)
     .map((m) => m.suspectId);
-  const accusedId = caseData.suspects.find((s) => !s.truthful)?.id ?? 'S3';
   const consecutiveAccusedConfrontations =
-    last2ProsecutorTargets.length === 2 && last2ProsecutorTargets.every((id) => id === accusedId);
+    last2ProsecutorTargets.length === 2 &&
+    last2ProsecutorTargets[0] === last2ProsecutorTargets[1] &&
+    last2ProsecutorTargets[0] != null;
 
-  // Try inserting a verification question if we just had 2 in a row on the accused
+  // Po dwóch konfrontacjach z tą samą osobą wstawiamy pytanie weryfikacyjne do kogoś innego.
   if (consecutiveAccusedConfrontations) {
     const nextVerification = caseData.verificationQuestions.findIndex(
       (_, idx) => !usedVerificationIdx.has(idx)
@@ -177,32 +231,63 @@ function pickProsecutorAction(messages: Message[], caseData: CaseData): Prosecut
         };
       }
     }
-  }
 
-  if (nextEvidenceId) {
-    const evidence = caseData.keyEvidence.find((e) => e.id === nextEvidenceId);
-    if (evidence?.confrontation) {
-      const target = caseData.suspects.find((s) => s.id === evidence.confrontation.targetSuspectId)!;
+    // Skryptowe weryfikacje wyczerpane/brak → prokurator generuje własne pytanie z zeznań
+    // właśnie przepytywanej osoby (ciąg A→B). Max 3 dynamiczne, tylko gdy zostały jeszcze dowody.
+    const dynamicUsed = [...usedVerificationIdx].filter((i) => i >= 1000).length;
+    const others = caseData.suspects.filter((s) => s.id !== last2ProsecutorTargets[1]);
+    if (nextVerification < 0 && dynamicUsed < 3 && others.length > 0 && nextEvidenceId) {
+      const target = others[dynamicUsed % others.length];
       return {
         phase: 'konfrontacja',
         targetSuspectId: target.id,
-        questionText: composeQuestion(buildAddressing(target), evidence.confrontation.text),
-        citedEvidenceId: nextEvidenceId,
-        expectedFacts: evidence.confrontation.expectedFacts ?? [],
-        deepeningTemplates: evidence.confrontation.deepeningTemplates,
-        availableTopics: evidence.confrontation.availableTopics,
+        questionText: composeQuestion(
+          buildAddressing(target),
+          'czy może się Pan odnieść do wersji wydarzeń przedstawianej przez pozostałych przesłuchiwanych — czy coś z Pana wiedzy ją potwierdza lub podważa?'
+        ),
+        verificationIdx: 1000 + dynamicUsed,
+        dynamicVerification: true,
+        expectedFacts: [],
       };
     }
   }
 
+  if (nextEvidenceId) {
+    const evidence = caseData.keyEvidence.find((e) => e.id === nextEvidenceId);
+    if (evidence) {
+      // Skryptowa konfrontacja gdy jest; inaczej domyślna zbudowana z opisu dowodu —
+      // LLM prokuratora sformułuje z niej naturalne pytanie w kontekście zeznań.
+      const conf = evidence.confrontation ?? defaultConfrontation(evidence, caseData);
+      const target = caseData.suspects.find((s) => s.id === conf.targetSuspectId);
+      if (target) {
+        return {
+          phase: 'konfrontacja',
+          targetSuspectId: target.id,
+          questionText: composeQuestion(buildAddressing(target), conf.text),
+          citedEvidenceId: nextEvidenceId,
+          expectedFacts: evidence.confrontation?.expectedFacts ?? [],
+          deepeningTemplates: evidence.confrontation?.deepeningTemplates,
+          availableTopics: evidence.confrontation?.availableTopics,
+        };
+      }
+    }
+  }
+
   // ── Faza 5: werdykt ──
-  // Direct to S3 (the accused) for stylistic consistency
-  const accusedTarget = caseData.suspects.find((s) => !s.truthful) ?? caseData.suspects[2];
+  // Kieruj do ostatnio przepytywanej osoby dla spójności stylistycznej — bez znajomości
+  // "kto jest sprawcą" z góry. Brak skryptowego werdyktu → placeholder; finalny tekst
+  // składa App z VerdictReasoning (LLM, wyprowadzone samodzielnie z transkryptu).
+  const accusedTarget =
+    caseData.suspects.find((s) => s.id === lastProsecutorTargetId(messages)) ??
+    caseData.suspects[caseData.suspects.length - 1];
+  const verdictText =
+    caseData.verdictTemplate?.trim() ||
+    'Przesłuchanie zakończone. Prokurator formułuje akt oskarżenia na podstawie zgromadzonego materiału dowodowego…';
   return {
     phase: 'werdykt',
     targetSuspectId: accusedTarget.id,
-    questionText: caseData.verdictTemplate,
-    verdict: caseData.verdictTemplate,
+    questionText: verdictText,
+    verdict: verdictText,
   };
 }
 
@@ -215,11 +300,13 @@ export async function runInterrogationPipeline(
   _confrontedContradictions: string[],
   onStep?: (step: AgentStep) => void
 ): Promise<LLMResponse> {
+  // Ostatnie pytanie prokuratora — kontekst dla InsultCheck i Parsera (rozwiązywanie odniesień).
+  const lastProsecutorMsg = [...messages].reverse().find((m) => m.sender === 'prosecutor');
+  const lastQ = lastProsecutorMsg?.text ?? '';
+
   // Najpierw sprawdzamy czy odpowiedź świadka jest rzeczowa. Jeśli nie, prokurator napomina
   // i powtarza pytanie zamiast iść dalej.
   if (newAnswer) {
-    const lastProsecutorMsg = [...messages].reverse().find((m) => m.sender === 'prosecutor');
-    const lastQ = lastProsecutorMsg?.text ?? '';
     try {
       const relevance = await checkAnswerRelevance(newAnswer.text, lastQ);
       if (relevance.category !== 'serious') {
@@ -234,7 +321,7 @@ export async function runInterrogationPipeline(
         const admonitionText = `${lead} Przypominam o treści art. 175 Kodeksu Postępowania Karnego — świadek ma obowiązek mówić prawdę i odpowiadać rzeczowo. Powtarzam pytanie: ${lastQ.replace(/^[^,]+,\s*/, '').trim()}`;
         return {
           nextQuestion: admonitionText,
-          targetSuspectId: newAnswer.suspectId as 'S1' | 'S2' | 'S3',
+          targetSuspectId: newAnswer.suspectId as SuspectId,
           extractedEntities: [],
           detectedContradiction: null,
           verdict: null,
@@ -247,16 +334,16 @@ export async function runInterrogationPipeline(
     }
   }
 
-  // Pick prosecutor action deterministically (instant — no LLM call)
+  // Maszyna stanów wybiera akcję prokuratora — deterministycznie, bez wywołania LLM.
   onStep?.('strategist');
   const action = pickProsecutorAction(messages, caseData);
 
-  // Parser runs on the new answer if there is one — extracts entities for graph/timeline
+  // Parser analizuje nową odpowiedź świadka i wyciąga z niej encje na potrzeby grafu i osi czasu.
   let parseResult: ParseResult = { extractedEntities: [], detectedContradiction: null };
   if (newAnswer) {
     onStep?.('parser');
     try {
-      parseResult = await runParser(newAnswer.text, newAnswer.suspectId, caseData);
+      parseResult = await runParser(newAnswer.text, newAnswer.suspectId, caseData, lastQ);
     } catch (e) {
       console.warn('[pipeline] Parser failed (non-fatal):', e);
     }
@@ -280,7 +367,17 @@ export async function runInterrogationPipeline(
   let questionText = action.questionText;
   const isReactivePhase =
     action.phase === 'pytania_szczegolowe' || action.phase === 'konfrontacja';
-  if (isReactivePhase) {
+  if (action.dynamicVerification) {
+    // Dynamiczna weryfikacja: prokurator generuje pytanie do świadka na podstawie zeznań
+    // osoby, wobec której właśnie skupiła się rozmowa (nie z góry znanego "sprawcy").
+    // Fallback = generic tekst z akcji.
+    const recentFocus = caseData.suspects.find((s) => s.id === lastProsecutorTargetId(messages));
+    const target = caseData.suspects.find((s) => s.id === action.targetSuspectId);
+    if (recentFocus && target) {
+      const llmText = await generateVerificationQuestion(recentFocus, target, messages, caseData);
+      if (llmText) questionText = llmText;
+    }
+  } else if (isReactivePhase) {
     const target = caseData.suspects.find((s) => s.id === action.targetSuspectId)!;
     const cited = action.citedEvidenceId
       ? caseData.keyEvidence.find((e) => e.id === action.citedEvidenceId)
@@ -295,12 +392,13 @@ export async function runInterrogationPipeline(
       crossWitnessContradictions: crossWitnessCache,
       // W szczegółowych pytaniach prokurator czyta swobodną świadka, w innych fazach trzyma się skryptu.
       mode: action.phase === 'pytania_szczegolowe' ? 'extract_from_swobodna' : 'default',
-      citedEvidence: cited?.confrontation
+      // Dowód bez skryptowej konfrontacji dostaje tekst zbudowany z opisu (defaultConfrontation).
+      citedEvidence: cited
         ? {
             id: cited.id,
             label: cited.label,
             description: cited.description,
-            text: cited.confrontation.text,
+            text: cited.confrontation?.text ?? action.questionText,
             time: cited.time,
           }
         : undefined,

@@ -2,7 +2,7 @@ import { Message, CaseData, CharacterBrief, InterrogationPhase, FactSpec, CrossW
 import { callLLM, MODEL_PROSECUTOR } from './llmClient';
 import { judgeFactCoverage, FactJudgeResult } from './FactJudge';
 
-export interface ProsecutorQuestionContext {
+interface ProsecutorQuestionContext {
   phase: InterrogationPhase;
   target: CharacterBrief;
   scriptedTemplate: string;
@@ -125,15 +125,28 @@ function otherSuspectSignificantPhrases(messages: Message[], targetId: string): 
 }
 
 interface ValidationFail {
-  reason: 'length' | 'no_addressing' | 'cross_evidence' | 'mixing' | 'loop';
+  reason: 'length' | 'no_addressing' | 'cross_evidence' | 'mixing' | 'loop' | 'garbled';
   matchedPrev?: string;
+}
+
+/** Czy tekst wygląda na uszkodzoną generację (resztki tokenów szablonu, brak sensownych
+ *  słów) mimo sanitacji w llmClient — druga, niezależna warstwa zabezpieczenia. */
+function looksBroken(s: string): boolean {
+  return s.length < 3 || /[\\%|]{2,}/.test(s) || !/[a-ząćęłńóśźż]{3,}/i.test(s);
 }
 
 function validateQuestion(
   text: string,
   ctx: ProsecutorQuestionContext
 ): { ok: true; text: string } | { ok: false; fail: ValidationFail } {
-  const trimmed = text.trim().replace(/^["»«„]+|["»«„]+$/g, '');
+  // Llama lubi dekorować odpowiedź prefiksami, gwiazdkami i cudzysłowami — zdejmujemy przed walidacją.
+  const trimmed = text
+    .trim()
+    .replace(/^(?:pytanie|odpowiedź|prokurator)\s*:\s*/i, '')
+    .replace(/^\*\*|\*\*$/g, '')
+    .replace(/^["»«„]+|["»«„]+$/g, '')
+    .trim();
+  if (looksBroken(trimmed)) return { ok: false, fail: { reason: 'garbled' } };
   if (trimmed.length < 30 || trimmed.length > 500) return { ok: false, fail: { reason: 'length' } };
 
   if (!/\b(Pan|Pani|Panie|Państwo)\b/i.test(trimmed)) return { ok: false, fail: { reason: 'no_addressing' } };
@@ -263,8 +276,14 @@ Jeśli wykryłeś PRAWDZIWĄ wewnętrzną niespójność (świadek się sam wykl
 twierdzeniami) → pytanie o nią ZASTĘPUJE standardowe deepening. Inaczej zadaj pytanie standardowe.
 `;
 
+  const victimBlock = `\n═══ KONTEKST SPRAWY ═══
+Ofiara: ${ctx.caseData.victim.fullName} (${ctx.caseData.victim.role}).
+Okno zgonu: ${ctx.caseData.victim.deathTime}, data: ${ctx.caseData.crimeDate}.
+ZAWSZE używaj wyłącznie imienia i nazwiska "${ctx.caseData.victim.fullName}" mówiąc o ofierze. NIGDY nie wymyślaj innych imion.
+`;
+
   return `Jesteś prokuratorem w polskim procesie karnym. Sformułuj JEDNO pytanie. Maksymalnie 2 zdania.
-${ledgerBlock}${availableTopicsBlock}${unknownBlock}${knownBlock}${evidenceBlock}${crossWitnessBlock}${inconsistencyBlock}
+${victimBlock}${ledgerBlock}${availableTopicsBlock}${unknownBlock}${knownBlock}${evidenceBlock}${crossWitnessBlock}${inconsistencyBlock}
 ZASADY:
 - Zwracaj się do świadka: "${addressing}". Płeć ${genderHint}.
 - Polski język prokuratorski, formalny.
@@ -276,6 +295,10 @@ ODPOWIEDZ TYLKO TREŚCIĄ PYTANIA. Bez prefiksu "Pytanie:", bez cudzysłowów, b
 }
 
 function buildRetryWarning(fail: ValidationFail, ctx: ProsecutorQuestionContext): string | null {
+  if (fail.reason === 'garbled') {
+    return `═══ POPRZEDNIA GENERACJA BYŁA USZKODZONA ═══
+Zwróć WYŁĄCZNIE treść pytania po polsku, bez żadnych innych znaków czy fragmentów.`;
+  }
   if (fail.reason === 'loop' && fail.matchedPrev) {
     const forbiddenWords = Array.from(bigramsOf(fail.matchedPrev))
       .slice(0, 10)
@@ -285,6 +308,15 @@ function buildRetryWarning(fail: ValidationFail, ctx: ProsecutorQuestionContext)
 Pytałeś już o to samo wcześniej. Musisz zmienić temat lub kąt pytania.
 ZAKAZ używania fraz: ${forbiddenWords}.
 Sformułuj pytanie używając ZUPEŁNIE innych słów / innej perspektywy.`;
+  }
+  if (fail.reason === 'length') {
+    return `═══ POPRZEDNIA PRÓBA MIAŁA ZŁĄ DŁUGOŚĆ ═══
+Sformułuj JEDNO pytanie o długości 30–500 znaków, maksymalnie 2 zdania.
+Sama treść pytania — bez wstępu, bez komentarza, bez wyjaśnień.`;
+  }
+  if (fail.reason === 'no_addressing') {
+    return `═══ W POPRZEDNIEJ PRÓBIE ZABRAKŁO ZWROTU DO ŚWIADKA ═══
+Pytanie MUSI zawierać bezpośredni zwrot do świadka: "Panie [nazwisko]" lub "Pani [nazwisko]".`;
   }
   return null;
 }
@@ -316,6 +348,10 @@ async function generateExtractedFollowUp(
 
   const system = `Jesteś prokuratorem w polskim procesie karnym. Zadaj JEDNO konkretne pytanie pogłębiające.
 
+═══ KONTEKST SPRAWY ═══
+Ofiara: ${ctx.caseData.victim.fullName} (${ctx.caseData.victim.role}).
+ZAWSZE używaj wyłącznie imienia i nazwiska "${ctx.caseData.victim.fullName}" mówiąc o ofierze. NIGDY nie wymyślaj innych imion.
+
 Świadek (${ctx.target.fullName}) właśnie powiedział w swobodnej wypowiedzi:
 "${swobodnaText}"
 ${prevQuestionsBlock}
@@ -338,13 +374,17 @@ PRZYKŁADY KLASYFIKACJI dla wypowiedzi "Pracowałem w kuchni La Bella do 22:45. 
     • "tylnymi drzwiami" — czy ktoś z personelu widział wyjście, NIE PODANE
     • "kuchnia La Bella" — co konkretnie świadek robił, kto był obok, NIE PODANE
     • "powrót na Podchorążych" — czy sąsiad/monitoring potwierdzi, NIE PODANE
+    • "wróciła do domu" (BEZ adresu/dzielnicy) — dokładne miejsce NIE PODANE — PRIORYTET
 
 KRYTYCZNE ZAKAZY:
 - ZAKAZ pytania o cokolwiek z Typu A (świadek już to podał).
 - ZAKAZ wymyślania faktów których świadek NIE wymienił (nowe imiona, miejsca, marki samochodów).
 - ZAKAZ używania wiedzy zewnętrznej o sprawie której świadek nie poruszył.
 
-Twoje pytanie ma drążyć element Typu B — pytaj o świadków, zachowanie dowodów, marki/ilości, monitoring, osoby pomocne.
+Twoje pytanie ma drążyć element Typu B — W SZCZEGÓLNOŚCI jeśli świadek wspomniał miejsce OGÓLNIKOWO
+("wróciłem do domu", "byłem w pracy", "u kolegi") BEZ konkretnego adresu/nazwy — dopytaj o dokładny
+adres lub nazwę tego miejsca; to priorytet wyższy niż inne szczegóły. W pozostałych przypadkach pytaj
+o świadków, zachowanie dowodów, marki/ilości, monitoring, osoby pomocne.
 
 KROK 2 — WYKRYJ NIESPÓJNOŚCI WEWNĘTRZNE (rzadkie, ale priorytetowe):
 
@@ -388,6 +428,64 @@ ZAKAZ używania fraz: ${forbiddenWords}. Sformułuj o INNY element wypowiedzi ś
     return null;
   } catch (e) {
     console.warn('[Prosecutor extract] LLM call failed:', e);
+    return null;
+  }
+}
+
+/** Generuje dynamiczne pytanie weryfikacyjne do prawdomównego świadka —
+ *  sprawdzające wersję wydarzeń przedstawioną przez oskarżonego (ciąg przyczynowy A→B). */
+export async function generateVerificationQuestion(
+  accused: CharacterBrief,
+  target: CharacterBrief,
+  messages: Message[],
+  caseData: CaseData
+): Promise<string | null> {
+  const accusedStatements = messages
+    .filter((m) => m.sender === 'suspect' && m.suspectId === accused.id)
+    .slice(-4)
+    .map((m, i) => `  (${i + 1}) "${m.text}"`)
+    .join('\n');
+  const targetStatements = messages
+    .filter((m) => m.sender === 'suspect' && m.suspectId === target.id)
+    .slice(-3)
+    .map((m, i) => `  (${i + 1}) "${m.text}"`)
+    .join('\n');
+  if (!accusedStatements) return null;
+
+  const addressing = buildAddressing(target);
+  const prevQuestions = previousProsecutorQuestions(messages, target.id);
+  const prevBlock =
+    prevQuestions.length > 0
+      ? `\nTWOJE WCZEŚNIEJSZE PYTANIA DO TEGO ŚWIADKA (NIE powtarzaj tematów):\n${prevQuestions.map((q, i) => `  ${i + 1}. "${q}"`).join('\n')}\n`
+      : '';
+
+  const system = `Jesteś prokuratorem w polskim procesie karnym. Sprawa: ${caseData.caseTitle}.
+Ofiara: ${caseData.victim.fullName} (${caseData.victim.role}).
+
+Przesłuchujesz świadka ${target.fullName} (${target.role}), żeby ZWERYFIKOWAĆ wersję wydarzeń
+przedstawianą przez głównego podejrzanego ${accused.fullName} (${accused.role}).
+
+OSTATNIE ZEZNANIA GŁÓWNEGO PODEJRZANEGO:
+${accusedStatements}
+
+DOTYCHCZASOWE ZEZNANIA ŚWIADKA ${target.fullName}:
+${targetStatements || '  (jeszcze niewiele powiedział)'}
+${prevBlock}
+ZADANIE: sformułuj JEDNO pytanie weryfikacyjne do świadka — o fakt, który może potwierdzić lub
+obalić wersję podejrzanego (zaobserwowane osoby, pojazdy, rozmowy, plotki w środowisku, znajomości).
+Pytanie ma logicznie WYNIKAĆ z tego, co podejrzany twierdzi. NIE pytaj o to, co świadek już zeznał.
+NIE cytuj podejrzanego dosłownie — parafrazuj jego wersję.
+Zwracaj się do świadka: "${addressing}". Maksymalnie 2 zdania. Formalny język prokuratorski.
+
+ODPOWIEDZ TYLKO TREŚCIĄ PYTANIA. Bez prefiksu, bez cudzysłowów.`;
+
+  try {
+    const raw = await callLLM(system, 'Sformułuj pytanie weryfikacyjne.', 0.5, 250, MODEL_PROSECUTOR);
+    const trimmed = raw.trim().replace(/^["»«„]+|["»«„]+$/g, '');
+    if (looksBroken(trimmed) || trimmed.length < 20 || trimmed.length > 500) return null;
+    return trimmed;
+  } catch (e) {
+    console.warn('[Prosecutor verification] LLM call failed:', e);
     return null;
   }
 }

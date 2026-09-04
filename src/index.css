@@ -43,29 +43,22 @@ body {
   background-size: 24px 24px;
 }
 
-.glow-cyan {
-  box-shadow: 0 0 20px -5px rgba(6, 182, 212, 0.4);
-}
-
-.glow-rose {
-  box-shadow: 0 0 20px -5px rgba(244, 63, 94, 0.4);
-}
-
-@keyframes pulse-border-amber {
-  0%, 100% { box-shadow: 0 0 8px rgba(245, 158, 11, 0.2); }
-  50% { box-shadow: 0 0 18px rgba(245, 158, 11, 0.6); }
-}
-
-@keyframes pulse-border-cyan {
-  0%, 100% { box-shadow: 0 0 8px rgba(6, 182, 212, 0.2); }
-  50% { box-shadow: 0 0 18px rgba(6, 182, 212, 0.6); }
-}
-
 @keyframes pulse-border-rose {
   0%, 100% { box-shadow: 0 0 8px rgba(244, 63, 94, 0.2); }
   50% { box-shadow: 0 0 18px rgba(244, 63, 94, 0.6); }
 }
 
-.panel-active {
-  animation: pulse-border-cyan 2s ease-in-out infinite;
+.pulse-danger {
+  animation: pulse-border-rose 2s ease-in-out infinite;
+}
+
+/* Reszta ukrywania/pokazywania idzie przez wbudowany wariant Tailwind `print:` (print:hidden
+   na korzeniach appki) — to jedyne miejsce, gdzie utility classes na elementach nie wystarczą:
+   globalny `body` (linia 10 wyżej) ma na stałe overflow-hidden i ciemne tło, co przy druku
+   obcinałoby wielostronicową treść protokołu i marnowało tusz. */
+@media print {
+  body {
+    overflow: visible !important;
+    background: #fff !important;
+  }
 }

@@ -1,44 +1,57 @@
 # Wirtualny Prokurator
 
-Projekt do pracy inżynierskiej. Aplikacja symuluje przesłuchanie trzech podejrzanych w sprawie o zabójstwo. Prokuratora steruje model językowy (Claude Sonnet 4.5), użytkownik wciela się w podejrzanych i odpowiada na pytania.
+Projekt do pracy inżynierskiej. Aplikacja symuluje przesłuchanie trzech podejrzanych w sprawie o zabójstwo. Prokuratora steruje model językowy (Llama 3.3 70B), użytkownik wciela się w podejrzanych i odpowiada na pytania.
 
 W trakcie sesji rośnie graf dowodowy i oś czasu zdarzeń. Po wszystkich konfrontacjach prokurator wydaje akt oskarżenia z uzasadnieniem.
 
 ## Stack
 
-- React 19 + TypeScript + Vite
-- Tailwind CSS
-- Claude Sonnet 4.5 (pytania prokuratora, analiza krzyżowa, werdykt) — przez OpenRouter
-- Llama 3.1 8B (parser encji, klasyfikacja odpowiedzi)
+- Frontend: React 19 + TypeScript + Vite, Tailwind CSS
+- Backend: Flask (Python) — jedyne miejsce, gdzie żyje klucz API (`server/app.py`)
+- Llama 3.3 70B (pytania prokuratora, parser encji, analiza krzyżowa, werdykt) — przez OpenRouter lub Groq
+- Llama 3.1 8B (klasyfikacja odpowiedzi)
 
 ## Jak uruchomić
 
-Trzeba mieć Node.js. Potem:
+Trzeba mieć Node.js oraz Python 3.11+. Aplikacja to dwa osobne procesy: frontend (Vite) i
+backend (Flask) — uruchamiane w dwóch terminalach.
+
+W pliku `.env` (w korzeniu repo) wpisać klucz do OpenRouter lub Groq:
+
+```
+OPENROUTER_API_KEY=sk-or-v1-...
+```
+
+**Terminal 1 — frontend:**
 
 ```
 npm install
-```
-
-W pliku `.env` wpisać klucz do OpenRouter:
-
-```
-VITE_OPENROUTER_API_KEY=sk-or-v1-...
-```
-
-I uruchomić serwer deweloperski:
-
-```
 npm run dev
 ```
 
-Aplikacja będzie pod `http://localhost:3000`.
+**Terminal 2 — backend:**
+
+```
+cd server
+python -m venv venv
+venv\Scripts\activate       # Linux/macOS: source venv/bin/activate
+pip install -r requirements.txt
+python app.py
+```
+
+Aplikacja będzie pod `http://localhost:3000` (Vite przekazuje żądania `/api/*` do Flaska na
+porcie 5000).
 
 ## Skrypty
 
-- `npm run dev` — serwer deweloperski
+- `npm run dev` — serwer deweloperski frontendu
 - `npm run build` — build produkcyjny do `dist/`
-- `npm run preview` — podgląd produkcyjnego buildu
+- `npm run test` — testy jednostkowe frontendu (Vitest)
 - `npm run lint` — sprawdzenie typów (tsc)
+- `pytest server/` — testy backendu Flask (wymaga aktywnego `venv`)
+
+W produkcji (po `npm run build`) samo `python server/app.py` obsługuje zarówno statyczny
+frontend z `dist/`, jak i API — jeden proces, jeden port.
 
 ## Struktura
 

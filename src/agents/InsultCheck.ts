@@ -1,5 +1,5 @@
 import { InsultCheckResult } from '../types';
-import { callLLM, extractJSON, MODEL_FAST } from './llmClient';
+import { callLLMJson, MODEL_FAST } from './llmClient';
 
 /** Klasyfikuje odpowiedź świadka jako rzeczową, obraźliwą, bełkot lub nie na temat. */
 export async function checkAnswerRelevance(
@@ -40,8 +40,9 @@ Odpowiadaj WYŁĄCZNIE surowym JSON:
 { "category": "serious|insult|gibberish|irrelevant", "reason": "krótkie uzasadnienie max 60 znaków" }`;
 
   try {
-    const raw = await callLLM(system, 'Oceń odpowiedź.', 0.1, 150, MODEL_FAST);
-    const parsed = extractJSON<{ category?: string; reason?: string }>(raw, {});
+    const parsed = await callLLMJson<{ category?: string; reason?: string }>(
+      system, 'Oceń odpowiedź.', 0.1, 150, MODEL_FAST, {}
+    );
     const cat = parsed.category;
     if (cat === 'insult' || cat === 'gibberish' || cat === 'irrelevant' || cat === 'serious') {
       return { category: cat, reason: String(parsed.reason ?? '').slice(0, 120) };

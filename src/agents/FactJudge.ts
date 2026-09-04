@@ -1,5 +1,5 @@
 import { Message, FactSpec } from '../types';
-import { callLLM, extractJSON, MODEL_PROSECUTOR } from './llmClient';
+import { callLLMJson, MODEL_PROSECUTOR } from './llmClient';
 
 export interface FactJudgeResult {
   [key: string]: { answered: boolean; evidence: string };
@@ -44,8 +44,7 @@ Odpowiadaj WYŁĄCZNIE surowym JSON w formacie:
   const userContent = `Oceń coverage faktów dla świadka ${targetId}.`;
 
   try {
-    const raw = await callLLM(system, userContent, 0.1, 400, MODEL_PROSECUTOR);
-    const parsed = extractJSON<FactJudgeResult>(raw, {});
+    const parsed = await callLLMJson<FactJudgeResult>(system, userContent, 0.1, 400, MODEL_PROSECUTOR, {});
     // Validate: ensure each entry has answered + evidence shape; drop bogus keys
     const result: FactJudgeResult = {};
     const validKeys = new Set(factSpecs.map((f) => f.key));

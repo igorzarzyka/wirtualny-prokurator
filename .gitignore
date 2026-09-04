@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Backend Flask (server/)
+server/venv/
+server/__pycache__/
+server/.pytest_cache/
+*.pyc
