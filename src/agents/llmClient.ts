@@ -114,22 +114,243 @@ export async function callLLM(
   }
 }
 
-/** Parsuje obiekt LUB tablicę JSON z odpowiedzi LLM; undefined gdy się nie da.
- *  Zdejmuje markdown i naprawia trailing commas (częsty błąd Llamy). */
-function tryParseJSON<T>(raw: string): T | undefined {
-  const cleaned = raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
-  for (const [open, close] of [['{', '}'], ['[', ']']] as const) {
-    const start = cleaned.indexOf(open);
-    const end = cleaned.lastIndexOf(close);
-    if (start !== -1 && end > start) {
-      const slice = cleaned.slice(start, end + 1).replace(/,\s*([}\]])/g, '$1');
-      try {
-        return JSON.parse(slice) as T;
-      } catch {
-        /* próbuj drugą parę nawiasów */
+const BRACKET_PAIRS = [
+  { open: '{', close: '}' },
+  { open: '[', close: ']' },
+] as const;
+
+/** Pary nawiasów obecne w tekście, w kolejności wystąpienia OTWIERAJĄCEGO znaku.
+ *  Kolejność ma znaczenie: dla `[{"a":1}]` sztywne "najpierw klamra" brało wycinek
+ *  od pierwszego '{' do ostatniego '}' i zwracało pojedynczy obiekt zamiast tablicy —
+ *  cicha utrata pozostałych elementów. Wartość najwyższego poziomu to ta, której
+ *  nawias otwiera się pierwszy. */
+function orderedBracketStarts(cleaned: string) {
+  return BRACKET_PAIRS.map((pair) => ({ ...pair, start: cleaned.indexOf(pair.open) }))
+    .filter((pair) => pair.start !== -1)
+    .sort((a, b) => a.start - b.start);
+}
+
+/** Kompletny literał JSON. Ogon typu "tru", "-" czy "1.2e" to token urwany w połowie —
+ *  zostawiony w tekście przewraca całą naprawę, więc taki człon wycinamy. */
+const COMPLETE_LITERAL = /^(-?\d+(\.\d+)?([eE][+-]?\d+)?|true|false|null)$/;
+
+/** Ostatni „goły” token przyklejony do końca tekstu (bez znaków strukturalnych). */
+const TRAILING_TOKEN = /[^\s,:{}[\]"]+$/;
+
+/** Otwarty kontener podczas skanowania. */
+interface JsonFrame {
+  close: string;
+  isObject: boolean;
+  /** Indeks, do którego trzeba przyciąć, aby wyrzucić BIEŻĄCY człon razem z poprzedzającym
+   *  go przecinkiem: pozycja tego przecinka albo pierwszy znak po nawiasie otwierającym. */
+  memberCut: number;
+  /** Czy w bieżącym członie padł już ':' — czyli czy urwany tekst to klucz, czy wartość. */
+  sawColon: boolean;
+}
+
+function firstBracketIndex(text: string): number {
+  const starts = BRACKET_PAIRS.map((pair) => text.indexOf(pair.open)).filter((i) => i !== -1);
+  return starts.length === 0 ? -1 : Math.min(...starts);
+}
+
+/** Domyka JSON urwany w pół zdania limitem tokenów (na 70B przy dużym schemacie werdyktu
+ *  to norma, nie wyjątek). Bez tego `tryParseJSON` zwracał undefined, wołający brał fallback
+ *  z `accusedId: null` i AWARIA TECHNICZNA udawała rozważny werdykt „sprawa nierozstrzygnięta”.
+ *
+ *  Jedno przejście od pierwszego '{' lub '[' ze stosem nawiasów, świadome literałów
+ *  napisowych i escape'ów — '{' wewnątrz stringa NIE odkłada się na stos, inaczej treść
+ *  uzasadnienia zawierająca nawias rozjeżdżałaby całą strukturę. Na końcu wejścia: domknięcie
+ *  urwanego stringa (zachowując tyle treści, ile dojechało), wycięcie wiszącego `"klucz":`
+ *  lub przecinka, potem domknięcia ze stosu w odwrotnej kolejności.
+ *
+ *  Dla wejścia KOMPLETNEGO zwraca zbalansowany wycinek (przycięty do miejsca, w którym
+ *  wartość najwyższego poziomu się domyka) — dzięki temu proza doklejona przez model po JSON
+ *  nie psuje parsowania. undefined tylko wtedy, gdy nie ma czego naprawiać (brak nawiasu). */
+export function repairTruncatedJSON(cleaned: string): string | undefined {
+  const text = typeof cleaned === 'string' ? cleaned : '';
+  const start = firstBracketIndex(text);
+  if (start === -1) return undefined;
+
+  const stack: JsonFrame[] = [];
+  let inString = false;
+  let escaped = false;
+  let hexLeft = 0;
+  // Ostatnia pozycja, na której treść stringa jest KOMPLETNA — nigdy w środku "\" ani "\uXXXX".
+  // Doklejenie cudzysłowu po połówce escape'u dałoby tekst, którego JSON.parse nie przyjmie.
+  let safeStringEnd = start;
+  let end = text.length;
+
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+
+    if (inString) {
+      if (hexLeft > 0) {
+        hexLeft--;
+        if (hexLeft === 0) safeStringEnd = i + 1;
+        continue;
+      }
+      if (escaped) {
+        escaped = false;
+        if (ch === 'u') hexLeft = 4;
+        else safeStringEnd = i + 1;
+        continue;
+      }
+      if (ch === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') inString = false;
+      else safeStringEnd = i + 1;
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      safeStringEnd = i + 1;
+      continue;
+    }
+
+    if (ch === '{' || ch === '[') {
+      stack.push({
+        close: ch === '{' ? '}' : ']',
+        isObject: ch === '{',
+        memberCut: i + 1,
+        sawColon: false,
+      });
+      continue;
+    }
+
+    if (ch === '}' || ch === ']') {
+      const frame = stack[stack.length - 1];
+      // Nawias nie do pary — od tego miejsca model pisze już coś innego niż nasz JSON.
+      if (!frame || frame.close !== ch) {
+        end = i;
+        break;
+      }
+      stack.pop();
+      if (stack.length === 0) {
+        end = i + 1;
+        break;
+      }
+      continue;
+    }
+
+    const current = stack[stack.length - 1];
+    if (!current) continue;
+    if (ch === ',') {
+      current.memberCut = i;
+      current.sawColon = false;
+    } else if (ch === ':') {
+      current.sawColon = true;
+    }
+  }
+
+  if (stack.length === 0) return text.slice(start, end);
+
+  const top = stack[stack.length - 1];
+  let cut = end;
+  let closeQuote = '';
+
+  if (inString) {
+    if (top.isObject && !top.sawColon) {
+      // Urwany KLUCZ: wartości nie ma i nie wolno jej zmyślać — leci cały człon.
+      cut = top.memberCut;
+    } else {
+      cut = safeStringEnd;
+      closeQuote = '"';
+    }
+  } else {
+    while (cut > start && /\s/.test(text[cut - 1])) cut--;
+    while (cut > start && text[cut - 1] === ',') {
+      cut--;
+      while (cut > start && /\s/.test(text[cut - 1])) cut--;
+    }
+    const member = text.slice(Math.min(top.memberCut, cut), cut).replace(/^,/, '').trim();
+    if (member !== '') {
+      const token = TRAILING_TOKEN.exec(text.slice(start, cut));
+      const brokenToken = token !== null && !COMPLETE_LITERAL.test(token[0]);
+      // Klucz bez ':', wiszące `"klucz":` i urwany literał ("tru") znaczą to samo:
+      // człon jest niedokończony i musi zniknąć razem z poprzedzającym przecinkiem.
+      if ((top.isObject && !top.sawColon) || member.endsWith(':') || brokenToken) {
+        cut = top.memberCut;
       }
     }
   }
+
+  if (cut <= start) return undefined;
+  let body = text.slice(start, cut) + closeQuote;
+  for (let depth = stack.length - 1; depth >= 0; depth--) body += stack[depth].close;
+  return body;
+}
+
+/** Usuwa przecinek wiszący przed nawiasem zamykającym (stały błąd Llamy). Świadomy stringów:
+ *  naiwne `/,\s*([}\]])/g` trafiało też w ", ]" WEWNĄTRZ tekstu uzasadnienia i po cichu
+ *  psuło treść werdyktu. */
+function stripTrailingCommas(json: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < json.length; i++) {
+    const ch = json[i];
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < json.length && /\s/.test(json[j])) j++;
+      if (json[j] === '}' || json[j] === ']') continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function parseOrUndefined<T>(candidate: string): T | undefined {
+  try {
+    return JSON.parse(candidate) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Parsuje obiekt LUB tablicę JSON z odpowiedzi LLM; undefined gdy się nie da.
+ *  Zdejmuje markdown, naprawia trailing commas i — jako ostatnią deskę ratunku — domyka
+ *  odpowiedź uciętą limitem tokenów (patrz repairTruncatedJSON).
+ *
+ *  Kolejność prób dla każdej pary nawiasów: dokładny wycinek (nic nie zgadujemy) → wycinek
+ *  naprawiony → druga para nawiasów. Wyeksportowane, bo to najbardziej awaryjny fragment
+ *  całego klienta i musi być testowany bez sieci. */
+export function tryParseJSON<T>(raw: string): T | undefined {
+  const rawText = typeof raw === 'string' ? raw : String(raw ?? '');
+  const cleaned = rawText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+
+  for (const { close, start } of orderedBracketStarts(cleaned)) {
+    const end = cleaned.lastIndexOf(close);
+    if (end > start) {
+      const exact = parseOrUndefined<T>(stripTrailingCommas(cleaned.slice(start, end + 1)));
+      if (exact !== undefined) return exact;
+    }
+    const repaired = repairTruncatedJSON(cleaned.slice(start));
+    if (repaired !== undefined) {
+      const fixed = parseOrUndefined<T>(stripTrailingCommas(repaired));
+      if (fixed !== undefined) return fixed;
+    }
+  }
+
+  // Bez tego logu porażka parsowania była niewidoczna: wołający dostawał fallback i szło dalej,
+  // jakby model faktycznie tak odpowiedział. 400 znaków wystarcza, by rozpoznać kształt awarii.
+  console.warn(
+    `[LLM] nie udało się sparsować JSON (także po naprawie obcięcia). Początek odpowiedzi: ${rawText.slice(0, 400)}`
+  );
   return undefined;
 }
 

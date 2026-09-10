@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { TimelineEvent } from '../components/timeline/CaseTimeline';
 import type { TimelineRange } from '../types';
-import { mergeTimelineEvent, mergeTimelineRange, minutesToTime, timeToMinutes } from './timelineMerge';
+import {
+  eventTimesDiffer,
+  isCoveredByRange,
+  mergeTimelineEvent,
+  mergeTimelineRange,
+  minutesToTime,
+  rangeTimesDiffer,
+  timeToMinutes,
+} from './timelineMerge';
 
 function ev(partial: Partial<TimelineEvent> & Pick<TimelineEvent, 'id' | 'time' | 'label' | 'color'>): TimelineEvent {
   return { description: '', ...partial };
@@ -52,11 +60,20 @@ describe('mergeTimelineEvent', () => {
     expect(result).toHaveLength(2);
   });
 
-  it('NIE scala zdarzeń różnych świadków (różny kolor) o różnych godzinach', () => {
-    const prev = [ev({ id: 'a', time: '20:00', label: 'Kolacja', color: 'cyan' })];
-    const candidate = ev({ id: 'b', time: '20:05', label: 'Kolacja', color: 'amber' });
+  it('ten sam fakt od dwóch świadków w odstępie ≤30 min to JEDNA kropka z godzinami obu', () => {
+    const prev = [ev({ id: 'a', time: '20:00', label: 'Kolacja', color: 'cyan', witnesses: ['S1'] })];
+    const candidate = ev({ id: 'b', time: '20:25', label: 'Kolacja', color: 'amber', witnesses: ['S2'] });
     const result = mergeTimelineEvent(prev, candidate);
-    expect(result).toHaveLength(2);
+    expect(result).toHaveLength(1);
+    expect(result[0].witnesses).toEqual(['S1', 'S2']);
+    expect(result[0].variants?.map((v) => v.time)).toEqual(['20:00', '20:25']);
+    expect(eventTimesDiffer(result[0])).toBe(true);
+  });
+
+  it('NIE scala zdarzeń różnych świadków odległych o ponad 30 min', () => {
+    const prev = [ev({ id: 'a', time: '20:00', label: 'Kolacja', color: 'cyan', witnesses: ['S1'] })];
+    const candidate = ev({ id: 'b', time: '21:00', label: 'Kolacja', color: 'amber', witnesses: ['S2'] });
+    expect(mergeTimelineEvent(prev, candidate)).toHaveLength(2);
   });
 
   it('scala zdarzenia różnych świadków o TEJ SAMEJ godzinie i podobnej treści (potwierdzenie krzyżowe)', () => {
@@ -86,11 +103,42 @@ describe('mergeTimelineRange', () => {
     expect(result[0].endTime).toBe('21:00');
   });
 
-  it('NIE scala pasm różnych świadków, nawet identycznych czasowo', () => {
-    const prev = [range({ id: 'a', startTime: '18:00', endTime: '20:00', label: 'Praca', color: 'cyan', suspectId: 'S1' })];
-    const candidate = range({ id: 'b', startTime: '18:00', endTime: '20:00', label: 'Praca', color: 'amber', suspectId: 'S2' });
+  it('ten sam fakt od dwóch świadków to JEDEN pasek z wersją godzin każdego', () => {
+    // Przypadek z raportu: „Przyjęcie w biurze" 19:00–20:00 i 19:00–21:00 jako dwie nakładające się belki.
+    const prev = [range({ id: 'a', startTime: '19:00', endTime: '20:00', label: 'Przyjęcie w biurze', color: 'cyan', suspectId: 'S1' })];
+    const candidate = range({ id: 'b', startTime: '19:00', endTime: '21:00', label: 'Przyjęcie w biurze', color: 'amber', suspectId: 'S2' });
     const result = mergeTimelineRange(prev, candidate);
-    expect(result).toHaveLength(2);
+    expect(result).toHaveLength(1);
+    expect(result[0].startTime).toBe('19:00');
+    expect(result[0].endTime).toBe('21:00');
+    expect(result[0].witnesses).toEqual(['S1', 'S2']);
+    expect(result[0].variants).toEqual([
+      { suspectId: 'S1', startTime: '19:00', endTime: '20:00' },
+      { suspectId: 'S2', startTime: '19:00', endTime: '21:00' },
+    ]);
+    // Rozbieżność godzin nie znika — jest oznaczona.
+    expect(rangeTimesDiffer(result[0])).toBe(true);
+  });
+
+  it('trzeci świadek dołącza do istniejącego wspólnego paska', () => {
+    let ranges = [range({ id: 'a', startTime: '19:00', endTime: '20:00', label: 'Przyjęcie w biurze', color: 'cyan', suspectId: 'S1' })];
+    ranges = mergeTimelineRange(ranges, range({ id: 'b', startTime: '19:00', endTime: '20:00', label: 'Przyjęcie w biurze', color: 'amber', suspectId: 'S2' }));
+    ranges = mergeTimelineRange(ranges, range({ id: 'c', startTime: '19:10', endTime: '20:00', label: 'Przyjęcie w biurze', color: 'rose', suspectId: 'S3' }));
+    expect(ranges).toHaveLength(1);
+    expect(ranges[0].witnesses).toEqual(['S1', 'S2', 'S3']);
+    expect(rangeTimesDiffer(ranges[0])).toBe(false);
+  });
+
+  it('pasm różnych świadków NIE scala, gdy tylko się stykają', () => {
+    const prev = [range({ id: 'a', startTime: '18:00', endTime: '20:00', label: 'Praca', color: 'cyan', suspectId: 'S1' })];
+    const candidate = range({ id: 'b', startTime: '20:00', endTime: '22:00', label: 'Praca', color: 'amber', suspectId: 'S2' });
+    expect(mergeTimelineRange(prev, candidate)).toHaveLength(2);
+  });
+
+  it('pasm różnych świadków o niepowiązanej treści NIE scala', () => {
+    const prev = [range({ id: 'a', startTime: '18:00', endTime: '20:00', label: 'Praca', color: 'cyan', suspectId: 'S1' })];
+    const candidate = range({ id: 'b', startTime: '18:00', endTime: '20:00', label: 'Rozmowa telefoniczna z siostrą', color: 'amber', suspectId: 'S2' });
+    expect(mergeTimelineRange(prev, candidate)).toHaveLength(2);
   });
 
   it('obsługuje pasmo przechodzące przez północ', () => {
@@ -105,5 +153,27 @@ describe('mergeTimelineRange', () => {
     const candidate = range({ id: 'b', startTime: '19:00', endTime: '19:30', label: 'Rozmowa telefoniczna z siostrą', color: 'cyan', suspectId: 'S1' });
     const result = mergeTimelineRange(prev, candidate);
     expect(result).toHaveLength(2);
+  });
+});
+
+describe('isCoveredByRange', () => {
+  it('punkt świadka pod WSPÓLNYM paskiem z jego udziałem jest tłumiony, choć kolory się różnią', () => {
+    const shared = range({
+      id: 'r',
+      startTime: '19:00',
+      endTime: '21:00',
+      label: 'Przyjęcie w biurze',
+      color: 'slate',
+      suspectId: 'S1',
+      witnesses: ['S1', 'S2'],
+    });
+    const point = ev({ id: 'p', time: '20:00', label: 'Przyjęcie', color: 'amber', witnesses: ['S2'] });
+    expect(isCoveredByRange(point, [shared])).toBe(true);
+  });
+
+  it('punkt osoby spoza paska nie jest tłumiony', () => {
+    const own = range({ id: 'r', startTime: '19:00', endTime: '21:00', label: 'Przyjęcie w biurze', color: 'cyan', suspectId: 'S1' });
+    const point = ev({ id: 'p', time: '20:00', label: 'Przyjęcie', color: 'amber', witnesses: ['S3'] });
+    expect(isCoveredByRange(point, [own])).toBe(false);
   });
 });

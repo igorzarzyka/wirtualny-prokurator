@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { distanceKm, simplifyAddress } from './Geocoder';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { distanceKm, formatAddress, geocodeDetailed, normalizeAddress, pickBestResult, simplifyAddress } from './Geocoder';
 
 describe('distanceKm', () => {
   it('zwraca 0 dla identycznych punktów', () => {
@@ -31,7 +31,156 @@ describe('simplifyAddress', () => {
     expect(result.endsWith(',')).toBe(false);
   });
 
-  it('nie rusza adresu bez precyzji do usunięcia', () => {
-    expect(simplifyAddress('ul. Testowa 5, Warszawa')).toBe('ul. Testowa 5, Warszawa');
+  it('zostawia ulicę, numer i miasto — usuwa tylko to, czego geokoder nie rozumie', () => {
+    expect(simplifyAddress('ul. Testowa 5, Warszawa')).toBe('Testowa 5, Warszawa');
+  });
+
+  it('w próbie awaryjnej zdejmuje też „al.", „pl." i „os."', () => {
+    expect(simplifyAddress('pl. Defilad 1, Warszawa')).toBe('Defilad 1, Warszawa');
+    expect(simplifyAddress('os. Tysiąclecia 10, Katowice')).toBe('Tysiąclecia 10, Katowice');
+    expect(simplifyAddress('al. Jerozolimskie 65, Warszawa')).toBe('Jerozolimskie 65, Warszawa');
+  });
+});
+
+describe('normalizeAddress — przedrostek „ul." nigdy nie trafia do geokodera', () => {
+  // Nominatim zwraca ZERO wyników dla „ul. Mokotowska 12, Warszawa", a znajduje budynek dla
+  // „Mokotowska 12, Warszawa". Tak pisze adres każdy polski użytkownik.
+  it('usuwa „ul." ze spacją i bez, w dowolnej wielkości liter', () => {
+    expect(normalizeAddress('ul. Mokotowska 12, Warszawa')).toBe('Mokotowska 12, Warszawa');
+    expect(normalizeAddress('ul.Mokotowska 12, Warszawa')).toBe('Mokotowska 12, Warszawa');
+    expect(normalizeAddress('UL. Mokotowska 12, Warszawa')).toBe('Mokotowska 12, Warszawa');
+  });
+
+  it('usuwa pełne słowo „ulica" i przedrostek w środku zapisu', () => {
+    expect(normalizeAddress('ulica Grójecka 88, Warszawa')).toBe('Grójecka 88, Warszawa');
+    expect(normalizeAddress('Warszawa, ul. Grójecka 88')).toBe('Warszawa, Grójecka 88');
+  });
+
+  it('nie rusza ulic, których nazwa tylko zaczyna się tak samo', () => {
+    expect(normalizeAddress('Ułańska 5, Warszawa')).toBe('Ułańska 5, Warszawa');
+    expect(normalizeAddress('Ulicowa 7, Kraków')).toBe('Ulicowa 7, Kraków');
+  });
+
+  it('nie rusza „al." — Nominatim ten przedrostek rozumie', () => {
+    expect(normalizeAddress('al. Jerozolimskie 65, Warszawa')).toBe('al. Jerozolimskie 65, Warszawa');
+  });
+});
+
+describe('geocodeDetailed — co naprawdę idzie do usługi i jak czytamy odpowiedź', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const hit = [
+    { lat: '52.2238', lon: '21.0194', display_name: '12, Mokotowska, Warszawa', class: 'building', type: 'yes', importance: 0.3 },
+  ];
+
+  it('wysyła adres bez „ul." i znajduje miejsce', async () => {
+    const fetchMock = vi.fn(async (_url: string) => ({ ok: true, status: 200, json: async () => hit }));
+    vi.stubGlobal('fetch', fetchMock);
+    const out = await geocodeDetailed('ul. Testowa-Normalizacja 12, Warszawa');
+    expect(out.status).toBe('ok');
+    const sentQuery = new URL(String(fetchMock.mock.calls[0][0])).searchParams.get('q');
+    expect(sentQuery).toBe('Testowa-Normalizacja 12, Warszawa');
+  });
+
+  it('odmowa usługi (HTTP 429) to błąd połączenia, a NIE „nie znaleziono adresu"', async () => {
+    const fetchMock = vi.fn(async (_url: string) => ({ ok: false, status: 429, json: async () => [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const out = await geocodeDetailed('Testowa-Limit 1, Warszawa');
+    expect(out.status).toBe('error');
+    if (out.status === 'error') expect(out.message).toContain('429');
+  });
+
+  it('błędu połączenia nie zapamiętuje — ponowna próba naprawdę pyta usługę', async () => {
+    const fetchMock = vi.fn(async (_url: string) => ({ ok: false, status: 503, json: async () => [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    await geocodeDetailed('Testowa-Ponowienie 2, Warszawa');
+    await geocodeDetailed('Testowa-Ponowienie 2, Warszawa');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('formatAddress — czytelny adres zamiast surowego zapisu geokodera', () => {
+  it('pomija nazwę lokalu, województwo, kod i kraj', () => {
+    const result = formatAddress({
+      display_name: 'Sucré, 12, Mokotowska, Krucza, Śródmieście Południowe, Śródmieście, Warszawa, województwo mazowieckie, 00-561, Polska',
+      address: {
+        amenity: 'Sucré',
+        house_number: '12',
+        road: 'Mokotowska',
+        quarter: 'Krucza',
+        suburb: 'Śródmieście',
+        city: 'Warszawa',
+        state: 'województwo mazowieckie',
+        postcode: '00-561',
+        country: 'Polska',
+      },
+    });
+    expect(result).toBe('Mokotowska 12, Śródmieście, Warszawa');
+  });
+
+  it('miejscowość bez ulicy zostaje samą miejscowością', () => {
+    expect(formatAddress({ display_name: 'Katowice, województwo śląskie, Polska', address: { city: 'Katowice', state: 'województwo śląskie' } })).toBe(
+      'Katowice'
+    );
+  });
+
+  it('bez rozbitego adresu bierze pierwsze trzy człony pełnej nazwy', () => {
+    expect(formatAddress({ display_name: 'A, B, C, D, E' })).toBe('A, B, C');
+  });
+});
+
+describe('pickBestResult', () => {
+  const warszawa = { lat: 52.2297, lng: 21.0122 };
+  const konkretnyAdresWKatowicach = {
+    lat: '50.2649',
+    lon: '19.0238',
+    display_name: 'ul. Testowa 5, Katowice',
+    class: 'building',
+    type: 'house',
+    importance: 0.3,
+  };
+  const wojewodztwoMazowieckie = {
+    lat: '52.3000',
+    lon: '21.0000',
+    display_name: 'województwo mazowieckie',
+    class: 'boundary',
+    type: 'administrative',
+    importance: 0.7,
+  };
+
+  it('zwraca null dla pustej listy', () => {
+    expect(pickBestResult([], warszawa)).toBeNull();
+  });
+
+  it('woli konkretny adres od jednostki administracyjnej, nawet gdy ta druga jest bliżej', () => {
+    // To jest sedno naprawy: dawniej bliskość rozstrzygała samodzielnie, więc "Katowice"
+    // przegrywały z byle czym pod Warszawą.
+    const best = pickBestResult([wojewodztwoMazowieckie, konkretnyAdresWKatowicach], warszawa);
+    expect(best?.display_name).toBe('ul. Testowa 5, Katowice');
+  });
+
+  it('NIE odrzuca wyniku odległego o setki kilometrów — alibi 300 km stąd to dowód', () => {
+    const best = pickBestResult([konkretnyAdresWKatowicach], warszawa);
+    expect(best).not.toBeNull();
+    expect(distanceKm({ lat: 50.2649, lng: 19.0238 }, warszawa)).toBeGreaterThan(150);
+  });
+
+  it('przy równym typie rozstrzyga bliskość do środka sprawy', () => {
+    const blisko = { lat: '52.2400', lon: '21.0200', display_name: 'Testowa, Warszawa', class: 'building', type: 'house', importance: 0.3 };
+    const best = pickBestResult([konkretnyAdresWKatowicach, blisko], warszawa);
+    expect(best?.display_name).toBe('Testowa, Warszawa');
+  });
+
+  it('jest deterministyczny — ten sam wynik przy powtórzeniu', () => {
+    const input = [wojewodztwoMazowieckie, konkretnyAdresWKatowicach];
+    expect(pickBestResult(input, warszawa)).toBe(pickBestResult(input, warszawa));
+  });
+
+  it('działa bez podanego środka mapy', () => {
+    expect(pickBestResult([wojewodztwoMazowieckie, konkretnyAdresWKatowicach])?.display_name).toBe(
+      'ul. Testowa 5, Katowice'
+    );
   });
 });

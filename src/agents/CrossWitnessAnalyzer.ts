@@ -1,20 +1,95 @@
 import { Message, CaseData, CrossWitnessContradiction, SuspectId } from '../types';
 import { callLLMJson, MODEL_PROSECUTOR } from './llmClient';
+import { buildCaseContextBlock } from './caseContext';
+import { resolveSuspectRef } from '../lib/suspectIds';
 
-function groupBySpeaker(messages: Message[], caseData: CaseData): string {
-  const ids = caseData.suspects.map((s) => s.id);
-  const grouped: Record<string, string[]> = {};
-  for (const id of ids) grouped[id] = [];
-  for (const m of messages) {
-    if (m.sender !== 'suspect') continue;
-    if (m.suspectId in grouped) grouped[m.suspectId].push(m.text);
-  }
-  return ids
-    .map((id) => {
-      const name = caseData.suspects.find((s) => s.id === id)?.fullName ?? id;
-      const texts = grouped[id];
-      if (texts.length === 0) return `Świadek ${id} (${name}): brak wypowiedzi`;
-      return `Świadek ${id} (${name}):\n${texts.map((t, i) => `  (${i + 1}) "${t}"`).join('\n')}`;
+/** Normalizacja do porównań treści: bez interpunkcji, bez wielkości liter, bez zwielokrotnionych
+ *  spacji. Model cytuje z pamięci i potrafi zmienić przecinek albo wielkość litery — porównanie
+ *  „znak w znak" odrzucałoby cytaty prawdziwe. */
+function normalize(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[.,;:!?„”"'()\[\]—–-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function significantWords(text: string): string[] {
+  return normalize(text)
+    .split(' ')
+    .filter((w) => w.length >= 4);
+}
+
+function answersOf(messages: Message[], suspectId: string): string[] {
+  return messages.filter((m) => m.sender === 'suspect' && m.suspectId === suspectId).map((m) => m.text);
+}
+
+/** Czy cytat naprawdę padł z ust TEGO świadka.
+ *  Model potrafi „zacytować" zdanie, którego nikt nie powiedział, albo przypisać świadkowi
+ *  słowa kogoś innego — a takie zmyślenie trafiało prosto do pytania prokuratora. Akceptujemy
+ *  też cytat skrócony wielokropkiem, bo to normalny sposób skracania przez model: wtedy
+ *  wymagamy, żeby większość znaczących słów znalazła się w JEDNEJ wypowiedzi tego świadka. */
+export function quoteAppearsInTranscript(quote: string, messages: Message[], suspectId: string): boolean {
+  const q = normalize(quote);
+  if (q.length < 3) return false;
+  const answers = answersOf(messages, suspectId).map(normalize);
+  if (answers.some((a) => a.includes(q))) return true;
+
+  const words = significantWords(quote);
+  if (words.length === 0) return false;
+  return answers.some((a) => {
+    const hits = words.filter((w) => a.includes(w)).length;
+    return hits / words.length >= 0.7;
+  });
+}
+
+/** Czy przedmiot sporu pojawia się u OBU świadków.
+ *  To jest strukturalny zabójca fałszywek typu „A o 22:00 w Krakowie, B o 22:00 w Gdańsku":
+ *  jeśli nie da się wskazać jednej rzeczy, o której mówią obaj, to nie ma o co się spierać. */
+export function subjectMentionedByBoth(
+  subject: string,
+  messages: Message[],
+  idA: string,
+  idB: string
+): boolean {
+  const s = normalize(subject);
+  if (s.length < 3) return false;
+  const words = significantWords(subject);
+  const mentions = (id: string) => {
+    const answers = answersOf(messages, id).map(normalize);
+    if (answers.some((a) => a.includes(s))) return true;
+    // Przedmiot bywa nazwany inaczej niż w zeznaniu („samochód Piotra" vs „auto Piotra") —
+    // wystarczy jedno znaczące słowo wspólne, żeby uznać, że mowa o tym samym.
+    return words.length > 0 && answers.some((a) => words.some((w) => a.includes(w)));
+  };
+  return mentions(idA) && mentions(idB);
+}
+
+/** Wypowiedzi w parach pytanie→odpowiedź, w kolejności tur.
+ *  Wcześniej model dostawał płaski worek cytatów bez pytań i bez kolejności, więc jedyną
+ *  wspólną osią, jaką potrafił znaleźć, bywała zbieżność godzin — stąd „sprzeczności" między
+ *  osobami, które nigdy się nie spotkały. */
+function buildDialogueBlocks(messages: Message[], caseData: CaseData): string {
+  return caseData.suspects
+    .map((s) => {
+      const lines: string[] = [];
+      let n = 0;
+      for (let i = 0; i < messages.length; i++) {
+        const m = messages[i];
+        if (m.sender !== 'suspect' || m.suspectId !== s.id) continue;
+        let question = '';
+        for (let j = i - 1; j >= 0; j--) {
+          const prev = messages[j];
+          if (prev.sender === 'prosecutor' && prev.suspectId === s.id && !prev.isAdmonition) {
+            question = prev.text;
+            break;
+          }
+        }
+        n += 1;
+        lines.push(`  (${n}) Pytanie: "${question}"\n      Odpowiedź: "${m.text}"`);
+      }
+      const header = `Świadek ${s.id} — ${s.fullName} (${s.role}):`;
+      return lines.length === 0 ? `${header}\n  brak wypowiedzi` : `${header}\n${lines.join('\n')}`;
     })
     .join('\n\n');
 }
@@ -25,77 +100,106 @@ export async function analyzeCrossWitness(
   caseData: CaseData
 ): Promise<CrossWitnessContradiction[]> {
   const ids = caseData.suspects.map((s) => s.id);
-  const speakerCounts: Record<string, number> = {};
-  for (const id of ids) speakerCounts[id] = 0;
-  for (const m of messages) {
-    if (m.sender === 'suspect' && m.suspectId in speakerCounts) speakerCounts[m.suspectId]++;
-  }
-  const speakersWithStatements = Object.values(speakerCounts).filter((c) => c > 0).length;
+  const speakersWithStatements = ids.filter((id) => answersOf(messages, id).length > 0).length;
   if (speakersWithStatements < 2) return [];
 
-  const witnessGroups = groupBySpeaker(messages, caseData);
   const idUnion = ids.join('|');
 
-  const system = `Otrzymujesz wypowiedzi ${ids.length} świadków w sprawie kryminalnej "${caseData.caseTitle}".
-Ofiara: ${caseData.victim.fullName} (${caseData.victim.role}).
-Twoje zadanie: zidentyfikuj fakty WZAJEMNIE SPRZECZNE — gdy jeden świadek twierdzi X, a drugi NOT X na ten sam temat.
+  const system = `Analizujesz zeznania świadków w sprawie karnej pod kątem WZAJEMNYCH SPRZECZNOŚCI.
 
-${witnessGroups}
+${buildCaseContextBlock(caseData)}
 
-ZASADY:
-- Sprzeczność = dwaj świadkowie podają wykluczające się fakty na ten SAM temat.
-- NIE traktuj jako sprzeczność: różne perspektywy, brak wzmianki przez jednego świadka, ogólnikowe vs szczegółowe.
-- Severity: "high" gdy dotyczy kluczowych faktów (alibi, lokalizacja w oknie zbrodni), "medium" gdy poboczne, "low" gdy detale.
-- Maksymalnie 5 najważniejszych sprzeczności.
-- Jeśli BRAK rzeczywistych sprzeczności → zwróć pustą listę [].
+═══ MATERIAŁ ═══
+${buildDialogueBlocks(messages, caseData)}
 
-Odpowiadaj WYŁĄCZNIE surowym JSON w formacie:
+═══ CO JEST SPRZECZNOŚCIĄ ═══
+Sprzeczność istnieje TYLKO wtedy, gdy oba zeznania mówią o TYM SAMYM (to samo zdarzenie ALBO
+ta sama osoba ALBO to samo miejsce ALBO ten sam przedmiot) i NIE MOGĄ być jednocześnie prawdziwe.
+
+TEST — muszą przejść WSZYSTKIE trzy punkty:
+  1. WSPÓLNY PRZEDMIOT — potrafisz nazwać JEDNĄ rzecz (osobę, miejsce, zdarzenie, przedmiot),
+     o której mówią OBAJ świadkowie. Nie potrafisz jej nazwać → to NIE jest sprzeczność.
+  2. WYKLUCZANIE — jedno twierdzenie czyni drugie niemożliwym
+     (X tam był / X tam nie był; spotkanie o 21:00 / o 23:00; auto czerwone / niebieskie).
+  3. CYTATY — obie wypowiedzi cytujesz DOSŁOWNIE z materiału powyżej.
+
+TO NIE SĄ SPRZECZNOŚCI:
+  • "A był o 22:00 w Krakowie, B o 22:00 w Gdańsku" → dwie różne osoby w dwóch różnych miejscach.
+    Nic się nie wyklucza. NIE zgłaszaj.
+  • A mówi o kolacji, B jej nie wspomina → brak wzmianki to nie zaprzeczenie.
+  • A podaje szczegół, B mówi ogólnie → różny poziom szczegółowości.
+  • A i B różnie oceniają czyjś nastrój → opinia, nie fakt.
+  • Zbieżność godzin sama w sobie NIE jest sprzecznością.
+
+SEVERITY (liczona po wspólnym przedmiocie, nie po godzinie):
+  "high"   — gdzie była KONKRETNA OSOBA w oknie zdarzenia, albo KTO Z KIM się kontaktował
+  "medium" — inne fakty weryfikowalne
+  "low"    — szczegóły
+
+Maksymalnie 5 sprzeczności. Jeśli żadna nie przechodzi testu → zwróć pustą listę [].
+
+Odpowiadaj WYŁĄCZNIE surowym JSON:
 [
   {
+    "subject": "jedna nazwa: kogo lub czego dotyczy spór",
     "topic": "krótki opis tematu (max 50 znaków)",
-    "statementA": { "suspectId": "${idUnion}", "text": "krótki cytat (max 100 znaków)" },
-    "statementB": { "suspectId": "${idUnion}", "text": "krótki cytat (max 100 znaków)" },
+    "statementA": { "suspectId": "${idUnion}", "text": "dosłowny cytat" },
+    "statementB": { "suspectId": "${idUnion}", "text": "dosłowny cytat" },
     "severity": "high|medium|low",
-    "reasoning": "krótkie wyjaśnienie konfliktu (max 120 znaków)"
+    "reasoning": "dlaczego oba nie mogą być prawdziwe (max 120 znaków)"
   }
 ]`;
 
   try {
     const parsed = await callLLMJson<any[]>(
-      system, 'Zidentyfikuj sprzeczności krzyżowe.', 0.2, 800, MODEL_PROSECUTOR, []
+      system,
+      'Zidentyfikuj sprzeczności krzyżowe.',
+      0.2,
+      900,
+      MODEL_PROSECUTOR,
+      []
     );
     if (!Array.isArray(parsed)) return [];
 
-    const validSuspectIds = new Set(ids);
     const validSeverities = new Set(['high', 'medium', 'low']);
+    const result: CrossWitnessContradiction[] = [];
 
-    return parsed
-      .filter(
-        (c: any) =>
-          c &&
-          typeof c === 'object' &&
-          c.statementA &&
-          c.statementB &&
-          validSuspectIds.has(c.statementA.suspectId) &&
-          validSuspectIds.has(c.statementB.suspectId) &&
-          c.statementA.suspectId !== c.statementB.suspectId &&
-          validSeverities.has(c.severity)
-      )
-      .slice(0, 5)
-      .map((c: any, i: number) => ({
+    parsed.forEach((c: any, i: number) => {
+      const reject = (reason: string) =>
+        console.info('[CrossWitness] odrzucono zgłoszenie:', reason, c?.topic ?? c?.subject ?? '(bez tematu)');
+
+      if (!c || typeof c !== 'object' || !c.statementA || !c.statementB) return reject('zły kształt');
+
+      const a = resolveSuspectRef(c.statementA.suspectId, caseData.suspects).id;
+      const b = resolveSuspectRef(c.statementB.suspectId, caseData.suspects).id;
+      if (!a || !b) return reject('nierozpoznany świadek');
+      if (a === b) return reject('ten sam świadek po obu stronach');
+      if (!validSeverities.has(c.severity)) return reject('zła waga');
+
+      const subject = String(c.subject ?? '').trim();
+      if (subject.length < 3) return reject('brak przedmiotu sporu');
+
+      // Filtry kodowe — prompt sam tego nie gwarantuje na modelu 70B.
+      if (!subjectMentionedByBoth(subject, messages, a, b)) {
+        return reject(`przedmiot "${subject}" nie występuje u obu świadków`);
+      }
+      const textA = String(c.statementA.text ?? '');
+      const textB = String(c.statementB.text ?? '');
+      if (!quoteAppearsInTranscript(textA, messages, a)) return reject('cytat A nie padł w zeznaniu');
+      if (!quoteAppearsInTranscript(textB, messages, b)) return reject('cytat B nie padł w zeznaniu');
+
+      result.push({
         id: `xwit-${Date.now()}-${i}`,
-        topic: String(c.topic ?? '').slice(0, 60),
-        statementA: {
-          suspectId: c.statementA.suspectId as SuspectId,
-          text: String(c.statementA.text ?? '').slice(0, 150),
-        },
-        statementB: {
-          suspectId: c.statementB.suspectId as SuspectId,
-          text: String(c.statementB.text ?? '').slice(0, 150),
-        },
+        subject: subject.slice(0, 60),
+        topic: String(c.topic ?? subject).slice(0, 60),
+        statementA: { suspectId: a as SuspectId, text: textA.slice(0, 150) },
+        statementB: { suspectId: b as SuspectId, text: textB.slice(0, 150) },
         severity: c.severity,
         reasoning: String(c.reasoning ?? '').slice(0, 200),
-      }));
+      });
+    });
+
+    return result.slice(0, 5);
   } catch (e) {
     console.warn('[CrossWitnessAnalyzer] failed:', e);
     return [];

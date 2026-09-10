@@ -1,9 +1,38 @@
 import { GeoLocation } from '../types';
 
-const cache = new Map<string, GeoLocation | null>();
+/** Wynik geokodowania. Rozróżnienie `far` / `not_found` / `error` jest celowe: wcześniej
+ *  wszystkie trzy przypadki dawały to samo ciche `null`, więc UI kłamał („nie znaleziono"),
+ *  gdy miejsce zostało znalezione i tylko odrzucone za odległość. */
+export type GeocodeOutcome =
+  | { status: 'ok'; location: GeoLocation; distanceKm: number | null }
+  | { status: 'far'; location: GeoLocation; distanceKm: number }
+  | { status: 'not_found' }
+  | { status: 'error'; message: string };
+
+interface NominatimResult {
+  lat: string;
+  lon: string;
+  display_name: string;
+  class?: string;
+  type?: string;
+  importance?: number;
+  /** Rozbity adres (przy `addressdetails=1`) — z niego składamy czytelny zapis. */
+  address?: Record<string, string | undefined>;
+}
+
+/** Powyżej tego dystansu wynik jest oznaczany jako `far` — NIE odrzucany. Alibi 300 km od
+ *  miejsca zbrodni to materiał dowodowy, a nie błąd geokodera. Próg służy wyłącznie temu,
+ *  żeby UI mogło zapytać autora „czy na pewno to miejsce?". */
+export const FAR_DISTANCE_KM = 150;
+
+const cache = new Map<string, GeocodeOutcome>();
+/** Zapytania w toku. Mapa i edytor potrafią poprosić o ten sam adres, zanim pierwsza odpowiedź
+ *  wróci — bez współdzielenia obietnicy każde takie wywołanie szło do Nominatim osobno,
+ *  a limit usługi to jedno zapytanie na sekundę. */
+const inflight = new Map<string, Promise<GeocodeOutcome>>();
 let lastRequestAt = 0;
 
-/** Odległość haversine w km — do odrzucania wildly-nietrafionych wyników geokodowania. */
+/** Odległość haversine w km. */
 export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   const R = 6371;
   const dLat = ((b.lat - a.lat) * Math.PI) / 180;
@@ -18,46 +47,156 @@ export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; ln
  *  tej precyzji i zwracają zero wyników dla pełnego adresu, ale dobrze radzą sobie z samą
  *  ulicą + numerem + miastem. */
 export function simplifyAddress(q: string): string {
-  return q
+  return normalizeAddress(q)
     .replace(/\b(lok|m|apt|mieszk)\.?\s*\d+\b/gi, '')
     .replace(/\b\d{2}-\d{3}\b/g, '')
+    .replace(STREET_PREFIX_FALLBACK, '$1')
     .replace(/,\s*,/g, ',')
     .replace(/,\s*$/, '')
+    .replace(/\s{2,}/g, ' ')
     .trim();
 }
 
-async function nominatimSearch(query: string, biasCenter?: { lat: number; lng: number }): Promise<GeoLocation | null> {
+/** „ul." i „ulica" przed nazwą ulicy. Nominatim NIE indeksuje tego skrótu: zapytanie
+ *  „ul. Mokotowska 12, Warszawa" zwraca zero wyników, a „Mokotowska 12, Warszawa" trafia
+ *  w budynek. Tak zapisuje adres praktycznie każdy polski użytkownik — i tak podpowiadał
+ *  formularz — więc bez tej normalizacji geokoder zawodził niemal przy każdym adresie.
+ *  Przedrostek nigdy nie pomaga w wyszukiwaniu, dlatego usuwamy go już przed PIERWSZĄ próbą. */
+const STREET_PREFIX_ALWAYS = /(^|[\s,(])(?:ul\.\s*|ulica\s+)/gi;
+
+/** Pozostałe przedrostki („al.", „pl.", „os."). Część z nich Nominatim rozumie („al.
+ *  Jerozolimskie" działa), więc zdejmujemy je dopiero w próbie awaryjnej, gdy pierwsza
+ *  nic nie dała — żeby nie psuć zapytań, które już trafiają. */
+const STREET_PREFIX_FALLBACK = /(^|[\s,(])(?:al\.\s*|aleja\s+|aleje\s+|pl\.\s*|plac\s+|os\.\s*|osiedle\s+)/gi;
+
+/** Adres w postaci, którą Nominatim rozumie: bez „ul.", z pojedynczymi spacjami. */
+export function normalizeAddress(q: string): string {
+  return q.replace(STREET_PREFIX_ALWAYS, '$1').replace(/\s{2,}/g, ' ').trim();
+}
+
+/** Typy obiektów OSM opisujące konkretny punkt adresowy — mają pierwszeństwo przed
+ *  jednostkami administracyjnymi (miasto, województwo), bo zapytanie w tej aplikacji to
+ *  prawie zawsze adres albo nazwa lokalu, nie region. */
+const SPECIFIC_CLASSES = new Set(['place', 'building', 'amenity', 'shop', 'tourism', 'office', 'leisure']);
+const SPECIFIC_TYPES = new Set(['house', 'building', 'residential', 'apartments', 'hotel', 'restaurant', 'bar', 'cafe']);
+const ADMIN_TYPES = new Set(['administrative', 'state', 'region', 'county', 'province', 'country']);
+
+/** Deterministyczny ranking kandydatów z Nominatim. Bliskość do środka mapy sprawy jest
+ *  wyłącznie premią rozstrzygającą remis — NIGDY filtrem, inaczej odległe (ale poprawne)
+ *  miejsce przegrywa z bliskim (ale błędnym). Eksportowane do testów. */
+export function pickBestResult(
+  results: NominatimResult[],
+  biasCenter?: { lat: number; lng: number }
+): NominatimResult | null {
+  if (!Array.isArray(results) || results.length === 0) return null;
+
+  const score = (r: NominatimResult): number => {
+    let s = 0;
+    if (r.type && ADMIN_TYPES.has(r.type)) s -= 40;
+    if (r.type && SPECIFIC_TYPES.has(r.type)) s += 30;
+    if (r.class && SPECIFIC_CLASSES.has(r.class)) s += 20;
+    if (r.class === 'highway') s += 15; // ulica z numerem
+    s += (typeof r.importance === 'number' ? r.importance : 0) * 10;
+    if (biasCenter) {
+      const d = distanceKm({ lat: parseFloat(r.lat), lng: parseFloat(r.lon) }, biasCenter);
+      // Maksymalnie 8 pkt premii, malejąco — mniej niż różnica między typem konkretnym
+      // a administracyjnym, więc nie potrafi samodzielnie przeważyć trafności typu.
+      s += 8 / (1 + d / 25);
+    }
+    return s;
+  };
+
+  let best = results[0];
+  let bestScore = score(results[0]);
+  for (let i = 1; i < results.length; i++) {
+    const sc = score(results[i]);
+    if (sc > bestScore) {
+      best = results[i];
+      bestScore = sc;
+    }
+  }
+  return best;
+}
+
+/** Czytelny adres: ulica z numerem, dzielnica, miasto.
+ *
+ *  Pełne `display_name` z Nominatim zaczyna się od nazwy lokalu stojącego pod adresem („Sucré,
+ *  12, Mokotowska…"), a kończy województwem, kodem i krajem — i tak trafiało na mapę, ucięte w
+ *  pół słowa. Składamy adres z pól `address`, pomijając nazwy lokali i poziomy administracyjne. */
+export function formatAddress(r: Pick<NominatimResult, 'display_name' | 'address'>): string {
+  const a = r.address ?? {};
+  const street = [a.road ?? a.pedestrian ?? a.square ?? a.footway ?? a.path, a.house_number]
+    .filter((x) => x && x.trim())
+    .join(' ');
+  const locality = a.city ?? a.town ?? a.village ?? a.municipality ?? a.hamlet;
+  const district = a.suburb ?? a.city_district ?? a.quarter ?? a.neighbourhood;
+  const parts = [street, district && district !== locality ? district : '', locality ?? ''].filter((p) => p && p.trim());
+  if (parts.length > 0) return parts.join(', ');
+  // Bez szczegółów adresu: pierwsze trzy człony pełnej nazwy, bez województwa, kodu i kraju.
+  return (r.display_name ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(', ');
+}
+
+async function nominatimSearch(
+  query: string,
+  biasCenter?: { lat: number; lng: number }
+): Promise<GeoLocation | null> {
   const wait = Math.max(0, 1100 - (Date.now() - lastRequestAt));
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   lastRequestAt = Date.now();
 
-  const params = new URLSearchParams({ q: query, format: 'json', limit: '1' });
+  const params = new URLSearchParams({ q: query, format: 'json', limit: '5', addressdetails: '1' });
   if (biasCenter) {
-    const d = 0.15; // ~15-20km w stopniach — miękkie naprowadzenie na okolicę sprawy
+    const d = 0.15; // ~15-20km w stopniach — miękkie naprowadzenie, nie ograniczenie
     params.set('viewbox', `${biasCenter.lng - d},${biasCenter.lat + d},${biasCenter.lng + d},${biasCenter.lat - d}`);
     params.set('bounded', '0');
   }
   const res = await fetch(`https://nominatim.openstreetmap.org/search?${params}`);
-  const results = res.ok ? await res.json() : [];
-  const top = Array.isArray(results) ? results[0] : null;
-  return top ? { lat: parseFloat(top.lat), lng: parseFloat(top.lon), address: top.display_name } : null;
+  // Odpowiedź błędna (np. 429 przy przekroczonym limicie usługi) to AWARIA, a nie „nie
+  // znaleziono". Wcześniej zamieniała się w pustą listę i edytor mówił autorowi, że adres jest
+  // zły, choć adres był dobry, a usługa po prostu chwilowo odmówiła.
+  if (!res.ok) throw new Error(`usługa geokodowania odpowiedziała błędem HTTP ${res.status}`);
+  const results = await res.json();
+  const top = pickBestResult(Array.isArray(results) ? results : [], biasCenter);
+  return top ? { lat: parseFloat(top.lat), lng: parseFloat(top.lon), address: formatAddress(top) } : null;
 }
 
-/** Geokoduje nazwę/adres wspomniany w zeznaniu przez darmowe Nominatim (OpenStreetMap) —
- *  bez klucza API, zero kosztu. Cache w pamięci procesu + throttling ~1 zapytanie/s
- *  (limit Nominatim usage policy). `biasCenter` (środek mapy sprawy) naprowadza wyniki
- *  na właściwą okolicę bez sztywnego ograniczania — świadek nie musi podać pełnego adresu,
- *  wystarczy nazwa, żeby prokurator sam ustalił, gdzie to jest, na żywo, bez wcześniej
- *  wpisanej listy miejsc. */
-export async function geocodeLocation(
+/** Geokoduje nazwę/adres przez darmowe Nominatim (OpenStreetMap) — bez klucza API, zero kosztu.
+ *  Cache w pamięci procesu + throttling ~1 zapytanie/s (limit Nominatim usage policy).
+ *  Zwraca pełny wynik, żeby wołający mógł odróżnić „nie znaleziono" od „znaleziono daleko". */
+export async function geocodeDetailed(
   query: string,
   biasCenter?: { lat: number; lng: number }
-): Promise<GeoLocation | null> {
-  const trimmed = query.trim();
+): Promise<GeocodeOutcome> {
+  // Klucz pamięci podręcznej liczony z adresu po normalizacji — „ul. Mokotowska 12" i
+  // „Mokotowska 12" to ten sam adres i nie mogą iść do usługi dwa razy.
+  const trimmed = normalizeAddress(query.trim());
   const key = trimmed.toLowerCase();
-  if (!key) return null;
-  if (cache.has(key)) return cache.get(key)!;
+  if (!key) return { status: 'not_found' };
+  const cached = cache.get(key);
+  if (cached) return cached;
+  const pending = inflight.get(key);
+  if (pending) return pending;
 
+  const request = resolveOutcome(trimmed, key, query, biasCenter);
+  inflight.set(key, request);
+  try {
+    return await request;
+  } finally {
+    inflight.delete(key);
+  }
+}
+
+async function resolveOutcome(
+  trimmed: string,
+  key: string,
+  query: string,
+  biasCenter?: { lat: number; lng: number }
+): Promise<GeocodeOutcome> {
   try {
     let loc = await nominatimSearch(trimmed, biasCenter);
 
@@ -70,18 +209,34 @@ export async function geocodeLocation(
       }
     }
 
-    // Odrzucamy wildly-nietrafiony wynik (inne miasto/kraj) zamiast mylić na mapie.
-    if (loc && biasCenter && distanceKm(loc, biasCenter) > 150) {
-      console.info('[Geocoder] wynik zbyt daleko od sprawy, odrzucam:', query, '→', loc.address);
-      loc = null;
+    let outcome: GeocodeOutcome;
+    if (!loc) {
+      console.info('[Geocoder] brak wyniku dla:', query);
+      outcome = { status: 'not_found' };
+    } else {
+      const d = biasCenter ? distanceKm(loc, biasCenter) : null;
+      outcome =
+        d !== null && d > FAR_DISTANCE_KM
+          ? { status: 'far', location: loc, distanceKm: d }
+          : { status: 'ok', location: loc, distanceKm: d };
     }
-
-    if (!loc) console.info('[Geocoder] brak wyniku dla:', query);
-    cache.set(key, loc);
-    return loc;
+    cache.set(key, outcome);
+    return outcome;
   } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
     console.warn('[Geocoder] geokodowanie nieudane:', query, e);
-    cache.set(key, null);
-    return null;
+    // Awarii sieci NIE zapisujemy w cache: chwilowy brak łączności trwale blokowałby
+    // ten adres do końca sesji, a ponowna próba po powrocie sieci nic by nie dała.
+    return { status: 'error', message };
   }
+}
+
+/** Wygodny wariant dla wołających, którym wystarcza „są współrzędne albo ich nie ma".
+ *  Wynik `far` jest tu AKCEPTOWANY — odległe miejsce nadal jest miejscem. */
+export async function geocodeLocation(
+  query: string,
+  biasCenter?: { lat: number; lng: number }
+): Promise<GeoLocation | null> {
+  const outcome = await geocodeDetailed(query, biasCenter);
+  return outcome.status === 'ok' || outcome.status === 'far' ? outcome.location : null;
 }

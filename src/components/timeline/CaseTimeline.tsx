@@ -1,8 +1,11 @@
-import { useState, useMemo, type ReactNode, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useMemo, type ReactNode, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { TimelineRange, TimelineConfig } from '../../types';
 import { EmptyStateOverlay } from '../common/EmptyStateOverlay';
 import { cn } from '../../lib/cn';
+import { assignLanes, assignRangeRows, laneGeometry } from '../../lib/timelineLanes';
+import { eventTimesDiffer, rangeTimesDiffer } from '../../lib/timelineMerge';
+import { countLabel } from '../../lib/plural';
 
 /** Dymek z opisem renderowany do document.body — ucieka spod overflow-hidden korzenia
  *  aplikacji, więc nigdy nie zostaje ucięty niezależnie od tego, gdzie na osi (który pas,
@@ -36,6 +39,10 @@ export interface TimelineEvent {
   label: string;
   color: 'cyan' | 'amber' | 'rose' | 'slate' | 'violet' | 'emerald';
   description?: string;
+  /** Kto zeznał to zdarzenie (id osób). Ten sam fakt od kilku osób = jedna kropka. */
+  witnesses?: string[];
+  /** Godzina podana przez każdego świadka — różnica godzin to materiał sprzeczności. */
+  variants?: Array<{ witness: string; time: string }>;
 }
 
 interface CaseTimelineProps {
@@ -46,12 +53,23 @@ interface CaseTimelineProps {
   highlightActive?: boolean;
   highlightedEventIds?: Set<string>;
   highlightedRangeIds?: Set<string>;
+  /** Id osoby → imię i nazwisko, do dymków z wersjami godzin różnych świadków. */
+  suspectNames?: Record<string, string>;
 }
 
 function shortLabel(label: string, max = 48): string {
   if (label.length <= max) return label;
   return label.slice(0, max - 1) + '…';
 }
+
+/** Etykieta zdarzenia to godzina + JEDNA linia opisu. 30 znaków fontu 10 px mieści się w
+ *  200 px szerokości etykiety, więc etykieta ma stałą wysokość i pasy mogą ją zagwarantować.
+ *  Pełna treść jest w dymku po najechaniu. Wcześniej opis zawijał się na 2-3 linie, etykieta
+ *  rosła ponad odstęp między pasami i sąsiednie etykiety wchodziły na siebie. */
+const EVENT_LABEL_CHARS = 30;
+const EVENT_LABEL_HEIGHT_PX = 34;
+const RANGE_LABEL_CHARS = 26;
+const RANGE_SLOT_PX = 18;
 
 /** Czy godzina jest w widocznym oknie osi (obsługuje wrapping np. 18:00→05:00). */
 function isInRange(time: string, startHour: number, endHour: number): boolean {
@@ -139,27 +157,10 @@ const rangeLabelText: Record<string, string> = {
 interface LaidEvent extends TimelineEvent {
   xPercent: number;
   laneOffset: number;
-}
-
-function assignLanes(events: TimelineEvent[], startHour: number, endHour: number, collisionPct = 14): LaidEvent[] {
-  const sorted = [...events].sort((a, b) => {
-    return timeToPercent(a.time, startHour, endHour) - timeToPercent(b.time, startHour, endHour);
-  });
-  const laneRightmost = new Map<number, number>();
-  const laneOrder = [1, -1, 2, -2, -3];
-  return sorted.map((ev) => {
-    const x = timeToPercent(ev.time, startHour, endHour);
-    let chosenLane = laneOrder[0];
-    for (const lane of laneOrder) {
-      const rightmost = laneRightmost.get(lane);
-      if (rightmost === undefined || x - rightmost >= collisionPct) {
-        chosenLane = lane;
-        break;
-      }
-    }
-    laneRightmost.set(chosenLane, x);
-    return { ...ev, xPercent: x, laneOffset: chosenLane };
-  });
+  /** Ustawione, gdy zdarzenie zostało zwinięte pod inne (klaster) — wtedy nie rysujemy etykiety. */
+  clusterAnchorId?: string;
+  /** Na kotwicy klastra: ile zdarzeń reprezentuje (łącznie z sobą). */
+  clusterSize?: number;
 }
 
 export function CaseTimeline({
@@ -169,12 +170,42 @@ export function CaseTimeline({
   highlightActive = false,
   highlightedEventIds,
   highlightedRangeIds,
+  suspectNames = {},
 }: CaseTimelineProps) {
+  const witnessName = (id: string) => suspectNames[id] ?? id;
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [hoveredRangeId, setHoveredRangeId] = useState<string | null>(null);
   // Rect hoverowanego elementu — zasila TooltipPortal, żeby dymek nigdy nie był ucięty.
   const [hoverRect, setHoverRect] = useState<DOMRect | null>(null);
+  const [expandedCluster, setExpandedCluster] = useState<string | null>(null);
+  const plotRef = useRef<HTMLDivElement | null>(null);
+  // Domyślne wymiary dobrane tak, żeby pierwszy render (przed pomiarem) dawał sensowny układ
+  // i nie było widocznego przeskoku po zmierzeniu kontenera.
+  const [plotSize, setPlotSize] = useState({ w: 900, h: 200 });
   const { startHour, endHour, displayDate, crimeWindow } = config;
+
+  useLayoutEffect(() => {
+    const el = plotRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const apply = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        setPlotSize((prev) =>
+          Math.abs(prev.w - r.width) < 1 && Math.abs(prev.h - r.height) < 1
+            ? prev
+            : { w: r.width, h: r.height }
+        );
+      }
+    };
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Rozwinięty klaster zamykamy, gdy zmieni się zestaw zdarzeń — inaczej wskazywałby na kotwicę,
+  // która po przeliczeniu pasów może już nie istnieć.
+  useEffect(() => setExpandedCluster(null), [events]);
 
   // Zawęża (nigdy nie rozszerza) skonfigurowane okno do godzin, w których faktycznie coś
   // się dzieje — z marginesem i twardą gwarancją objęcia okna zbrodni. Puste dane → oryginalne
@@ -226,11 +257,6 @@ export function CaseTimeline({
     () => events.filter((ev) => isInRange(ev.time, effStartHour, effEndHour)),
     [events, effStartHour, effEndHour]
   );
-  const laidOut = useMemo(
-    () => assignLanes(inRangeEvents, effStartHour, effEndHour),
-    [inRangeEvents, effStartHour, effEndHour]
-  );
-
   const visibleRanges = useMemo(() => {
     const mapped = ranges.map((r) => {
       const clampedStart = clampToRange(r.startTime, effStartHour, effEndHour);
@@ -241,37 +267,87 @@ export function CaseTimeline({
         endPct: timeToPercent(clampedEnd, effStartHour, effEndHour),
       };
     });
-    // Sloty pionowe etykiet pasm (3 rzędy przy górnej krawędzi): etykiety pasm zaczynających się
-    // blisko siebie w poziomie trafiają do różnych rzędów, żeby na siebie nie nachodziły.
-    const sorted = [...mapped].sort((a, b) => a.startPct - b.startPct);
-    const slotLastStart = [-100, -100, -100];
-    const slotById = new Map<string, number>();
-    for (const r of sorted) {
-      let chosen = slotLastStart.indexOf(Math.min(...slotLastStart));
-      for (let s = 0; s < slotLastStart.length; s++) {
-        if (r.startPct - slotLastStart[s] >= 20) {
-          chosen = s;
-          break;
-        }
-      }
-      slotLastStart[chosen] = r.startPct;
-      slotById.set(r.id, chosen);
-    }
-    return mapped.map((r) => ({ ...r, labelSlot: slotById.get(r.id) ?? 0 }));
-  }, [ranges, effStartHour, effEndHour]);
+    // Podpis przedziału jest przycinany do szerokości WŁASNEGO paska, a rzędy przydzielane po
+    // nakładaniu się samych pasków. Dzięki temu dwa widoczne podpisy nigdy się nie nakładają —
+    // wcześniej podpis wychodził poza pasek, a przy kilku równoczesnych przedziałach powstawały
+    // zlepki typu „Nieobecność w budynkuecność w restauracji". Pasek bez wolnego rzędu (albo za
+    // wąski na tekst) zostaje bez podpisu; pełna treść jest w dymku.
+    const maxRows = Math.max(1, Math.min(4, Math.floor((plotSize.h * 0.3) / RANGE_SLOT_PX)));
+    const toPx = (pct: number) => (pct / 100) * plotSize.w;
+    const rows = assignRangeRows(
+      mapped.map((r) => ({ id: r.id, startPx: toPx(r.startPct), endPx: toPx(Math.max(r.endPct, r.startPct + 0.5)) })),
+      maxRows
+    );
+    return mapped.map((r) => ({
+      ...r,
+      labelRow: rows.get(r.id) ?? null,
+      barPx: toPx(Math.max(r.endPct - r.startPct, 0.5)),
+    }));
+  }, [ranges, effStartHour, effEndHour, plotSize.w, plotSize.h]);
 
-  // Nad osią tylko 2 pasy (górny margines zajmują sloty etykiet pasm); pod osią 3.
-  // Skrajne pasy z dala od krawędzi, żeby 2-liniowe etykiety nie były przycinane.
-  const laneYPercent = (lane: number): number => {
-    const map: Record<number, number> = {
-      1: 40,
-      2: 28,
-      [-1]: 64,
-      [-2]: 78,
-      [-3]: 90,
-    };
-    return map[lane] ?? 50;
-  };
+  // Górny pas zajęty przez podpisy przedziałów (albo sam napis „Okno zbrodni") — etykiety
+  // zdarzeń nie mogą w niego wchodzić.
+  const topReservedPx = useMemo(() => {
+    const usedRows = visibleRanges.map((r) => r.labelRow).filter((row): row is number => row !== null);
+    if (usedRows.length > 0) {
+      // Pasmo stoi 8 px od góry, podpis w nim 4 px niżej, każdy rząd ma 18 px.
+      return 30 + Math.max(...usedRows) * RANGE_SLOT_PX;
+    }
+    return crimeWindow ? 20 : 4;
+  }, [visibleRanges, crimeWindow]);
+
+  // Liczba i położenie pasów wynikają z REALNEJ wysokości panelu, liczone w pikselach.
+  // Kolizje poziome (assignLanes) też są w pikselach — inaczej tolerancja zależałaby od
+  // szerokości okna czasowego (14% z 3 h to ~25 min, a z 12 h już ~100 min).
+  const geometry = useMemo(
+    () => laneGeometry({ heightPx: plotSize.h, topReservedPx, labelHeightPx: EVENT_LABEL_HEIGHT_PX }),
+    [plotSize.h, topReservedPx]
+  );
+  const laneCount = geometry.laneCount;
+
+  const laidOut = useMemo<LaidEvent[]>(() => {
+    const byId = new Map(inRangeEvents.map((ev) => [ev.id, ev]));
+    return assignLanes(
+      // Szerokość liczona dla KAŻDEJ etykiety z jej tekstu (font 10 px ≈ 6,2 px/znak): linia godziny
+      // z ewentualnym „+N zdarzeń" albo skrócony opis — dłuższa z nich wyznacza prostokąt.
+      inRangeEvents.map((ev) => ({
+        id: ev.id,
+        time: ev.time,
+        label: ev.label,
+        widthPx: Math.min(200, Math.max(18, Math.min(ev.label.length, EVENT_LABEL_CHARS)) * 6.2 + 16),
+      })),
+      {
+        startHour: effStartHour,
+        endHour: effEndHour,
+        widthPx: plotSize.w,
+        laneCount,
+      }
+    ).map((a) => {
+      const ev = byId.get(a.id)!;
+      return {
+        ...ev,
+        xPercent: a.xPercent,
+        laneOffset: a.lane,
+        clusterAnchorId: a.clusterAnchorId,
+        clusterSize: a.clusterSize,
+      };
+    });
+  }, [inRangeEvents, effStartHour, effEndHour, plotSize.w, laneCount]);
+
+  /** Zdarzenia zwinięte pod daną kotwicę — do rozwinięcia po kliknięciu. */
+  const clusterMembers = useMemo(() => {
+    const map = new Map<string, LaidEvent[]>();
+    for (const ev of laidOut) {
+      if (!ev.clusterAnchorId) continue;
+      const list = map.get(ev.clusterAnchorId) ?? [];
+      list.push(ev);
+      map.set(ev.clusterAnchorId, list);
+    }
+    return map;
+  }, [laidOut]);
+
+  /** Rysujemy tylko kotwice — zwinięte zdarzenia pokazuje dopiero rozwinięty klaster. */
+  const placedEvents = useMemo(() => laidOut.filter((ev) => !ev.clusterAnchorId), [laidOut]);
 
   return (
     <div className="relative w-full h-full flex flex-col select-none px-12">
@@ -287,7 +363,7 @@ export function CaseTimeline({
         </span>
       </div>
 
-      <div className="relative flex-1 min-h-0">
+      <div ref={plotRef} className="relative flex-1 min-h-0">
         {events.length === 0 && ranges.length === 0 && (
           <EmptyStateOverlay>Oczekiwanie na zeznania…</EmptyStateOverlay>
         )}
@@ -319,19 +395,28 @@ export function CaseTimeline({
                   setHoverRect(null);
                 }}
               >
-                {/* Jedna linia w slocie przy górnej krawędzi pasma — pełna treść w tooltipie. */}
-                <div
-                  className={cn(
-                    'absolute left-1 whitespace-nowrap text-[9px] font-mono px-1.5 py-0.5 rounded border bg-slate-950/85 leading-tight pointer-events-none',
-                    rangeLabelText[r.color] ?? rangeLabelText.slate
-                  )}
-                  style={{ top: 4 + r.labelSlot * 18 }}
-                >
-                  <span className="font-bold">
-                    {r.startTime}–{r.endTime}
-                  </span>
-                  <span className="font-normal"> · {shortLabel(r.label, 36)}</span>
-                </div>
+                {/* Jedna linia w rzędzie przy górnej krawędzi pasma, przycięta do szerokości paska —
+                    pełna treść w dymku. */}
+                {r.labelRow !== null && r.barPx >= 40 && (
+                  <div
+                    className={cn(
+                      'absolute left-0.5 whitespace-nowrap overflow-hidden text-ellipsis text-[9px] font-mono px-1 py-0.5 rounded border bg-slate-950/85 leading-tight pointer-events-none',
+                      rangeLabelText[r.color] ?? rangeLabelText.slate
+                    )}
+                    style={{ top: 4 + r.labelRow * RANGE_SLOT_PX, maxWidth: r.barPx - 4 }}
+                  >
+                    <span className="font-bold">
+                      {r.startTime}–{r.endTime}
+                    </span>
+                    <span className="font-normal"> · {shortLabel(r.label, RANGE_LABEL_CHARS)}</span>
+                    {(r.witnesses?.length ?? 0) > 1 && (
+                      <span className={cn('font-bold', rangeTimesDiffer(r) ? 'text-amber-300' : '')}>
+                        {' '}
+                        · {r.witnesses!.length} os.{rangeTimesDiffer(r) ? ' ⚠' : ''}
+                      </span>
+                    )}
+                  </div>
+                )}
                 {/* Przy podświetleniu wartości graniczne przedziału stają na krawędziach pasma. */}
                 {emphasized && (
                   <>
@@ -362,6 +447,19 @@ export function CaseTimeline({
                       {r.startTime}–{r.endTime} · {r.label}
                     </div>
                     <div className="text-slate-200">{r.description ?? r.label}</div>
+                    {/* Ten sam fakt od kilku świadków — każda wersja godzin zostaje widoczna. */}
+                    {(r.variants?.length ?? 0) > 1 && (
+                      <div className="mt-2 pt-2 border-t border-slate-700 space-y-0.5">
+                        <div className={cn('text-[9px] font-mono uppercase tracking-widest', rangeTimesDiffer(r) ? 'text-amber-400' : 'text-slate-500')}>
+                          {rangeTimesDiffer(r) ? 'Rozbieżne godziny w zeznaniach' : 'Zgodne zeznania'}
+                        </div>
+                        {r.variants!.map((v, i) => (
+                          <div key={i} className="text-[10px] text-slate-300">
+                            {witnessName(v.suspectId)}: {v.startTime}–{v.endTime}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </TooltipPortal>
               )}
@@ -406,17 +504,22 @@ export function CaseTimeline({
           );
         })}
 
-        {laidOut.map((ev) => {
+        {placedEvents.map((ev) => {
+          const members = clusterMembers.get(ev.id) ?? [];
+          const isCluster = members.length > 0;
+          const isExpanded = expandedCluster === ev.id;
           const isHovered = hoveredId === ev.id;
-          const isLit = highlightActive && (highlightedEventIds?.has(ev.id) ?? false);
+          // Klaster świeci, gdy podświetlone jest którekolwiek ze zwiniętych pod nim zdarzeń —
+          // inaczej powiązanie z grafem gubiłoby się dla wszystkiego poza kotwicą.
+          const isLit =
+            highlightActive &&
+            (highlightedEventIds?.has(ev.id) || members.some((m) => highlightedEventIds?.has(m.id)) || false);
           const isDimmed = highlightActive && !isLit;
-          const labelTop = laneYPercent(ev.laneOffset);
-          const labelTransform =
-            ev.xPercent < 8
-              ? 'translate(0%, -50%)'
-              : ev.xPercent > 92
-              ? 'translate(-100%, -50%)'
-              : 'translate(-50%, -50%)';
+          const labelTopPx = geometry.laneCenterPx(ev.laneOffset);
+          const axisPx = plotSize.h / 2;
+          // Przy krawędziach etykieta wyrównuje się do kropki zamiast wystawać poza panel.
+          const hShift = ev.xPercent < 8 ? '0%' : ev.xPercent > 92 ? '-100%' : '-50%';
+          const labelTransform = `translate(${hShift}, -50%)`;
 
           return (
             <div key={ev.id}>
@@ -446,8 +549,8 @@ export function CaseTimeline({
                 className={cn('absolute w-px', tickColorMap[ev.color] ?? tickColorMap.slate)}
                 style={{
                   left: `${ev.xPercent}%`,
-                  top: `${Math.min(labelTop, 50)}%`,
-                  height: `${Math.abs(labelTop - 50)}%`,
+                  top: `${Math.min(labelTopPx, axisPx)}px`,
+                  height: `${Math.abs(labelTopPx - axisPx)}px`,
                   transform: 'translateX(-50%)',
                   opacity: isDimmed ? 0.15 : 0.6,
                 }}
@@ -455,21 +558,67 @@ export function CaseTimeline({
 
               <div
                 className={cn(
-                  'absolute whitespace-normal max-w-[200px] w-max text-[10px] font-mono font-bold transition-opacity pointer-events-none',
+                  'absolute max-w-[200px] w-max text-[10px] font-mono font-bold transition-opacity pointer-events-none',
                   'px-1.5 py-0.5 rounded border flex flex-col leading-tight',
                   labelBoxMap[ev.color] ?? labelBoxMap.slate,
                   isHovered || isLit ? 'opacity-100' : isDimmed ? 'opacity-25' : 'opacity-90'
                 )}
                 style={{
                   left: `${ev.xPercent}%`,
-                  top: `${labelTop}%`,
+                  top: `${labelTopPx}px`,
                   transform: labelTransform,
                 }}
                 title={ev.label}
               >
-                <span>{ev.time}</span>
-                <span className="normal-case tracking-normal font-normal">{shortLabel(ev.label)}</span>
+                {/* Licznik klastra stoi w linii z godziną, nie w trzeciej linii — etykieta ma
+                    stałą wysokość, którą gwarantuje rozmieszczenie pasów. */}
+                <span className="whitespace-nowrap">
+                  {ev.time}
+                  {isCluster && (
+                    <span
+                      className="pointer-events-auto cursor-pointer normal-case tracking-normal font-normal opacity-80 underline decoration-dotted ml-1.5"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setExpandedCluster(isExpanded ? null : ev.id);
+                      }}
+                    >
+                      {/* Polski wymaga trzech form, nie dwóch: „5 zdarzenia" to potworek. */}
+                      {isExpanded
+                        ? '▾ zwiń'
+                        : `+${countLabel(members.length, 'zdarzenie', 'zdarzenia', 'zdarzeń')}`}
+                    </span>
+                  )}
+                </span>
+                <span className="normal-case tracking-normal font-normal whitespace-nowrap overflow-hidden text-ellipsis">
+                  {shortLabel(ev.label, EVENT_LABEL_CHARS)}
+                </span>
               </div>
+
+              {/* Rozwinięty klaster: zdarzenia, które nie zmieściły się na żadnym pasie.
+                  Wcześniej po prostu nakładały się na siebie w nieczytelną plamę. */}
+              {isCluster && isExpanded && (
+                <div
+                  className={cn(
+                    'absolute z-30 w-max max-w-[260px] rounded border bg-slate-900/95 p-2 shadow-xl',
+                    labelBoxMap[ev.color] ?? labelBoxMap.slate
+                  )}
+                  style={{
+                    left: `${ev.xPercent}%`,
+                    // Lista rozwija się tuż POD etykietą kotwicy, a nie na niej.
+                    top: `${labelTopPx + EVENT_LABEL_HEIGHT_PX / 2 + 2}px`,
+                    transform: `translateX(${hShift})`,
+                  }}
+                >
+                  <ul className="space-y-1">
+                    {members.map((m) => (
+                      <li key={m.id} className="text-[10px] font-mono leading-tight">
+                        <span className="font-bold">{m.time}</span>{' '}
+                        <span className="normal-case tracking-normal font-normal">{shortLabel(m.label, 40)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {isHovered && hoverRect && ev.description && (
                 <TooltipPortal rect={hoverRect}>
@@ -478,6 +627,18 @@ export function CaseTimeline({
                       {ev.time} · {ev.label}
                     </div>
                     <div className="text-slate-200">{ev.description}</div>
+                    {(ev.variants?.length ?? 0) > 1 && (
+                      <div className="mt-2 pt-2 border-t border-slate-700 space-y-0.5">
+                        <div className={cn('text-[9px] font-mono uppercase tracking-widest', eventTimesDiffer(ev) ? 'text-amber-400' : 'text-slate-500')}>
+                          {eventTimesDiffer(ev) ? 'Rozbieżne godziny w zeznaniach' : 'Zgodne zeznania'}
+                        </div>
+                        {ev.variants!.map((v, i) => (
+                          <div key={i} className="text-[10px] text-slate-300">
+                            {witnessName(v.witness)}: {v.time}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </TooltipPortal>
               )}

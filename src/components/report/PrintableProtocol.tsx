@@ -1,8 +1,11 @@
 import { useMemo } from 'react';
 import { Printer, X } from 'lucide-react';
 import { getCrossWitnessCache } from '../../agents/pipeline';
-import type { CaseData, Message, TestimonyLink, TestimonyNode, VerdictReasoning } from '../../types';
-import type { LocationMention } from '../../App';
+import { assessSuspects, closingStatement, incriminatingContradictions } from '../../lib/suspectAssessment';
+import { computeEvidenceCoverage } from '../../lib/evidenceCoverage';
+import { evidenceLabel } from '../../lib/evidenceRefs';
+import { countLabel } from '../../lib/plural';
+import type { CaseData, LocationMention, Message, TestimonyLink, TestimonyNode, VerdictReasoning } from '../../types';
 
 interface PrintableProtocolProps {
   caseData: CaseData;
@@ -54,7 +57,15 @@ export function PrintableProtocol({
   }, [messages, caseData]);
 
   const contradictions = getCrossWitnessCache();
-  const contradictionNodes = useMemo(() => nodes.filter((n) => n.status === 'contradiction'), [nodes]);
+  // Węzeł oczyszczający też nosi status `contradiction` (przeczy innej wersji) — do sekcji
+  // „wykryte sprzeczności" wolno wpisać wyłącznie materiał realnie obciążający.
+  const contradictionNodes = useMemo(() => incriminatingContradictions(nodes), [nodes]);
+
+  const coverage = useMemo(() => computeEvidenceCoverage(caseData, messages), [caseData, messages]);
+  const assessments = useMemo(
+    () => assessSuspects({ caseData, messages, nodes, crossWitness: contradictions, reasoning: verdictReasoning }),
+    [caseData, messages, nodes, contradictions, verdictReasoning]
+  );
 
   const places = useMemo(() => {
     const fromEvidence = caseData.keyEvidence
@@ -148,11 +159,33 @@ export function PrintableProtocol({
           )}
         </section>
 
-        {/* Przywołane dowody */}
-        {citedEvidence.length > 0 && (
+        {/* Ocena każdej przesłuchiwanej osoby osobno — protokół musi powiedzieć, co ustalono
+            wobec KAŻDEJ z nich, także wtedy, gdy prokurator nikogo nie wskazał. */}
+        <section className="mb-8 break-inside-avoid-page">
+          <h2 className="text-sm font-bold uppercase tracking-widest border-b border-slate-300 pb-1 mb-3">
+            Ocena przesłuchiwanych
+          </h2>
+          <ul className="space-y-2.5">
+            {assessments.map((a) => (
+              <li key={a.suspectId} className="text-xs leading-relaxed">
+                <span className="font-bold">{suspectName(a.suspectId)}</span> — {closingStatement(a, caseData, verdictReasoning)}
+                <span className="block text-[11px] text-slate-600 mt-0.5">
+                  {countLabel(a.questionsAsked, 'pytanie', 'pytania', 'pytań')},{' '}
+                  {countLabel(a.answersGiven, 'odpowiedź', 'odpowiedzi', 'odpowiedzi')},{' '}
+                  {countLabel(a.contradictionCount, 'sprzeczność', 'sprzeczności', 'sprzeczności')}.
+                  {a.unconfrontedEvidence.length > 0 &&
+                    ` Nieprzedstawione dowody: ${a.unconfrontedEvidence.map((e) => e.label).join(', ')}.`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {/* Przywołane dowody — z mianownikiem, żeby brak części materiału był widoczny. */}
+        {(citedEvidence.length > 0 || coverage.planned.length > 0) && (
           <section className="mb-8 break-inside-avoid-page">
             <h2 className="text-sm font-bold uppercase tracking-widest border-b border-slate-300 pb-1 mb-3">
-              Przywołane dowody
+              Materiał dowodowy — przedstawiono {coverage.confronted.length} z {coverage.planned.length}
             </h2>
             <ul className="space-y-2">
               {citedEvidence.map((e) => (
@@ -165,6 +198,15 @@ export function PrintableProtocol({
                 </li>
               ))}
             </ul>
+            {coverage.skipped.length > 0 && (
+              <p className="text-xs text-slate-600 mt-2 leading-relaxed">
+                <span className="font-bold">Nieprzedstawione w przesłuchaniu:</span>{' '}
+                {coverage.skipped
+                  .map((id) => caseData.keyEvidence.find((e) => e.id === id)?.label ?? id)
+                  .join(', ')}
+                .
+              </p>
+            )}
           </section>
         )}
 
@@ -229,6 +271,42 @@ export function PrintableProtocol({
                 <br />
                 <span className="font-bold text-base">{verdictReasoning.accusedName}</span> — {verdictReasoning.charge}
               </p>
+              {verdictReasoning.chargeRationale && (
+                <p className="text-slate-600 leading-relaxed">
+                  <span className="font-bold">Kwalifikacja: </span>
+                  {verdictReasoning.chargeRationale}
+                </p>
+              )}
+              {/* Uzasadnienie prozą i motyw — bez nich protokół zawierał wyłącznie listy
+                  ustaleń i nigdy nie mówił, DLACZEGO prokurator doszedł do wniosku. */}
+              {verdictReasoning.justification && (
+                <div>
+                  <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">
+                    Uzasadnienie
+                  </p>
+                  <p className="leading-relaxed whitespace-pre-wrap">{verdictReasoning.justification}</p>
+                </div>
+              )}
+              <div>
+                <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">
+                  Ustalony motyw
+                </p>
+                <p className={verdictReasoning.motive ? '' : 'italic text-slate-500'}>
+                  {verdictReasoning.motive ?? 'Przesłuchanie nie ujawniło motywu.'}
+                </p>
+              </div>
+              {(verdictReasoning.admissions ?? []).length > 0 && (
+                <div>
+                  <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">Przyznanie się</p>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {(verdictReasoning.admissions ?? []).map((a, i) => (
+                      <li key={i}>
+                        <span className="font-bold">{suspectName(a.suspectId)}:</span> „{a.statement}”
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {verdictReasoning.establishedFacts.length > 0 && (
                 <div>
                   <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">
@@ -236,25 +314,35 @@ export function PrintableProtocol({
                   </p>
                   <ul className="list-disc pl-4 space-y-0.5">
                     {verdictReasoning.establishedFacts.map((f, i) => (
-                      <li key={i}>{f.fact}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {verdictReasoning.detectedLies.length > 0 && (
-                <div>
-                  <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">
-                    Wykryte kłamstwa
-                  </p>
-                  <ul className="list-disc pl-4 space-y-0.5">
-                    {verdictReasoning.detectedLies.map((l, i) => (
                       <li key={i}>
-                        Twierdzi: „{l.statement}” — obala: {l.evidenceContradicting}
+                        {f.fact}
+                        {f.sourceEvidenceIds.length > 0 &&
+                          ` (źródło: ${f.sourceEvidenceIds.map((id) => evidenceLabel(caseData, id)).join(', ')})`}
                       </li>
                     ))}
                   </ul>
                 </div>
               )}
+              {/* Kłamstwa każdej osoby osobno — także oczyszczonej i także z zerem. */}
+              <div>
+                <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">Wykryte kłamstwa</p>
+                <ul className="list-disc pl-4 space-y-1">
+                  {caseData.suspects.map((s) => {
+                    const lies = verdictReasoning.detectedLies.filter((l) => l.suspectId === s.id);
+                    return (
+                      <li key={s.id}>
+                        <span className="font-bold">{s.fullName}</span> — {countLabel(lies.length, 'kłamstwo', 'kłamstwa', 'kłamstw')}
+                        {lies.map((l, i) => (
+                          <span key={i} className="block pl-2 text-slate-700">
+                            „{l.statement}” — obala: {l.evidenceContradicting}
+                            {l.relevance === 'charge' ? ' (istotne dla zarzutu)' : l.relevance === 'side' ? ' (sprawa uboczna)' : ''}
+                          </span>
+                        ))}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
               {verdictReasoning.logicalChain.length > 0 && (
                 <div>
                   <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">

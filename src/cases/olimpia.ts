@@ -1,6 +1,7 @@
 import { CaseData } from '../types';
 
 export const CASE_DATA_OLIMPIA: CaseData = {
+  id: 'builtin-olimpia',
   caseTitle: 'Sprawa Olimpia',
   caseCode: 'KR/2025/0315/HOMO',
   synopsis: `Noc z soboty na niedzielę, 15/16 marca 2025, godz. 23:47. Wiktor Nowak (42 l.), właściciel restauracji "La Bella" przy ul. Różanej 11 w Krakowie, znaleziony martwy przez sprzątaczkę o godz. 1:00. Przyczyna zgonu: tępe uderzenie w tył głowy szklaną popielniczką marki Murano. Okno zgonu wyznaczone przez sekcję zwłok: 22:30–00:30. Brak śladów włamania — sprawca miał klucze lub wszedł przez otwarte wejście boczne.`,
@@ -92,6 +93,9 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
     {
       id: 'ev-ofiara',
       label: 'Wiktor Nowak — ofiara',
+      // Kontekst sprawy, nie materiał do konfrontacji — zadeklarowane wprost, bo runtime
+      // nie zgaduje już roli dowodu z treści etykiety ani z identyfikatora.
+      kind: 'scene',
       type: 'event',
       description: 'Właściciel restauracji La Bella. Okno zgonu 22:30–00:30. Rana od szklanej popielniczki.',
       time: '22:30',
@@ -353,16 +357,6 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
     },
   ],
 
-  initialLinks: [
-    { source: 'ev-ofiara', target: 'ev-popielniczka', type: 'relates' },
-    { source: 'ev-ofiara', target: 'ev-kamera', type: 'relates' },
-    { source: 'ev-sms', target: 'ev-bts', type: 'supports' },
-    { source: 'ev-bts', target: 'ev-kamera', type: 'supports' },
-    { source: 'ev-odcisk', target: 'ev-ofiara', type: 'relates' },
-    { source: 'ev-paragon', target: 'ev-ofiara', type: 'relates' },
-    { source: 'ev-neon', target: 'ev-ofiara', type: 'relates' },
-    { source: 'ev-meksyk', target: 'ev-sms', type: 'relates' },
-  ],
 
   // Pytania szczegółowe dla każdego z podejrzanych.
   szczegolowePerSuspect: {

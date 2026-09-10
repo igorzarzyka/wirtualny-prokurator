@@ -38,6 +38,41 @@ export function sharedWordCount(a: string, bWords: string[]): number {
   return bWords.filter((w) => aWords.has(w)).length;
 }
 
+/** Czy dwie etykiety mają słowo o wspólnym rdzeniu (pierwsze `minStem` liter).
+ *  Porównanie całych słów przegrywa z odmianą: „Skradziony laptop" i „Zabranie laptopa" nie
+ *  mają ani jednego identycznego słowa, choć opisują ten sam przedmiot. 6 liter odcina
+ *  przypadkowe przedrostki (prze-, przy-, zabi-). */
+export function sharesStem(a: string, b: string, minStem = 6): boolean {
+  const words = (s: string) =>
+    s
+      .toLowerCase()
+      .split(/[^a-ząćęłńóśźż0-9]+/)
+      .filter((w) => w.length >= minStem);
+  const bStems = new Set(words(b).map((w) => w.slice(0, minStem)));
+  return words(a).some((w) => bStems.has(w.slice(0, minStem)));
+}
+
+function normalizeForQuote(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[.,;:!?„”"'()[\]—–-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Czy cytat naprawdę padł w tekście. Toleruje interpunkcję, wielkość liter i skrót
+ *  wielokropkiem — wtedy wymaga, żeby 70% znaczących słów było w tekście. Chroni przed
+ *  cytatem wymyślonym przez model (np. „przyznaję się", którego świadek nie powiedział). */
+export function quoteAppearsInText(quote: string, text: string): boolean {
+  const q = normalizeForQuote(quote ?? '');
+  const t = normalizeForQuote(text ?? '');
+  if (q.length < 3 || t.length === 0) return false;
+  if (t.includes(q)) return true;
+  const words = q.split(' ').filter((w) => w.length >= 4);
+  if (words.length === 0) return false;
+  return words.filter((w) => t.includes(w)).length / words.length >= 0.7;
+}
+
 /** Czy fraza brzmi jak zdanie/klauzula (ma odmieniony czasownik gdziekolwiek w tekście,
  *  albo jest ucięta w pół zdania), a nie zwięzła fraza nominalna. Ogólny sygnał jakości —
  *  nie lista konkretnych przypadków, żeby łapać przyszłe warianty tego samego problemu.

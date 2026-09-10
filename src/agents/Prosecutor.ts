@@ -1,6 +1,27 @@
-import { Message, CaseData, CharacterBrief, InterrogationPhase, FactSpec, CrossWitnessContradiction } from '../types';
+import {
+  Message,
+  CaseData,
+  CharacterBrief,
+  InterrogationPhase,
+  FactSpec,
+  FocusKind,
+  CrossWitnessContradiction,
+} from '../types';
 import { callLLM, MODEL_PROSECUTOR } from './llmClient';
 import { judgeFactCoverage, FactJudgeResult } from './FactJudge';
+import { checkFormalRegister } from '../lib/politeness';
+import { buildCaseContextBlock } from './caseContext';
+import { FollowUpFocus, focusInstruction, pickFollowUpFocus, resolveFocus } from './followUpTargeting';
+
+/** Pytanie razem z tematem, który prokurator faktycznie podjął.
+ *  Temat wraca do wywołującego, żeby dało się go zapisać na wiadomości (`focusKind`/`focusRef`).
+ *  Bez tego kolejne tury nie mają jak stwierdzić, że wątek został już poruszony, i wybór tematu
+ *  zapętla się na tym samym dowodzie albo tej samej sprzeczności. */
+export interface ProsecutorQuestionResult {
+  text: string;
+  focusKind?: FocusKind;
+  focusRef?: string;
+}
 
 interface ProsecutorQuestionContext {
   phase: InterrogationPhase;
@@ -23,6 +44,9 @@ interface ProsecutorQuestionContext {
   caseData: CaseData;
   /** Tryb generacji pytania: extract_from_swobodna czyta swobodną świadka, default to fact-driven. */
   mode?: 'default' | 'extract_from_swobodna';
+  /** Wątek narzucony przez maszynę stanów (faza doprecyzowania) — ma pierwszeństwo przed
+   *  własnym wyborem tematu, żeby wskazany wątek został faktycznie domknięty. */
+  forcedFocus?: { kind: FocusKind; ref: string };
 }
 
 function extractLastName(fullName: string): string {
@@ -125,8 +149,10 @@ function otherSuspectSignificantPhrases(messages: Message[], targetId: string): 
 }
 
 interface ValidationFail {
-  reason: 'length' | 'no_addressing' | 'cross_evidence' | 'mixing' | 'loop' | 'garbled';
+  reason: 'length' | 'no_addressing' | 'informal' | 'cross_evidence' | 'mixing' | 'loop' | 'garbled';
   matchedPrev?: string;
+  /** Konkretne słowa, które złamały rejestr — trafiają do ostrzeżenia przy ponowieniu. */
+  hits?: string[];
 }
 
 /** Czy tekst wygląda na uszkodzoną generację (resztki tokenów szablonu, brak sensownych
@@ -149,7 +175,16 @@ function validateQuestion(
   if (looksBroken(trimmed)) return { ok: false, fail: { reason: 'garbled' } };
   if (trimmed.length < 30 || trimmed.length > 500) return { ok: false, fail: { reason: 'length' } };
 
-  if (!/\b(Pan|Pani|Panie|Państwo)\b/i.test(trimmed)) return { ok: false, fail: { reason: 'no_addressing' } };
+  // Rejestr sprawdzamy osobnym walidatorem: dawny `\b(Pan|Pani|Panie|Państwo)\b` odrzucał
+  // poprawne odmiany (Pana, Panu, Panią, Panem) wywołując zbędne retry, a jednocześnie
+  // przepuszczał zwroty na „Ty" gdziekolwiek indziej w zdaniu.
+  const register = checkFormalRegister(trimmed);
+  if (!register.ok) {
+    return {
+      ok: false,
+      fail: { reason: register.reason === 'informal' ? 'informal' : 'no_addressing', hits: register.hits },
+    };
+  }
 
   // Cross-evidence ID check
   if (ctx.citedEvidence) {
@@ -178,16 +213,21 @@ function validateQuestion(
   return { ok: true, text: trimmed };
 }
 
-/** Losowo wybiera 1-2 z deepeningTemplates lub używa generic templates jako fallback. */
+/** Losowo wybiera 1-2 z deepeningTemplates lub używa generic templates jako fallback.
+ *  Fallback jest odmieniony wg płci świadka — wcześniej zawierał ukośniki („zachowała /
+ *  zachował Pani/Pan"), które model przepisywał wprost do pytania. */
 function pickDeepeningOptions(ctx: ProsecutorQuestionContext): string[] {
   const pool = ctx.deepeningTemplates;
   if (pool && pool.length > 0) {
     const shuffled = [...pool].sort(() => Math.random() - 0.5);
     return shuffled.slice(0, 2);
   }
+  const female = ctx.target.gender === 'F';
+  const zachowal = female ? 'zachowała' : 'zachował';
+  const panPani = female ? 'Pani' : 'Pan';
   return [
-    'czy zachowała / zachował Pani/Pan paragon lub dowód potwierdzający tę kwestię',
-    'czy ktoś inny (sąsiad, kierowca, koleżanka, świadek) może to potwierdzić',
+    `czy ${zachowal} ${panPani} paragon lub inny dowód potwierdzający tę kwestię`,
+    'czy ktoś inny (sąsiad, kierowca, współpracownik, świadek) może to potwierdzić',
   ];
 }
 
@@ -249,7 +289,7 @@ ${ctx.crossWitnessContradictions
   .join('\n')}
 
 JEŚLI któraś z tych sprzeczności dotyczy obecnego świadka (${ctx.target.fullName}) i jest istotna dla tematu —
-MOŻESZ ją wykorzystać formułując pytanie typu: "Świadek X zeznał Y, Pan/Pani twierdzi Z. Jak to wyjaśnić?".
+MOŻESZ ją wykorzystać formułując pytanie typu: "Świadek X zeznał Y, ${ctx.target.gender === 'F' ? 'Pani' : 'Pan'} twierdzi Z. Jak to wyjaśnić?".
 Nie używaj jednak każdej sprzeczności na siłę — tylko gdy pasuje do tematu tury.
 `
       : '';
@@ -276,9 +316,10 @@ Jeśli wykryłeś PRAWDZIWĄ wewnętrzną niespójność (świadek się sam wykl
 twierdzeniami) → pytanie o nią ZASTĘPUJE standardowe deepening. Inaczej zadaj pytanie standardowe.
 `;
 
+  // Pełny kontekst sprawy zamiast samego imienia ofiary: synopsis, profil świadka i chronologia
+  // były wypełniane w formularzu, ale nie czytał ich żaden prompt.
   const victimBlock = `\n═══ KONTEKST SPRAWY ═══
-Ofiara: ${ctx.caseData.victim.fullName} (${ctx.caseData.victim.role}).
-Okno zgonu: ${ctx.caseData.victim.deathTime}, data: ${ctx.caseData.crimeDate}.
+${buildCaseContextBlock(ctx.caseData, ctx.target)}
 ZAWSZE używaj wyłącznie imienia i nazwiska "${ctx.caseData.victim.fullName}" mówiąc o ofierze. NIGDY nie wymyślaj innych imion.
 `;
 
@@ -316,7 +357,24 @@ Sama treść pytania — bez wstępu, bez komentarza, bez wyjaśnień.`;
   }
   if (fail.reason === 'no_addressing') {
     return `═══ W POPRZEDNIEJ PRÓBIE ZABRAKŁO ZWROTU DO ŚWIADKA ═══
-Pytanie MUSI zawierać bezpośredni zwrot do świadka: "Panie [nazwisko]" lub "Pani [nazwisko]".`;
+Pytanie MUSI zawierać bezpośredni zwrot do świadka: "${buildAddressing(ctx.target)}".`;
+  }
+  if (fail.reason === 'informal') {
+    const hits = fail.hits && fail.hits.length > 0 ? ` Użyte formy nieformalne: ${fail.hits.join(', ')}.` : '';
+    return `═══ POPRZEDNIA PRÓBA BYŁA NA „TY" ═══
+Prokurator w polskim procesie karnym NIGDY nie zwraca się do przesłuchiwanego na „ty".${hits}
+Przepisz pytanie w formie grzecznościowej: "${buildAddressing(ctx.target)}", "czy ${ctx.target.gender === 'F' ? 'Pani' : 'Pan'} pamięta", "proszę wyjaśnić".
+ZAKAZ słów: Ty, Ciebie, Tobie, Twój, Twoja, "powiedz", "wyjaśnij mi", "pamiętasz".`;
+  }
+  if (fail.reason === 'mixing') {
+    return `═══ POPRZEDNIA PRÓBA PRZYPISAŁA ŚWIADKOWI CUDZE SŁOWA ═══
+Zdanie, które zacytowałeś, wypowiedziała INNA osoba. Nie przypisuj go ${buildAddressing(ctx.target)}.
+Zadaj pytanie o to, co powiedział TEN świadek, albo wyraźnie zaznacz, że cytujesz innego świadka z imienia i nazwiska.`;
+  }
+  if (fail.reason === 'cross_evidence') {
+    return `═══ POPRZEDNIA PRÓBA POWOŁAŁA SIĘ NA NIEWŁAŚCIWY DOWÓD ═══
+W tym pytaniu wolno odwołać się WYŁĄCZNIE do dowodu podanego w bloku „DOWÓD DO KONFRONTACJI".
+Nie wymieniaj żadnych innych dowodów ani ich oznaczeń.`;
   }
   return null;
 }
@@ -331,10 +389,46 @@ function findLastSubstantiveAnswer(messages: Message[], targetId: string): strin
   return null;
 }
 
+/** Wybiera temat pytania. Fakty nieustalone (priorytet 4) wymagają wywołania FactJudge, więc
+ *  liczymy je LENIWIE — dopiero gdy wyższe priorytety nic nie dały i ranking spadłby na
+ *  fallback. Dzięki temu typowa tura nie płaci za dodatkowe wywołanie modelu. */
+async function chooseFocus(ctx: ProsecutorQuestionContext): Promise<FollowUpFocus | null> {
+  if (ctx.forcedFocus) {
+    const forced = resolveFocus(
+      ctx.forcedFocus.kind,
+      ctx.forcedFocus.ref,
+      ctx.caseData,
+      ctx.crossWitnessContradictions ?? [],
+      ctx.messages
+    );
+    if (forced) return forced;
+  }
+  const base = {
+    target: ctx.target,
+    messages: ctx.messages,
+    caseData: ctx.caseData,
+    crossWitness: ctx.crossWitnessContradictions,
+    // W pytaniach szczegółowych dowód nie jest tematem — przedstawi go faza konfrontacji.
+    // Gdy tu wygrywał, osoba z dowodami nigdy nie dostawała pytania o relację z ofiarą.
+    includeEvidence: ctx.phase !== 'pytania_szczegolowe',
+  };
+  const first = pickFollowUpFocus(base);
+  if (!first || first.kind !== 'vague_detail' || ctx.expectedFacts.length === 0) return first;
+
+  try {
+    const coverage = await analyzeFactCoverage(ctx.expectedFacts, ctx.messages, ctx.target.id);
+    if (coverage.unknown.length === 0) return first;
+    return pickFollowUpFocus({ ...base, unknownFacts: coverage.unknown });
+  } catch (e) {
+    console.warn('[Prosecutor] FactJudge failed, zostaje wątek ogólnikowości:', e);
+    return first;
+  }
+}
+
 /** Generuje pytanie pogłębiające w oparciu o ostatnią swobodną wypowiedź świadka. */
 async function generateExtractedFollowUp(
   ctx: ProsecutorQuestionContext
-): Promise<string | null> {
+): Promise<ProsecutorQuestionResult | null> {
   const addressing = buildAddressing(ctx.target);
   const swobodnaText = findLastSubstantiveAnswer(ctx.messages, ctx.target.id);
 
@@ -346,10 +440,19 @@ async function generateExtractedFollowUp(
       ? `\nTwoje wcześniejsze pytania do ${ctx.target.fullName} (NIE powtarzaj):\n${prevQuestions.map((q, i) => `  ${i + 1}. "${q}"`).join('\n')}\n`
       : '';
 
+  // Temat pytania wybiera deterministyczny ranking po tym, co NIEWYJAŚNIONE (nieprzedstawiony
+  // dowód, niepodjęta sprzeczność, nieomówiona relacja z ofiarą), a nie po tym, co brzmiało
+  // najbardziej ogólnikowo. Ogólnikowość zostaje jako ostatni, zawsze dostępny fallback.
+  const focus = await chooseFocus(ctx);
+  const focusBlock = focus ? focusInstruction(focus, ctx.caseData, ctx.target) : '';
+  const tracker: Pick<ProsecutorQuestionResult, 'focusKind' | 'focusRef'> = focus
+    ? { focusKind: focus.kind, focusRef: focus.ref }
+    : {};
+
   const system = `Jesteś prokuratorem w polskim procesie karnym. Zadaj JEDNO konkretne pytanie pogłębiające.
 
 ═══ KONTEKST SPRAWY ═══
-Ofiara: ${ctx.caseData.victim.fullName} (${ctx.caseData.victim.role}).
+${buildCaseContextBlock(ctx.caseData, ctx.target)}
 ZAWSZE używaj wyłącznie imienia i nazwiska "${ctx.caseData.victim.fullName}" mówiąc o ofierze. NIGDY nie wymyślaj innych imion.
 
 Świadek (${ctx.target.fullName}) właśnie powiedział w swobodnej wypowiedzi:
@@ -374,19 +477,16 @@ PRZYKŁADY KLASYFIKACJI dla wypowiedzi "Pracowałem w kuchni La Bella do 22:45. 
     • "tylnymi drzwiami" — czy ktoś z personelu widział wyjście, NIE PODANE
     • "kuchnia La Bella" — co konkretnie świadek robił, kto był obok, NIE PODANE
     • "powrót na Podchorążych" — czy sąsiad/monitoring potwierdzi, NIE PODANE
-    • "wróciła do domu" (BEZ adresu/dzielnicy) — dokładne miejsce NIE PODANE — PRIORYTET
 
 KRYTYCZNE ZAKAZY:
 - ZAKAZ pytania o cokolwiek z Typu A (świadek już to podał).
 - ZAKAZ wymyślania faktów których świadek NIE wymienił (nowe imiona, miejsca, marki samochodów).
 - ZAKAZ używania wiedzy zewnętrznej o sprawie której świadek nie poruszył.
 
-Twoje pytanie ma drążyć element Typu B — W SZCZEGÓLNOŚCI jeśli świadek wspomniał miejsce OGÓLNIKOWO
-("wróciłem do domu", "byłem w pracy", "u kolegi") BEZ konkretnego adresu/nazwy — dopytaj o dokładny
-adres lub nazwę tego miejsca; to priorytet wyższy niż inne szczegóły. W pozostałych przypadkach pytaj
-o świadków, zachowanie dowodów, marki/ilości, monitoring, osoby pomocne.
+KROK 2 — CEL TEGO KONKRETNEGO PYTANIA (ważniejszy niż sam wybór elementu Typu B):
+${focusBlock}
 
-KROK 2 — WYKRYJ NIESPÓJNOŚCI WEWNĘTRZNE (rzadkie, ale priorytetowe):
+KROK 3 — WYKRYJ NIESPÓJNOŚCI WEWNĘTRZNE (rzadkie, ale priorytetowe):
 
 KIEDY uznać że jest niespójność:
 - ŚWIADEK SAM podał DWA fakty które się wykluczają w obrębie swoich wypowiedzi
@@ -413,17 +513,17 @@ ODPOWIEDZ TYLKO TREŚCIĄ PYTANIA. Bez prefiksu, bez cudzysłowów, bez komentar
   try {
     const raw = await callLLM(system, userContent, 0.5, 250, MODEL_PROSECUTOR);
     const v = validateQuestion(raw, ctx);
-    if (v.ok === true) return v.text;
-    if (v.ok === false && v.fail.reason === 'loop' && v.fail.matchedPrev) {
-      const forbiddenWords = Array.from(bigramsOf(v.fail.matchedPrev))
-        .slice(0, 10)
-        .map((b) => b.replace('_', ' '))
-        .join(', ');
-      const retrySystem = system + `\n\n═══ POPRZEDNIE PYTANIE POWTARZAŁO POPRZEDNIE ═══
-ZAKAZ używania fraz: ${forbiddenWords}. Sformułuj o INNY element wypowiedzi świadka.`;
-      const raw2 = await callLLM(retrySystem, userContent, 0.45, 250, MODEL_PROSECUTOR);
+    if (v.ok === true) return { text: v.text, ...tracker };
+
+    // Ponowienie obsługuje KAŻDY powód odrzucenia, nie tylko zapętlenie. Wcześniej pytanie
+    // odrzucone za rejestr albo długość przepadało bez próby naprawy i tura schodziła na
+    // sztywny szablon — mimo że model dostaje konkretną wskazówkę i zwykle poprawia za drugim razem.
+    const retryWarning = buildRetryWarning(v.fail, ctx);
+    if (retryWarning) {
+      console.warn(`[Prosecutor extract] ${v.fail.reason}, ponawiam z ostrzeżeniem`);
+      const raw2 = await callLLM(`${system}\n\n${retryWarning}`, userContent, 0.45, 250, MODEL_PROSECUTOR);
       const v2 = validateQuestion(raw2, ctx);
-      if (v2.ok === true) return v2.text;
+      if (v2.ok === true) return { text: v2.text, ...tracker };
     }
     return null;
   } catch (e) {
@@ -432,13 +532,16 @@ ZAKAZ używania fraz: ${forbiddenWords}. Sformułuj o INNY element wypowiedzi ś
   }
 }
 
-/** Generuje dynamiczne pytanie weryfikacyjne do prawdomównego świadka —
- *  sprawdzające wersję wydarzeń przedstawioną przez oskarżonego (ciąg przyczynowy A→B). */
+/** Generuje dynamiczne pytanie weryfikacyjne: czy wiedza `target` potwierdza lub podważa
+ *  wersję osoby, na której skupiło się przesłuchanie (`accused` — nazwa historyczna; ta osoba
+ *  NIE jest z góry uznana za sprawcę). `linkReason` to związek obu osób wynikający z danych
+ *  sprawy — pytanie wolno oprzeć wyłącznie na nim. */
 export async function generateVerificationQuestion(
   accused: CharacterBrief,
   target: CharacterBrief,
   messages: Message[],
-  caseData: CaseData
+  caseData: CaseData,
+  linkReason?: string
 ): Promise<string | null> {
   const accusedStatements = messages
     .filter((m) => m.sender === 'suspect' && m.suspectId === accused.id)
@@ -459,31 +562,56 @@ export async function generateVerificationQuestion(
       ? `\nTWOJE WCZEŚNIEJSZE PYTANIA DO TEGO ŚWIADKA (NIE powtarzaj tematów):\n${prevQuestions.map((q, i) => `  ${i + 1}. "${q}"`).join('\n')}\n`
       : '';
 
-  const system = `Jesteś prokuratorem w polskim procesie karnym. Sprawa: ${caseData.caseTitle}.
-Ofiara: ${caseData.victim.fullName} (${caseData.victim.role}).
+  const system = `Jesteś prokuratorem w polskim procesie karnym.
 
-Przesłuchujesz świadka ${target.fullName} (${target.role}), żeby ZWERYFIKOWAĆ wersję wydarzeń
-przedstawianą przez głównego podejrzanego ${accused.fullName} (${accused.role}).
+${buildCaseContextBlock(caseData, target)}
 
-OSTATNIE ZEZNANIA GŁÓWNEGO PODEJRZANEGO:
+Przesłuchujesz ${target.fullName} (${target.role}), żeby sprawdzić, czy ${target.gender === 'F' ? 'jej' : 'jego'} wiedza
+potwierdza, czy podważa wersję wydarzeń przedstawioną przez ${accused.fullName} (${accused.role}).
+
+CO ŁĄCZY TE OSOBY W MATERIALE SPRAWY: ${linkReason ?? 'brak ustalonego związku'}
+Pytaj WYŁĄCZNIE o ten związek. NIE zakładaj, że te osoby się znają, spotkały albo były w tym samym
+miejscu, jeśli materiał tego nie mówi. Zbieżność godzin sama w sobie NIE jest związkiem.
+
+OSTATNIE ZEZNANIA ${accused.fullName}:
 ${accusedStatements}
 
-DOTYCHCZASOWE ZEZNANIA ŚWIADKA ${target.fullName}:
+DOTYCHCZASOWE ZEZNANIA ${target.fullName}:
 ${targetStatements || '  (jeszcze niewiele powiedział)'}
 ${prevBlock}
-ZADANIE: sformułuj JEDNO pytanie weryfikacyjne do świadka — o fakt, który może potwierdzić lub
-obalić wersję podejrzanego (zaobserwowane osoby, pojazdy, rozmowy, plotki w środowisku, znajomości).
-Pytanie ma logicznie WYNIKAĆ z tego, co podejrzany twierdzi. NIE pytaj o to, co świadek już zeznał.
-NIE cytuj podejrzanego dosłownie — parafrazuj jego wersję.
+ZADANIE: sformułuj JEDNO pytanie o fakt, który może potwierdzić lub obalić wersję ${accused.fullName}
+(zaobserwowane osoby, pojazdy, rozmowy, znajomości) — w granicach związku opisanego wyżej.
+NIE pytaj o to, co przesłuchiwany już zeznał. NIE cytuj dosłownie — parafrazuj.
 Zwracaj się do świadka: "${addressing}". Maksymalnie 2 zdania. Formalny język prokuratorski.
 
 ODPOWIEDZ TYLKO TREŚCIĄ PYTANIA. Bez prefiksu, bez cudzysłowów.`;
 
+  // Pytanie weryfikacyjne przechodzi przez tę samą bramkę co każde inne. Wcześniej sprawdzano
+  // tu wyłącznie długość, więc jedyną ścieżką, którą do protokołu trafiało pytanie na „ty",
+  // pytanie zapętlone albo przypisujące świadkowi cudze słowa, była właśnie ta funkcja.
+  const ctx: ProsecutorQuestionContext = {
+    phase: 'konfrontacja',
+    target,
+    scriptedTemplate: '',
+    expectedFacts: [],
+    messages,
+    caseData,
+  };
+  const userContent = 'Sformułuj pytanie weryfikacyjne.';
+
   try {
-    const raw = await callLLM(system, 'Sformułuj pytanie weryfikacyjne.', 0.5, 250, MODEL_PROSECUTOR);
-    const trimmed = raw.trim().replace(/^["»«„]+|["»«„]+$/g, '');
-    if (looksBroken(trimmed) || trimmed.length < 20 || trimmed.length > 500) return null;
-    return trimmed;
+    const raw = await callLLM(system, userContent, 0.5, 250, MODEL_PROSECUTOR);
+    const v = validateQuestion(raw, ctx);
+    if (v.ok === true) return v.text;
+
+    const retryWarning = buildRetryWarning(v.fail, ctx);
+    if (retryWarning) {
+      console.warn(`[Prosecutor verification] ${v.fail.reason}, ponawiam z ostrzeżeniem`);
+      const raw2 = await callLLM(`${system}\n\n${retryWarning}`, userContent, 0.45, 250, MODEL_PROSECUTOR);
+      const v2 = validateQuestion(raw2, ctx);
+      if (v2.ok === true) return v2.text;
+    }
+    return null;
   } catch (e) {
     console.warn('[Prosecutor verification] LLM call failed:', e);
     return null;
@@ -492,12 +620,18 @@ ODPOWIEDZ TYLKO TREŚCIĄ PYTANIA. Bez prefiksu, bez cudzysłowów.`;
 
 export async function generateProsecutorQuestion(
   ctx: ProsecutorQuestionContext
-): Promise<string | null> {
+): Promise<ProsecutorQuestionResult | null> {
   if (ctx.mode === 'extract_from_swobodna') {
     return generateExtractedFollowUp(ctx);
   }
 
   const coverage = await analyzeFactCoverage(ctx.expectedFacts, ctx.messages, ctx.target.id);
+
+  // Konfrontacja z konkretnym dowodem sama w sobie jest wątkiem — zapisujemy go, żeby kolejne
+  // tury wiedziały, że ten dowód został już podjęty przy tym świadku.
+  const tracker: Pick<ProsecutorQuestionResult, 'focusKind' | 'focusRef'> = ctx.citedEvidence
+    ? { focusKind: 'evidence', focusRef: ctx.citedEvidence.id }
+    : {};
 
   const userContent = `Sformułuj następne pytanie prokuratora do podejrzanego ${ctx.target.id} (${ctx.target.fullName}).`;
 
@@ -505,7 +639,7 @@ export async function generateProsecutorQuestion(
     const system1 = buildSystemPrompt(ctx, coverage);
     const raw1 = await callLLM(system1, userContent, 0.5, 300, MODEL_PROSECUTOR);
     const v1 = validateQuestion(raw1, ctx);
-    if (v1.ok === true) return v1.text;
+    if (v1.ok === true) return { text: v1.text, ...tracker };
 
     const fail1 = v1.fail;
     const retryWarning = buildRetryWarning(fail1, ctx);
@@ -514,7 +648,7 @@ export async function generateProsecutorQuestion(
       const system2 = buildSystemPrompt(ctx, coverage, retryWarning);
       const raw2 = await callLLM(system2, userContent, 0.45, 300, MODEL_PROSECUTOR);
       const v2 = validateQuestion(raw2, ctx);
-      if (v2.ok === true) return v2.text;
+      if (v2.ok === true) return { text: v2.text, ...tracker };
     }
 
     return null;

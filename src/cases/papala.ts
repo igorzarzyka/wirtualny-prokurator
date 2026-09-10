@@ -1,6 +1,7 @@
 import { CaseData } from '../types';
 
 export const CASE_DATA_PAPALA: CaseData = {
+  id: 'builtin-papala',
   caseTitle: 'Sprawa Papały',
   caseCode: 'WA/1998/0625/HOMO',
   synopsis: `Nocą z 25 na 26 czerwca 1998 roku, o godzinie 23:03, przed blokiem przy ul. Rzymowskiego 25 w Warszawie zastrzelony został gen. Marek Papała (44 l.), były Komendant Główny Policji. Sprawca strzelił dwukrotnie z bliska w tył głowy, gdy ofiara wysiadała z samochodu. Zabójca uciekł pieszo w stronę pobliskich zabudowań. Sprawa pozostawała nierozwiązana przez 24 lata. Uwaga: postacie i szczegóły zeznań mają charakter fikcyjny — sprawa jest zainspirowana prawdziwym wydarzeniem.`,
@@ -140,6 +141,9 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
     {
       id: 'ev-ofiara',
       label: 'gen. Marek Papała — ofiara',
+      // Kontekst sprawy, nie materiał do konfrontacji — zadeklarowane wprost, bo runtime
+      // nie zgaduje już roli dowodu z treści etykiety ani z identyfikatora.
+      kind: 'scene',
       type: 'event',
       description: 'Były Komendant Główny Policji, 44 lata. Zastrzelony 25.06.1998 o godz. 23:03 przed blokiem na ul. Rzymowskiego 25. Dwa strzały w tył głowy z bliska.',
       time: '23:03',
@@ -396,14 +400,6 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
     },
   ],
 
-  initialLinks: [
-    { source: 'ev-ofiara', target: 'ev-bmw', type: 'relates' },
-    { source: 'ev-ofiara', target: 'ev-monitoring', type: 'relates' },
-    { source: 'ev-bmw', target: 'ev-monitoring', type: 'supports' },
-    { source: 'ev-billing', target: 'ev-marriott', type: 'supports' },
-    { source: 'ev-marriott', target: 'ev-wplata', type: 'supports' },
-    { source: 'ev-billing', target: 'ev-porzucona-bron', type: 'relates' },
-  ],
 
   szczegolowePerSuspect: {
     S1: {

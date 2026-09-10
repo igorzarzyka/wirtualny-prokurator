@@ -1,8 +1,17 @@
-import { CaseData, ParseResult, TimelineRange } from '../types';
+import { CaseData, NodePolarity, ParseResult, TimelineRange } from '../types';
 import { callLLMJson, MODEL_REASONING } from './llmClient';
+import { quoteAppearsInText } from '../lib/textLabels';
+import { acceptEvasive } from '../lib/evasiveness';
 
 /** Poprawna godzina zegarowa 00:00–23:59 — odrzuca artefakty typu "27:00" (data odczytana jako godzina). */
 const CLOCK_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
+
+/** Wydźwięk spoza dozwolonego zbioru traktujemy jak brak zdania. Świadome domyślne `neutral`:
+ *  błędne „incriminating" przemalowałoby na czerwono węzeł, który nikogo nie obciąża, a błędne
+ *  „exculpatory" wybieliłoby realny problem — cisza jest tańsza od obu pomyłek. */
+function normalizePolarity(raw: unknown): NodePolarity {
+  return raw === 'incriminating' || raw === 'exculpatory' ? raw : 'neutral';
+}
 
 /** Wyciąga encje (czasy, osoby, miejsca, przedziały czasowe) i wykrywa sprzeczności.
  *  `lastQuestion` (pytanie prokuratora) służy do rozwiązywania odniesień w odpowiedzi
@@ -31,6 +40,10 @@ ZAKAZ etykiet deiktycznych (dotyczy encji ORAZ extractedTimeRanges): "byłem tam
 "to", "tam", "wtedy" — label ZAWSZE nazywa konkretną czynność lub miejsce.
 Z pytania używaj WYŁĄCZNIE nazw/miejsc do rozwiązania odniesień — NIE wyciągaj z niego faktów.
 Fakty pochodzą tylko z ZEZNANIA świadka.
+Jeśli pytanie PRZEDSTAWIAŁO świadkowi dowód z listy DOSTĘPNE WĘZŁY GRAFU — encja opisująca odpowiedź
+świadka na ten dowód MUSI mieć relatedNodeId równe id tego dowodu, a jej "polarity" mówi, czy po tej
+odpowiedzi dowód OBCIĄŻA świadka ("incriminating"), czy go OCZYSZCZA ("exculpatory", np. dowód
+potwierdza jego alibi i świadek to potwierdza). Gdy nie da się tego ocenić — "neutral".
 Jeśli pytanie prokuratora WPROST prosiło o adres/dokładne miejsce, a świadek je podał (nawet jeśli to
 cała treść odpowiedzi, np. sam adres) — TEN adres/miejsce MUSI trafić do "extractedLocations" dosłownie
 tak, jak podał świadek. Nie pomijaj go tylko dlatego, że odpowiedź nie zawiera innych faktów.
@@ -68,6 +81,9 @@ Odpowiadaj WYŁĄCZNIE surowym JSON:
       "suspectIds": ["${suspectId}"],
       "subjectSuspectIds": ["${knownSuspectIds}"],
       "isContradiction": false,
+      "polarity": "neutral",
+      "admission": false,
+      "admissionQuote": "",
       "relatedNodeId": "ID węzła z listy powyżej — najbardziej powiązany"
     }
   ],
@@ -79,7 +95,9 @@ Odpowiadaj WYŁĄCZNIE surowym JSON:
     }
   ],
   "extractedLocations": ["nazwa/adres miejsca dokładnie jak padł w zeznaniu"],
-  "detectedContradiction": null
+  "detectedContradiction": null,
+  "contradictionPolarity": "neutral",
+  "evasive": false
 }
 
 POLE "suspectIds" — KTO POWIEDZIAŁ (źródło wypowiedzi): zawsze ["${suspectId}"].
@@ -88,6 +106,28 @@ POLE "subjectSuspectIds" — KOGO DOTYCZY merytorycznie wydarzenie. Przykłady:
   - Świadek mówi "byłam w barze Neon" → subjectSuspectIds: [własne ID]
   - Świadek mówi "Artur kłócił się z mężem" → subjectSuspectIds: [ID Artura]
 Jeśli zdarzenie jest o mówiącym → użyj jego ID. Jeśli o kimś innym → ID tej osoby. Jeśli niejasne → użyj suspectIds.
+
+POLE "polarity" — WYDŹWIĘK faktu dla osoby, której DOTYCZY (subjectSuspectIds):
+  "incriminating" — fakt utrudnia jej wytłumaczenie się (obecność w miejscu lub czasie zdarzenia,
+      niezgodność z dowodem, alibi bez potwierdzenia, ukrywany kontakt z ofiarą)
+  "exculpatory"   — fakt ją oczyszcza (potwierdzone alibi, świadek potwierdzający, paragon albo
+      bilet umieszczający ją gdzie indziej)
+  "neutral"       — bez wydźwięku. TO JEST DOMYŚLNE — używaj zawsze, gdy nie masz pewności.
+PRZYKŁADY:
+  "byłem w barze do 23:00, barman mnie zna"   → "exculpatory"
+  "wróciłem po torbę o 23:04"                 → "incriminating"
+  "pracuję tam od pięciu lat"                 → "neutral"
+
+POLE "admission" — PRZYZNANIE SIĘ DO CZYNU:
+  true TYLKO gdy mówiący przyznaje, że SAM popełnił badany czyn albo jego bezpośredni element
+  („uderzyłem go", „to ja go zabiłem", „zabrałem laptopa, żeby wyglądało na włamanie").
+  Przyznanie się do czegoś innego (romans, kłótnia, wcześniejsze kłamstwo o godzinie) to NIE admission.
+  "admissionQuote" — DOSŁOWNY fragment zeznania z przyznaniem, max 150 znaków. Bez cytatu admission=false.
+
+POLE "evasive" (dla całej odpowiedzi) — true, gdy prokurator pytał o KONKRET (kto, kiedy, gdzie, o czym,
+  ile, jaką treść), a świadek odpowiedział ogólnikiem bez żadnego konkretu („rozmawialiśmy o różnych
+  sprawach", „nic szczególnego", „nie pamiętam szczegółów"). Odmowa składania wyjaśnień to prawo świadka,
+  NIE evasive. W razie wątpliwości — false.
 
 POLE "extractedTimeRanges" — patrz PRIORYTET #1 powyżej. Maksymalnie 3 przedziały na wypowiedź.
   Pamiętaj: pominięcie przedziału gdy jest w tekście = BŁĄD parsera.
@@ -147,41 +187,62 @@ ZASADY SPRZECZNOŚCI:
 
   const userContent = `PODEJRZANY: ${suspectId}\nZEZNANIE: ${answerText}`;
 
-  const parsed = await callLLMJson<any>(system, userContent, 0.25, 700, MODEL_REASONING, {
+  const parsed = await callLLMJson<any>(system, userContent, 0.25, 800, MODEL_REASONING, {
     extractedEntities: [],
     extractedTimeRanges: [],
     extractedLocations: [],
     detectedContradiction: null,
   });
 
-  const extractedEntities = (Array.isArray(parsed.extractedEntities) ? parsed.extractedEntities : [])
-    .slice(0, 3)
-    .map((e: any) => ({
-      label: String(e.label ?? '').slice(0, 48),
-      type: (['event', 'person', 'location', 'evidence'] as const).includes(e.type)
-        ? e.type
-        : ('evidence' as const),
-      ...(e.time && CLOCK_RE.test(String(e.time)) ? { time: e.time } : {}),
-      suspectIds: Array.isArray(e.suspectIds) ? e.suspectIds : [suspectId],
-      ...(Array.isArray(e.subjectSuspectIds) && e.subjectSuspectIds.length > 0
-        ? { subjectSuspectIds: e.subjectSuspectIds }
-        : {}),
-      isContradiction: !!e.isContradiction,
-      ...(e.relatedNodeId ? { relatedNodeId: e.relatedNodeId } : {}),
-    }));
+  return normalizeParseResult(parsed, { answerText, suspectId, caseData, lastQuestion });
+}
 
-  const timeRegex = CLOCK_RE;
-  const extractedTimeRanges: TimelineRange[] = (
-    Array.isArray(parsed.extractedTimeRanges) ? parsed.extractedTimeRanges : []
-  )
+export interface ParseContext {
+  answerText: string;
+  suspectId: string;
+  caseData: CaseData;
+  lastQuestion?: string;
+}
+
+/** Doprowadza surową odpowiedź modelu do bezpiecznego kształtu. Eksportowane do testów: tu mieszkają
+ *  reguły, które nie mogą zależeć od dobrej woli modelu — przyznanie się tylko z cytatem, który naprawdę
+ *  padł, i odpowiedź wymijająca tylko wtedy, gdy pytanie żądało konkretu, a odpowiedź go nie ma. */
+export function normalizeParseResult(parsed: any, ctx: ParseContext): ParseResult {
+  const p = parsed && typeof parsed === 'object' ? parsed : {};
+  const { answerText, suspectId, caseData, lastQuestion } = ctx;
+
+  const extractedEntities = (Array.isArray(p.extractedEntities) ? p.extractedEntities : [])
+    .slice(0, 3)
+    .map((e: any) => {
+      const quote = typeof e?.admissionQuote === 'string' ? e.admissionQuote.trim() : '';
+      // Przyznanie się bez cytatu, który naprawdę padł w odpowiedzi, jest halucynacją — a to
+      // najmocniejszy materiał w sprawie, więc błąd kosztowałby najwięcej.
+      const admission = e?.admission === true && quote.length > 0 && quoteAppearsInText(quote, answerText);
+      return {
+        label: String(e?.label ?? '').slice(0, 48),
+        type: (['event', 'person', 'location', 'evidence'] as const).includes(e?.type) ? e.type : ('evidence' as const),
+        ...(e?.time && CLOCK_RE.test(String(e.time)) ? { time: e.time } : {}),
+        suspectIds: Array.isArray(e?.suspectIds) ? e.suspectIds : [suspectId],
+        ...(Array.isArray(e?.subjectSuspectIds) && e.subjectSuspectIds.length > 0
+          ? { subjectSuspectIds: e.subjectSuspectIds }
+          : {}),
+        isContradiction: !!e?.isContradiction,
+        // Wartość spoza zbioru spada do 'neutral' — niepewność ma kosztować zero.
+        polarity: admission ? ('incriminating' as const) : normalizePolarity(e?.polarity),
+        ...(admission ? { admission: true, admissionQuote: quote.slice(0, 160) } : {}),
+        ...(e?.relatedNodeId ? { relatedNodeId: e.relatedNodeId } : {}),
+      };
+    });
+
+  const extractedTimeRanges: TimelineRange[] = (Array.isArray(p.extractedTimeRanges) ? p.extractedTimeRanges : [])
     .slice(0, 3)
     .filter(
       (r: any) =>
         r &&
         typeof r.startTime === 'string' &&
         typeof r.endTime === 'string' &&
-        timeRegex.test(r.startTime) &&
-        timeRegex.test(r.endTime)
+        CLOCK_RE.test(r.startTime) &&
+        CLOCK_RE.test(r.endTime)
     )
     .map((r: any, i: number) => ({
       id: `range-${Date.now()}-${i}`,
@@ -194,16 +255,13 @@ ZASADY SPRZECZNOŚCI:
     }));
 
   // Sprawa może (opcjonalnie, np. stare demo) mieć wpisane knownLocations — wtedy normalizujemy
-  // do kanonicznej nazwy (LLM czasem parafrazuje, "Marriott" zamiast "Hotel Marriott") żeby trafić
-  // w szybką ścieżkę CaseMap bez sieci. Nazwa BEZ dopasowania idzie dalej surowa — CaseMap
-  // zageokoduje ją samodzielnie na żywo, bez potrzeby jakiejkolwiek z góry wpisanej listy.
+  // do kanonicznej nazwy, żeby trafić w szybką ścieżkę mapy bez sieci. Nazwa BEZ dopasowania idzie
+  // dalej surowa — mapa zageokoduje ją sama, bez żadnej z góry wpisanej listy.
   const knownNames = Object.keys(caseData.knownLocations ?? {});
   const normLoc = (s: string) => s.toLowerCase().replace(/[^a-ząćęłńóśźż0-9]+/g, '');
   const knownNorm = knownNames.map((name) => ({ name, n: normLoc(name) }));
 
-  const extractedLocations: string[] = (
-    Array.isArray(parsed.extractedLocations) ? parsed.extractedLocations : []
-  )
+  const extractedLocations: string[] = (Array.isArray(p.extractedLocations) ? p.extractedLocations : [])
     .slice(0, 6)
     .map((l: any) => String(l ?? '').trim())
     .filter((raw: string) => raw.length >= 4 && raw.length <= 60)
@@ -220,6 +278,8 @@ ZASADY SPRZECZNOŚCI:
     extractedEntities,
     extractedTimeRanges,
     extractedLocations,
-    detectedContradiction: parsed.detectedContradiction ?? null,
+    detectedContradiction: p.detectedContradiction ?? null,
+    contradictionPolarity: normalizePolarity(p.contradictionPolarity),
+    evasive: acceptEvasive(lastQuestion, answerText, p.evasive === true),
   };
 }

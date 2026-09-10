@@ -1,14 +1,37 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import cytoscape from 'cytoscape';
+import fcose from 'cytoscape-fcose';
 import CytoscapeComponent from 'react-cytoscapejs';
 import { Core, ElementDefinition, StylesheetJson } from 'cytoscape';
 import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { TestimonyNode, TestimonyLink, CaseData } from '../../types';
+import { countLabel } from '../../lib/plural';
+import { nodeRole, type NodeRole } from '../../lib/nodeRole';
 import { EmptyStateOverlay } from '../common/EmptyStateOverlay';
+
+// Układ dla trybu „Wszyscy". Ręczne pozycjonowanie (`computePresetPositions`) zakłada JEDNEGO
+// podejrzanego w centrum — przy czterech osobach i kilkudziesięciu węzłach trzy z nich lądowały
+// w tym samym punkcie awaryjnym. Rejestracja jest idempotentna i musi biec raz na moduł.
+let fcoseRegistered = false;
+function ensureFcose() {
+  if (fcoseRegistered) return;
+  try {
+    cytoscape.use(fcose as any);
+    fcoseRegistered = true;
+  } catch {
+    // Ponowna rejestracja tego samego rozszerzenia rzuca — to nie jest błąd, układ już działa.
+    fcoseRegistered = true;
+  }
+}
 
 interface Props {
   nodes: TestimonyNode[];
   links: TestimonyLink[];
   focusedNodeId?: string | null;
+  /** Licznik żądań fokusu — pozwala wskazać TEN SAM węzeł drugi raz. */
+  focusSeq?: number;
+  /** `suspect` = karta jednej osoby (układ ręczny), `all` = cały materiał (układ fcose). */
+  scope?: 'suspect' | 'all';
   caseData: CaseData;
   activeSuspectName?: string;
   /** Wywoływane przy najechaniu/zjechaniu z węzła — App podświetla powiązane elementy osi czasu. */
@@ -23,18 +46,11 @@ const SUSPECT_HEX: Record<string, string> = {
   emerald: '#10b981',
 };
 
-type NodeRole = 'victim' | 'suspect' | 'contradiction' | 'parsed';
-
-function roleOf(node: TestimonyNode, caseData: CaseData): NodeRole {
-  if (node.id === 'victim') return 'victim';
-  if (caseData.suspects.some((s) => s.id === node.id)) return 'suspect';
-  if (node.status === 'contradiction') return 'contradiction';
-  return 'parsed';
-}
-
 function colorFor(node: TestimonyNode, caseData: CaseData, role: NodeRole): string {
   if (role === 'victim') return '#dc2626';
+  if (role === 'admission') return '#b91c1c';
   if (role === 'contradiction') return '#ef4444';
+  if (role === 'supporting') return '#22c55e';
   if (role === 'suspect') {
     const s = caseData.suspects.find((sus) => sus.id === node.id);
     return s ? SUSPECT_HEX[s.color] ?? '#94a3b8' : '#94a3b8';
@@ -67,10 +83,13 @@ function computePresetPositions(
 
   const victim = nodes.find((n) => n.id === 'victim');
   const suspect = nodes.find((n) => isSuspect(n.id));
-  const contradictions = nodes.filter((n) => n.status === 'contradiction' && n.id !== 'victim' && !isSuspect(n.id));
-  const parsed = nodes.filter(
-    (n) => n.id !== 'victim' && !isSuspect(n.id) && n.status !== 'contradiction'
-  );
+  // Rozmieszczenie idzie po TEJ SAMEJ roli, co kolor. Wcześniej patrzyło na sam `status`,
+  // więc węzeł oczyszczający (zielony romb) lądował w czerwonym łuku sprzeczności.
+  const contradictions = nodes.filter((n) => nodeRole(n, caseData) === 'contradiction');
+  const parsed = nodes.filter((n) => {
+    const role = nodeRole(n, caseData);
+    return role === 'parsed' || role === 'supporting';
+  });
 
   // Ofiara u góry środek.
   if (victim) positions[victim.id] = { x: cx, y: cy - Ry * 0.9 };
@@ -197,8 +216,27 @@ const stylesheet: StylesheetJson = [
       // 150px = pozioma półoś elipsy kolizji (RX w resolveCollisions) — etykiety
       // sąsiadujących węzłów fizycznie nie mogą się nałożyć w poziomie.
       'text-max-width': '150px',
+      // Przy oddaleniu etykiety znikają zamiast zlewać się w „kulę nitek" — wracają przy
+      // przybliżeniu. Dotyczy zwłaszcza zbiorczego widoku całej sprawy.
+      'min-zoomed-font-size': 8,
       'transition-property': 'opacity, border-color, border-width',
       'transition-duration': 200,
+    } as any,
+  },
+  {
+    // Przyznanie się — najmocniejszy materiał w sprawie. Własny kształt i obwódka, żeby nie
+    // ginęło jako zwykła szara encja między innymi wątkami.
+    selector: 'node[role = "admission"]',
+    style: {
+      width: 46,
+      height: 46,
+      shape: 'star',
+      'border-color': '#fbbf24',
+      'border-width': 3,
+      'font-size': 13,
+      'font-weight': 700,
+      color: '#fde68a',
+      'z-index': 11,
     } as any,
   },
   {
@@ -232,6 +270,19 @@ const stylesheet: StylesheetJson = [
       shape: 'diamond',
       'border-color': '#fecaca',
       'border-style': 'dashed',
+      'border-width': 2,
+      'font-size': 12,
+      'z-index': 8,
+    } as any,
+  },
+  {
+    selector: 'node[role = "supporting"]',
+    style: {
+      width: 36,
+      height: 36,
+      shape: 'diamond',
+      'border-color': '#bbf7d0',
+      'border-style': 'solid',
       'border-width': 2,
       'font-size': 12,
       'z-index': 8,
@@ -300,7 +351,17 @@ function edgeColor(t: TestimonyLink['type']): string {
   return '#475569';
 }
 
-export const TestimonyGraphCytoscape: React.FC<Props> = ({ nodes, links, caseData, focusedNodeId, activeSuspectName, onNodeHover }) => {
+export const TestimonyGraphCytoscape: React.FC<Props> = ({
+  nodes,
+  links,
+  caseData,
+  focusedNodeId,
+  focusSeq,
+  scope = 'suspect',
+  activeSuspectName,
+  onNodeHover,
+}) => {
+  ensureFcose();
   const cyRef = useRef<Core | null>(null);
   const [activeNode, setActiveNode] = useState<TestimonyNode | null>(null);
   const lastLayoutSignature = useRef('');
@@ -315,7 +376,7 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({ nodes, links, caseDat
   const elements = useMemo<ElementDefinition[]>(() => {
     const els: ElementDefinition[] = [];
     for (const n of nodes) {
-      const role = roleOf(n, caseData);
+      const role = nodeRole(n, caseData);
       els.push({
         data: {
           id: n.id,
@@ -342,11 +403,38 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({ nodes, links, caseDat
     return els;
   }, [nodes, links, caseData]);
 
-  /** Aplikuje ręcznie obliczone pozycje preset — natychmiastowo lub z animacją. */
+  /** Aplikuje układ: ręczne pozycje na karcie jednego świadka, fcose dla całej sprawy. */
   const applyPresetLayout = (cy: Core, animate: boolean) => {
     const w = cy.width();
     const h = cy.height();
     if (w <= 0 || h <= 0) return;
+
+    if (scope === 'all') {
+      // Ręczny układ ma jedno centrum i jeden łuk — przy kilku podejrzanych naraz nie da się
+      // z niego zrobić czytelnego obrazu. fcose rozkłada wiele skupisk siłowo, deterministycznie
+      // (`randomize: false`), więc ten sam materiał daje ten sam obraz przy każdym otwarciu.
+      cy.layout({
+        name: 'fcose',
+        quality: 'proof',
+        randomize: false,
+        animate,
+        animationDuration: 400,
+        fit: true,
+        padding: 50,
+        // Mocniejsze odpychanie i dłuższe krawędzie — przy kilkudziesięciu węzłach domyślne
+        // wartości dawały zbitą „kulę nitek". Skupiska osób rozkładają się osobno (packComponents).
+        nodeSeparation: 170,
+        idealEdgeLength: 190,
+        nodeRepulsion: 60000,
+        gravity: 0.12,
+        gravityRange: 4,
+        numIter: 3000,
+        packComponents: true,
+        tile: true,
+      } as any).run();
+      return;
+    }
+
     const positions = computePresetPositions(nodes, caseData, w, h);
     if (animate) {
       cy.nodes().forEach((n: any) => {
@@ -369,7 +457,12 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({ nodes, links, caseDat
   // Re-layout gdy zmieni się ZBIÓR węzłów (nie sama liczba!) — przełączenie karty
   // podejrzanego podmienia zbiór przy tej samej liczbie, a nowe elementy bez layoutu
   // lądowałyby wszystkie w punkcie (0,0).
-  const nodeSignature = useMemo(() => nodes.map((n) => n.id).sort().join('|'), [nodes]);
+  // Zakres wchodzi do sygnatury: przełączenie „Karta świadka" ↔ „Wszyscy" może zostawić ten sam
+  // zbiór węzłów (sprawa o jednym podejrzanym), a mimo to wymaga innego układu.
+  const nodeSignature = useMemo(
+    () => `${scope}::${nodes.map((n) => n.id).sort().join('|')}`,
+    [nodes, scope]
+  );
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy) return;
@@ -407,15 +500,17 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({ nodes, links, caseDat
     };
   }, []);
 
-  // Focus zewnętrzny (fokus przez focusedNodeId prop).
+  // Focus zewnętrzny (klik w dowód w protokole). `focusSeq` w zależnościach pozwala wskazać
+  // ten sam węzeł ponownie — bez niego drugi klik w ten sam dowód nie robił nic.
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy || !focusedNodeId) return;
     const node = cy.getElementById(focusedNodeId);
     if (node && node.length > 0) {
       cy.animate({ center: { eles: node }, zoom: 1.4, duration: 500 });
+      node.flashClass('highlighted', 1200);
     }
-  }, [focusedNodeId]);
+  }, [focusedNodeId, focusSeq]);
 
   const attachEvents = (cy: Core) => {
     cy.on('mouseover', 'node', (evt) => {
@@ -501,7 +596,8 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({ nodes, links, caseDat
       <div className="absolute top-3 left-4 z-20 pointer-events-none">
         <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-widest flex items-center gap-2 font-mono">
           <div className="w-2 h-2 rounded-full bg-cyan-500 animate-pulse shadow-[0_0_8px_rgba(6,182,212,0.6)]" />
-          Graf zeznań{activeSuspectName ? ` — ${activeSuspectName}` : ''} • {nodes.length} węzłów • {parsedCount} z zeznań
+          Graf zeznań{activeSuspectName ? ` — ${activeSuspectName}` : scope === 'all' ? ' — cała sprawa' : ''} •{' '}
+          {countLabel(nodes.length, 'węzeł', 'węzły', 'węzłów')} • {parsedCount} z zeznań
         </h3>
       </div>
 
@@ -512,8 +608,14 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({ nodes, links, caseDat
         <span className="flex items-center gap-1.5 text-slate-300">
           <span className="w-2 h-2 rounded-full bg-amber-500" /> Podejrzany
         </span>
+        <span className="flex items-center gap-1.5 text-amber-200">
+          <span className="text-[11px] leading-none text-red-600">★</span> Przyznanie się
+        </span>
         <span className="flex items-center gap-1.5 text-slate-300">
-          <span className="w-2 h-2 rotate-45 bg-rose-500" /> Sprzeczność
+          <span className="w-2 h-2 rotate-45 bg-rose-500" /> Sprzeczność / obciążenie
+        </span>
+        <span className="flex items-center gap-1.5 text-slate-300">
+          <span className="w-2 h-2 rotate-45 bg-green-500" /> Potwierdzenie / alibi
         </span>
         <span className="flex items-center gap-1.5 text-slate-400">
           <span className="w-2 h-2 rounded-full bg-slate-500" /> Encja z zeznań
@@ -550,11 +652,13 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({ nodes, links, caseDat
       </div>
 
       {activeNode && (() => {
-        const role = roleOf(activeNode, caseData);
+        const role = nodeRole(activeNode, caseData);
         const roleLabel: Record<NodeRole, string> = {
           victim: 'Ofiara',
           suspect: 'Podejrzany',
+          admission: 'Przyznanie się',
           contradiction: 'Sprzeczność',
+          supporting: 'Potwierdzenie',
           parsed: 'Wątek z zeznania',
         };
         const typeLabel: Record<string, string> = {
@@ -589,12 +693,22 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({ nodes, links, caseDat
                 ))}
               </p>
             )}
+            {role === 'admission' && (
+              <p className="text-[10px] text-amber-300 italic leading-snug">
+                {activeNode.quote ? `„${activeNode.quote}"` : 'Przyznanie się do czynu w zeznaniu.'}
+              </p>
+            )}
             {role === 'contradiction' && (
-              <p className="text-[10px] text-rose-400/90 font-mono">Wykryta w konfrontacji dowodu</p>
+              <p className="text-[10px] text-rose-400/90 font-mono">Fakt obciążający — wersja się nie spina</p>
+            )}
+            {role === 'supporting' && (
+              <p className="text-[10px] text-green-400/90 font-mono">Fakt na korzyść — potwierdzony w zeznaniach</p>
             )}
             {role === 'suspect' && (
               <p className="text-[10px] text-slate-400">
-                Aktywny świadek grafu — centrum sieci wątków.
+                {scope === 'all'
+                  ? 'Przesłuchiwany — jedno ze skupisk w sieci wątków.'
+                  : 'Aktywny świadek grafu — centrum sieci wątków.'}
               </p>
             )}
             {role === 'victim' && (

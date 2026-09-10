@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Save,
@@ -14,19 +14,24 @@ import {
   Clock,
 } from 'lucide-react';
 import { CaseData, GeoLocation, SuspectId } from '../../types';
-import { geocodeLocation } from '../../agents/Geocoder';
+import { geocodeDetailed } from '../../agents/Geocoder';
+import { newCaseId, suggestCaseCode } from '../../lib/caseIdentity';
 
 interface Props {
   /** null = nowa sprawa (edytor startuje z pustego szkieletu). */
   initialCase: CaseData | null;
+  /** Kody już zajęte przez inne sprawy — do zaproponowania wolnego kodu i do walidacji. */
+  existingCodes?: string[];
   onSave: (caseData: CaseData) => void;
   onClose: () => void;
 }
 
-/** Pusty szkielet nowej sprawy — formularz wypełnia go danymi użytkownika. */
-const CASE_TEMPLATE: CaseData = {
+/** Pusty szkielet nowej sprawy — formularz wypełnia go danymi użytkownika.
+ *  `id` i `caseCode` są nadawane w `createCaseTemplate`, a NIE tutaj: gdy powstawały w zasięgu
+ *  modułu, wyliczały się raz na załadowanie strony, więc dwie sprawy założone bez odświeżenia
+ *  dostawały ten sam kod — a ponieważ kod był kluczem zapisu, druga nadpisywała pierwszą. */
+const CASE_SKELETON: Omit<CaseData, 'id' | 'caseCode'> = {
   caseTitle: '',
-  caseCode: `WL/${new Date().getFullYear()}/${String(Date.now()).slice(-6)}`,
   synopsis: '',
   crimeDate: new Date().toISOString().slice(0, 10),
   victim: { fullName: '', role: '', deathTime: '21:00–23:00' },
@@ -61,12 +66,58 @@ const CASE_TEMPLATE: CaseData = {
     },
   ],
   keyEvidence: [],
-  initialLinks: [],
   szczegolowePerSuspect: {},
   confrontationSequence: [],
   verificationQuestions: [],
   verdictTemplate: '',
 };
+
+/** Tworzy szkielet nowej sprawy — wołane przy OTWARCIU edytora, nie przy imporcie modułu.
+ *  `existingCodes` służy tylko do zaproponowania kodu, który nie jest jeszcze zajęty. */
+function createCaseTemplate(existingCodes: string[]): CaseData {
+  return {
+    ...JSON.parse(JSON.stringify(CASE_SKELETON)),
+    id: newCaseId(),
+    caseCode: suggestCaseCode(existingCodes),
+  };
+}
+
+/** Szkic NOWEJ sprawy trzymany w pamięci przeglądarki do chwili zapisu.
+ *
+ *  Powód istnienia: zamknięcie edytora przed zapisem gubiło cały formularz, a ponowne otwarcie
+ *  losowało nowy kod sprawy — użytkownik widział na starcie jeden kod, a w raporcie inny,
+ *  i nie miał jak tego powiązać. Teraz kod nadany przy pierwszym otwarciu przeżywa zamknięcie
+ *  edytora i odświeżenie strony, aż do zapisu albo świadomego „zacznij od nowa". */
+const DRAFT_KEY = 'wp_case_editor_draft';
+
+function loadDraft(): CaseData | null {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && typeof parsed.id === 'string' && typeof parsed.caseCode === 'string'
+      ? (parsed as CaseData)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveDraft(draft: CaseData): void {
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+  } catch {
+    // Brak pamięci albo zablokowany zapis — szkic po prostu nie przetrwa zamknięcia edytora.
+  }
+}
+
+function clearDraft(): void {
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // Jak wyżej: brak dostępu do pamięci nie może blokować zapisu sprawy.
+  }
+}
 
 const VALID_SUSPECT_IDS = new Set(['S1', 'S2', 'S3', 'S4']);
 const SUSPECT_ID_ORDER: SuspectId[] = ['S1', 'S2', 'S3', 'S4'];
@@ -133,11 +184,27 @@ function validateCase(data: any): string[] {
   const evidence = data.keyEvidence;
   req(Array.isArray(evidence) && evidence.length >= 1, 'Dodaj co najmniej jeden dowód.');
   if (Array.isArray(evidence)) {
+    let scenes = 0;
+    let confrontable = 0;
     for (const e of evidence) {
       if (typeof e?.label !== 'string' || !e.label.trim()) errors.push('Każdy dowód musi mieć nazwę.');
       if (typeof e?.description !== 'string' || !e.description.trim())
         errors.push(`Dowód "${e?.label ?? '?'}": podaj opis.`);
+      if (e?.kind !== undefined && e.kind !== 'exhibit' && e.kind !== 'scene') {
+        errors.push(`Dowód "${e?.label ?? '?'}": rola musi być "exhibit" albo "scene".`);
+      }
+      if (e?.kind === 'scene') scenes += 1;
+      else confrontable += 1;
     }
+    // Sprawa ma JEDNO miejsce ujawnienia ofiary. Dwa oznaczone dawałyby dwie czerwone pinezki
+    // i dwa różne konteksty zdarzenia — nie do rozstrzygnięcia ani dla mapy, ani dla prokuratora.
+    req(scenes <= 1, `Tylko jeden dowód może być oznaczony jako miejsce ujawnienia ofiary (oznaczono: ${scenes}).`);
+    // Sprawa złożona wyłącznie z miejsca ujawnienia nie ma czym konfrontować — przesłuchanie
+    // przeszłoby od razu do werdyktu, a autor nie dowiedziałby się dlaczego.
+    req(
+      evidence.length === 0 || confrontable >= 1,
+      'Dodaj co najmniej jeden dowód do konfrontacji — sprawa złożona wyłącznie z miejsca ujawnienia ofiary nie da się przesłuchać.'
+    );
   }
   const evidenceIds = new Set<string>(Array.isArray(evidence) ? evidence.map((e: any) => e?.id) : []);
 
@@ -147,7 +214,9 @@ function validateCase(data: any): string[] {
   const suspectIds = new Set<string>(Array.isArray(suspects) ? suspects.map((s: any) => s?.id) : []);
   if (Array.isArray(evidence)) {
     for (const e of evidence) {
-      if (Array.isArray(e?.suspectIds) && e.suspectIds.length === 0) {
+      // Miejsce ujawnienia ofiary z natury nie dotyczy konkretnej osoby — wymaganie przypisania
+      // blokowało zapis KAŻDEJ sprawy, w której autor je oznaczył.
+      if (e?.kind !== 'scene' && Array.isArray(e?.suspectIds) && e.suspectIds.length === 0) {
         errors.push(`Dowód "${e?.label ?? e?.id ?? '?'}": zaznacz co najmniej jednego podejrzanego, którego dotyczy.`);
       }
       if (Array.isArray(e?.suspectIds)) {
@@ -198,13 +267,10 @@ const slugify = (s: string) =>
 function finalizeDraft(draft: CaseData): CaseData {
   const d: CaseData = JSON.parse(JSON.stringify(draft));
 
-  // initialLinks: pierwszy dowód → relates → reszta (gdy user nic nie zdefiniował).
-  if (!d.initialLinks || d.initialLinks.length === 0) {
-    const first = d.keyEvidence[0];
-    if (first) {
-      d.initialLinks = d.keyEvidence.slice(1).map((e) => ({ source: first.id, target: e.id, type: 'relates' as const }));
-    }
-  }
+  // Sprawa musi mieć trwałą tożsamość, nawet gdy przyszła z ręcznie wklejonego JSON-a.
+  if (!d.id) d.id = newCaseId();
+
+  // więc wymyślone tu krawędzie "pierwszy dowód → reszta" i tak nigdy nie były odczytywane.
 
   // Pola scenariuszowe zostają puste — pipeline generuje je w runtime z danych sprawy.
   d.confrontationSequence = d.confrontationSequence ?? [];
@@ -274,10 +340,15 @@ const Select: React.FC<{
   </div>
 );
 
-/** Lokalizacja dowodu przez adres + geokodowanie zamiast ręcznie wpisywanych współrzędnych —
- *  ten sam mechanizm (agents/Geocoder.ts), którego appka już używa do żywego geokodowania
- *  miejsc wspominanych przez świadków (CaseMap.tsx), teraz spójnie też tutaj. Tryb JSON
- *  edytora nadal pozwala wpisać współrzędne wprost, więc nic nie tracimy w możliwościach. */
+/** Lokalizacja dowodu: adres wpisuje autor, współrzędne przychodzą WYŁĄCZNIE z geokodowania.
+ *
+ *  Dawniej samo wpisanie pierwszego znaku w to pole tworzyło obiekt `location` ze środka mapy
+ *  sprawy. Skutek był ten sam w każdej sprawie: wszystkie niezgeokodowane dowody sklejały się
+ *  w jedną pinezkę w centrum miasta i wyglądały jak ustalone miejsca. Teraz adres i współrzędne
+ *  są rozdzielone — adres bez współrzędnych to poprawny, jawnie pokazywany stan.
+ *
+ *  Statusy geokodera są rozróżnione, bo wcześniej „nie znaleziono" i „padła sieć" mówiły
+ *  użytkownikowi dokładnie to samo zdanie, a to dwa różne problemy z dwoma różnymi krokami. */
 const EvidenceLocationField: React.FC<{
   address: string;
   location: GeoLocation | undefined;
@@ -286,16 +357,28 @@ const EvidenceLocationField: React.FC<{
   onResolved: (loc: GeoLocation) => void;
   onClear: () => void;
 }> = ({ address, location, biasCenter, onAddressChange, onResolved, onClear }) => {
-  const [status, setStatus] = useState<'idle' | 'loading' | 'error'>('idle');
+  const [status, setStatus] = useState<'idle' | 'loading' | 'not_found' | 'error'>('idle');
+  const [farInfo, setFarInfo] = useState<{ km: number; address: string } | null>(null);
+  const [errorMessage, setErrorMessage] = useState('');
 
   const handleGeocode = async () => {
     if (!address.trim()) return;
     setStatus('loading');
-    const loc = await geocodeLocation(address, biasCenter);
-    if (loc) {
-      onResolved(loc);
+    setFarInfo(null);
+    const outcome = await geocodeDetailed(address, biasCenter);
+    if (outcome.status === 'ok') {
+      onResolved(outcome.location);
       setStatus('idle');
+    } else if (outcome.status === 'far') {
+      // Miejsce ZNALEZIONE, tylko daleko. Alibi 300 km od miejsca zbrodni to materiał
+      // dowodowy, nie błąd — przyjmujemy je i tylko prosimy autora o potwierdzenie.
+      onResolved(outcome.location);
+      setStatus('idle');
+      setFarInfo({ km: Math.round(outcome.distanceKm), address: outcome.location.address });
+    } else if (outcome.status === 'not_found') {
+      setStatus('not_found');
     } else {
+      setErrorMessage(outcome.message);
       setStatus('error');
     }
   };
@@ -305,7 +388,7 @@ const EvidenceLocationField: React.FC<{
       <label className={labelCls}>
         Miejsce dowodu{' '}
         <span className="normal-case font-normal text-slate-600">
-          (opcjonalnie — pokazywane na mapie od razu; inne miejsca prokurator wyłapuje i geokoduje na żywo z zeznań)
+          (opcjonalnie — bez geokodowania miejsce zostaje w aktach, ale nie pojawi się na mapie)
         </span>
       </label>
       <div className="flex gap-2 items-center">
@@ -313,7 +396,13 @@ const EvidenceLocationField: React.FC<{
           value={address}
           onChange={(e) => {
             onAddressChange(e.target.value);
-            if (status === 'error') setStatus('idle');
+            if (status !== 'loading') setStatus('idle');
+          }}
+          // Geokodowanie startuje po opuszczeniu pola, więc autor nie musi pamiętać o przycisku.
+          // Throttling ~1 s siedzi w samym geokoderze, więc szybkie przejście tabem po wielu
+          // dowodach jest bezpieczne dla limitów Nominatim.
+          onBlur={() => {
+            if (address.trim() && !location && status === 'idle') void handleGeocode();
           }}
           placeholder="np. ul. Grzybowska 62, Warszawa"
           className={`${inputCls} flex-1`}
@@ -324,26 +413,48 @@ const EvidenceLocationField: React.FC<{
           disabled={!address.trim() || status === 'loading'}
           className="px-3 py-1.5 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 rounded-lg text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 transition-all shrink-0"
         >
-          {status === 'loading' ? 'Szukam…' : 'Geokoduj'}
+          {status === 'loading' ? 'Szukam…' : location ? 'Ponów' : 'Geokoduj'}
         </button>
         <button
           type="button"
-          onClick={onClear}
+          onClick={() => {
+            onClear();
+            setFarInfo(null);
+            setStatus('idle');
+          }}
           disabled={!location}
           className="p-1.5 text-slate-600 hover:text-rose-400 disabled:opacity-30 shrink-0"
-          title="Usuń lokalizację dowodu"
+          title="Usuń współrzędne (adres zostaje)"
         >
           <Trash2 className="w-3.5 h-3.5" />
         </button>
       </div>
-      {location && (
+      {location && !farInfo && (
         <p className="text-[9px] font-mono text-emerald-500 mt-1">
-          ✓ Znaleziono: {location.lat.toFixed(4)}, {location.lng.toFixed(4)}
+          ✓ Na mapie: {location.lat.toFixed(4)}, {location.lng.toFixed(4)}
+        </p>
+      )}
+      {location && farInfo && (
+        <p className="text-[9px] font-mono text-amber-400 mt-1 leading-snug">
+          ⚠ Znaleziono {farInfo.km} km od środka mapy sprawy: {farInfo.address}. Czy to właściwe miejsce?
+          Jeśli nie — popraw adres i naciśnij „Ponów".
+        </p>
+      )}
+      {!location && address.trim() !== '' && status === 'idle' && (
+        <p className="text-[9px] font-mono text-slate-500 mt-1">
+          Adres zapisany bez współrzędnych — dowód nie pojawi się na mapie.
+        </p>
+      )}
+      {status === 'not_found' && (
+        <p className="text-[9px] font-mono text-rose-400 mt-1">
+          Nie znaleziono tego adresu w bazie OpenStreetMap — spróbuj dokładniejszego zapisu
+          (ulica, numer, miasto). Adres zostaje w aktach mimo braku pinezki.
         </p>
       )}
       {status === 'error' && (
-        <p className="text-[9px] font-mono text-rose-400 mt-1">
-          Nie znaleziono tego miejsca — spróbuj dokładniejszego adresu.
+        <p className="text-[9px] font-mono text-amber-400 mt-1 leading-snug">
+          Nie udało się połączyć z geokoderem ({errorMessage || 'błąd sieci'}). To NIE znaczy, że
+          adres jest zły — spróbuj ponownie za chwilę.
         </p>
       )}
     </div>
@@ -400,10 +511,24 @@ const Section: React.FC<{
 
 // ── Główny komponent ─────────────────────────────────────────────────────────
 
-export const CaseEditor: React.FC<Props> = ({ initialCase, onSave, onClose }) => {
+export const CaseEditor: React.FC<Props> = ({ initialCase, existingCodes = [], onSave, onClose }) => {
+  const [restoredDraft] = useState<CaseData | null>(() => (initialCase ? null : loadDraft()));
   const [draft, setDraft] = useState<CaseData>(() =>
-    JSON.parse(JSON.stringify(initialCase ?? CASE_TEMPLATE))
+    initialCase ? JSON.parse(JSON.stringify(initialCase)) : restoredDraft ?? createCaseTemplate(existingCodes)
   );
+  const [showDraftNotice, setShowDraftNotice] = useState(restoredDraft !== null);
+  // Szkic zapisujemy tylko dla NOWEJ sprawy — edycja istniejącej ma swój zapis w bibliotece.
+  useEffect(() => {
+    if (!initialCase) saveDraft(draft);
+  }, [draft, initialCase]);
+
+  const startFresh = () => {
+    const fresh = createCaseTemplate(existingCodes);
+    setDraft(fresh);
+    if (mode === 'json') setJsonText(JSON.stringify(fresh, null, 2));
+    setShowDraftNotice(false);
+    setErrors([]);
+  };
   const [mode, setMode] = useState<'form' | 'json'>('form');
   const [jsonText, setJsonText] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
@@ -411,6 +536,9 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, onSave, onClose }) =>
   // Sekcja "scenariusz testowy AI" per podejrzany — domyślnie zwinięta, bo to opcjonalne
   // dane WYŁĄCZNIE do trybu automatycznego, nie część prawdziwej sprawy.
   const [openTestScenarios, setOpenTestScenarios] = useState<Set<string>>(new Set());
+  // Ostrzeżenie o dowodach osieroconych przez usunięcie podejrzanego — pokazywane od razu,
+  // a nie dopiero przy zapisie, kiedy autor już nie pamięta, co usunął.
+  const [orphanWarning, setOrphanWarning] = useState<string | null>(null);
 
   const toggleSection = (id: string) =>
     setOpenSections((prev) => {
@@ -461,11 +589,18 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, onSave, onClose }) =>
       candidate = finalizeDraft(draft);
     }
     const validationErrors = validateCase(candidate);
+    // Kolizja kodu nie kasuje już żadnych danych (kluczem zapisu jest `id`), ale dwie sprawy
+    // o tym samym numerze są na liście nie do rozróżnienia — dlatego blokujemy zapis.
+    const code = typeof candidate.caseCode === 'string' ? candidate.caseCode.trim() : '';
+    if (code && existingCodes.some((c) => c.trim() === code)) {
+      validationErrors.push(`Sygnatura „${code}" jest już użyta w innej sprawie — nadaj inną.`);
+    }
     if (validationErrors.length > 0) {
       setErrors(validationErrors);
       return;
     }
     setErrors([]);
+    if (!initialCase) clearDraft();
     onSave(candidate);
   };
 
@@ -520,6 +655,21 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, onSave, onClose }) =>
       if (prev.suspects.length <= 1) return prev;
       const removedId = prev.suspects[idx].id;
       const { [removedId]: _dropped, ...restSzczegolowe } = prev.szczegolowePerSuspect;
+
+      // Ostrzeżenie POKAZUJEMY w chwili usuwania, kiedy da się jeszcze cofnąć decyzję.
+      // Wcześniej dowód, który po tej operacji przestawał kogokolwiek dotyczyć, cicho
+      // wypadał z konfrontacji, a autor dowiadywał się o tym dopiero po przesłuchaniu.
+      const orphaned = prev.keyEvidence.filter(
+        (e) => e.kind !== 'scene' && e.suspectIds.length > 0 && e.suspectIds.every((id) => id === removedId)
+      );
+      setOrphanWarning(
+        orphaned.length > 0
+          ? `Usunięcie ${prev.suspects[idx].fullName.trim() || removedId} pozostawiło bez przypisanej osoby: ${orphaned
+              .map((e) => e.label || e.id)
+              .join(', ')}. Wskaż inną osobę przy tych dowodach albo je usuń.`
+          : null
+      );
+
       return {
         ...prev,
         suspects: prev.suspects.filter((_, i) => i !== idx),
@@ -562,26 +712,43 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, onSave, onClose }) =>
   const removeEvidence = (idx: number) =>
     setDraft((prev) => ({ ...prev, keyEvidence: prev.keyEvidence.filter((_, i) => i !== idx) }));
 
-  /** Ustawia/czyści lokalizację KONKRETNEGO dowodu — to jedyne miejsce w formularzu, gdzie
-   *  współrzędne są wpisywane wprost. W przeciwieństwie do miejsc wspominanych przez świadków
-   *  (te wychwytuje i geokoduje prokurator na żywo, z zeznań), lokalizacja dowodu to ustalony
-   *  fakt znany PRZED przesłuchaniem — dokładnie tak jak miejsce zbrodni. */
-  const setEvidenceLocation = (idx: number, field: 'lat' | 'lng' | 'address', value: string) =>
+  /** Zapisuje SAM adres. Współrzędne nie powstają tutaj nigdy — przychodzą wyłącznie z
+   *  geokodowania (`setEvidenceGeocoded`). Poprzednia wersja podstawiała środek mapy już przy
+   *  pierwszym wpisanym znaku, przez co każdy niezgeokodowany dowód udawał ustalone miejsce.
+   *  Zmiana adresu unieważnia stare współrzędne: należały do poprzedniego adresu. */
+  const setEvidenceAddress = (idx: number, value: string) =>
     setDraft((prev) => ({
       ...prev,
       keyEvidence: prev.keyEvidence.map((e, i) => {
         if (i !== idx) return e;
-        const loc = { ...(e.location ?? { lat: prev.mapConfig?.center.lat ?? 52.23, lng: prev.mapConfig?.center.lng ?? 21.01, address: '' }) };
-        if (field === 'address') loc.address = value;
-        else loc[field] = parseFloat(value) || 0;
-        return { ...e, location: loc };
+        const changed = (e.address ?? '') !== value;
+        return { ...e, address: value, location: changed ? undefined : e.location };
       }),
+    }));
+
+  /** Współrzędne potwierdzone przez geokoder. Adres z wyniku nadpisuje wpisany przez autora
+   *  tylko w polu `location.address` — to, co autor napisał, zostaje w `address` nietknięte. */
+  const setEvidenceGeocoded = (idx: number, loc: GeoLocation) =>
+    setDraft((prev) => ({
+      ...prev,
+      keyEvidence: prev.keyEvidence.map((e, i) => (i === idx ? { ...e, location: loc } : e)),
     }));
 
   const clearEvidenceLocation = (idx: number) =>
     setDraft((prev) => ({
       ...prev,
       keyEvidence: prev.keyEvidence.map((e, i) => (i === idx ? { ...e, location: undefined } : e)),
+    }));
+
+  /** Rola dowodu. Semantyka radia: zaznaczenie „miejsce ujawnienia ofiary" zdejmuje tę rolę
+   *  z pozostałych dowodów, bo sprawa ma jedno takie miejsce i to ono rysuje czerwoną pinezkę. */
+  const setEvidenceKind = (idx: number, kind: 'exhibit' | 'scene') =>
+    setDraft((prev) => ({
+      ...prev,
+      keyEvidence: prev.keyEvidence.map((e, i) => {
+        if (i === idx) return { ...e, kind };
+        return kind === 'scene' && e.kind === 'scene' ? { ...e, kind: 'exhibit' as const } : e;
+      }),
     }));
 
   return (
@@ -659,6 +826,47 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, onSave, onClose }) =>
           </div>
         )}
 
+        {/* Przywrócony szkic — użytkownik musi wiedzieć, że dane i kod sprawy są tymi samymi,
+            które widział przy poprzednim otwarciu, i móc świadomie zacząć od zera. */}
+        {showDraftNotice && (
+          <div className="px-4 py-3 bg-cyan-950/40 border-b border-cyan-500/30 shrink-0 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+            <p className="text-[11px] text-cyan-100 flex-1 leading-snug">
+              Przywrócono niezapisany szkic nowej sprawy — wpisane dane i kod sprawy ({draft.caseCode}) zostały
+              zachowane po zamknięciu edytora.
+            </p>
+            <button
+              type="button"
+              onClick={startFresh}
+              className="text-[9px] font-bold uppercase tracking-widest text-cyan-300 hover:text-white shrink-0"
+            >
+              Zacznij od nowa
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowDraftNotice(false)}
+              className="text-[9px] font-bold uppercase tracking-widest text-cyan-400 hover:text-cyan-200 shrink-0"
+            >
+              OK
+            </button>
+          </div>
+        )}
+
+        {/* Skutek uboczny usunięcia podejrzanego — nie blokuje zapisu, ale musi być widoczny. */}
+        {orphanWarning && (
+          <div className="px-4 py-3 bg-amber-950/40 border-b border-amber-500/30 shrink-0 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <p className="text-[11px] text-amber-100 flex-1 leading-snug">{orphanWarning}</p>
+            <button
+              type="button"
+              onClick={() => setOrphanWarning(null)}
+              className="text-[9px] font-bold uppercase tracking-widest text-amber-400 hover:text-amber-200 shrink-0"
+            >
+              Rozumiem
+            </button>
+          </div>
+        )}
+
         {/* Zawartość */}
         {mode === 'json' ? (
           <textarea
@@ -679,7 +887,9 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, onSave, onClose }) =>
             >
               <div className="grid grid-cols-3 gap-3">
                 <Field label="Tytuł sprawy" value={draft.caseTitle} onChange={(v) => patch({ caseTitle: v })} placeholder="np. Sprawa Kowalskiego" />
-                <Field label="Kod sprawy" value={draft.caseCode} onChange={(v) => patch({ caseCode: v })} disabled={!!initialCase} hint={initialCase ? 'nie można zmienić' : 'unikalny'} />
+                {/* Kod jest etykietą, nie kluczem zapisu (tym jest niewidoczne `id`), więc można
+                    go swobodnie poprawiać także przy edycji istniejącej sprawy. */}
+                <Field label="Kod sprawy" value={draft.caseCode} onChange={(v) => patch({ caseCode: v })} hint="sygnatura" />
                 <Field label="Data zbrodni" value={draft.crimeDate} onChange={(v) => patch({ crimeDate: v })} type="date" />
               </div>
               <Area
@@ -849,6 +1059,18 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, onSave, onClose }) =>
                     />
                     <Field label="Godzina" value={e.time ?? ''} onChange={(v) => setEvidence(idx, { time: v || undefined })} placeholder="22:57" />
                   </div>
+                  {/* Rola dowodu — deklarowana, nigdy zgadywana z nazwy. Silnik wyłącza z
+                      konfrontacji WYŁĄCZNIE dowód oznaczony tu jako miejsce ujawnienia ofiary
+                      i tylko on rysuje czerwoną pinezkę na mapie. */}
+                  <Select
+                    label="Rola w sprawie"
+                    value={e.kind ?? 'exhibit'}
+                    onChange={(v) => setEvidenceKind(idx, v as 'exhibit' | 'scene')}
+                    options={[
+                      { value: 'exhibit', label: 'Dowód do konfrontacji' },
+                      { value: 'scene', label: 'Miejsce ujawnienia ofiary (nie do konfrontacji)' },
+                    ]}
+                  />
                   <Area label="Opis" value={e.description} onChange={(v) => setEvidence(idx, { description: v })} rows={2} />
                   <div>
                     <label className={labelCls}>Dotyczy podejrzanych</label>
@@ -873,11 +1095,13 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, onSave, onClose }) =>
                     </div>
                   </div>
                   <EvidenceLocationField
-                    address={e.location?.address ?? ''}
+                    // Adres czytamy z własnego pola dowodu, nie z `location.address`: adres
+                    // istnieje także wtedy, gdy współrzędnych nie ma i nigdy nie było.
+                    address={e.address ?? ''}
                     location={e.location}
                     biasCenter={draft.mapConfig?.center}
-                    onAddressChange={(v) => setEvidenceLocation(idx, 'address', v)}
-                    onResolved={(loc) => setEvidence(idx, { location: loc })}
+                    onAddressChange={(v) => setEvidenceAddress(idx, v)}
+                    onResolved={(loc) => setEvidenceGeocoded(idx, loc)}
                     onClear={() => clearEvidenceLocation(idx)}
                   />
                 </div>

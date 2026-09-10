@@ -1,8 +1,20 @@
-import { Message, LLMResponse, CaseData, InterrogationPhase, CharacterBrief, FactSpec, CrossWitnessContradiction, ParseResult, SuspectId } from '../types';
+import { Message, LLMResponse, CaseData, InterrogationPhase, CharacterBrief, FactSpec, CrossWitnessContradiction, FocusKind, ParseResult, SuspectId } from '../types';
 import { runParser } from './Parser';
 import { generateProsecutorQuestion, generateVerificationQuestion } from './Prosecutor';
 import { checkAnswerRelevance } from './InsultCheck';
 import { analyzeCrossWitness } from './CrossWitnessAnalyzer';
+import { confrontableEvidence } from '../lib/caseAccess';
+import { hasRelationshipContext } from './caseContext';
+import { suspectLink } from '../lib/suspectLinks';
+
+// Re-eksport dla dotychczasowych importów (testy) — właściwa logika mieszka w lib.
+export { suspectLink };
+
+/** Limit fazy doprecyzowania — jawna dźwignia kosztu, liczona NA OSOBĘ. Zero dodatkowych
+ *  wywołań modelu, gdy nic nie zostało otwarte. Wcześniejszy limit „4 na całą sesję" nie
+ *  skalował się z liczbą przesłuchiwanych: przy czterech osobach wychodziło jedno pytanie na
+ *  głowę, a raport testera słusznie wytknął płytkość przesłuchania. */
+export const MAX_FOLLOW_UPS_PER_SUSPECT = 2;
 
 // Krzyżowa analiza sprzeczności uruchamia się co kilka tur, żeby nie spowalniać każdej wymiany.
 let crossWitnessCache: CrossWitnessContradiction[] = [];
@@ -34,11 +46,14 @@ function buildAddressing(suspect: CharacterBrief): string {
   return suspect.gender === 'F' ? `Pani ${lastName}` : `Panie ${lastName}`;
 }
 
-/** Gender-aware Polish forms — eliminates "Pan/Pani" fallback when gender is known. */
+/** Gender-aware Polish forms — eliminates "Pan/Pani" fallback when gender is known.
+ *  `panaPani` to dopełniacz („z Pana wiedzy" / „z Pani wiedzy"), `zeznal` to czas przeszły —
+ *  bez nich teksty wołające o te formy były zaszyte w rodzaju męskim niezależnie od płci
+ *  świadka, więc kobieta dostawała pytanie „czy może się Pan odnieść… z Pana wiedzy". */
 function genderedForms(suspect: CharacterBrief) {
   return suspect.gender === 'F'
-    ? { panPani: 'Pani', panuPani: 'Pani', robil: 'robiła' }
-    : { panPani: 'Pan', panuPani: 'Panu', robil: 'robił' };
+    ? { panPani: 'Pani', panuPani: 'Pani', panaPani: 'Pani', robil: 'robiła', zeznal: 'zeznała', kontaktowal: 'kontaktowała' }
+    : { panPani: 'Pan', panuPani: 'Panu', panaPani: 'Pana', robil: 'robił', zeznal: 'zeznał', kontaktowal: 'kontaktował' };
 }
 
 function composeQuestion(addressing: string, body: string): string {
@@ -67,6 +82,12 @@ interface ProsecutorAction {
   verificationIdx?: number;
   /** Weryfikacja generowana dynamicznie przez LLM (brak skryptu). */
   dynamicVerification?: boolean;
+  /** Wątek podjęty przez to pytanie — deterministyczny tracker zapisywany na wiadomości. */
+  focusKind?: FocusKind;
+  focusRef?: string;
+  /** Przy weryfikacji dynamicznej: co w materiale łączy obie osoby. Pytanie wolno oprzeć
+   *  WYŁĄCZNIE na tym związku, żeby prokurator nie dorabiał powiązań, których nie ma. */
+  linkReason?: string;
 }
 
 /** Ostatni podejrzany, do którego prokurator skierował pytanie (nie licząc napomnień) —
@@ -87,36 +108,176 @@ export function countProsecutorQuestionsTo(messages: Message[], suspectId: strin
   ).length;
 }
 
-/** Sekwencja konfrontacji: skryptowa jeśli istnieje; inaczej budowana z dowodów —
- *  najpierw alibi prawdomównych, potem dowody obciążające kłamcę (spójny ciąg dramaturgiczny).
- *  Eksportowana, żeby UI (panel "Dowody Konfrontacji") pokazywał tę samą kolejność,
- *  z której faktycznie korzysta przesłuchanie — nie surowe, często puste `caseData.confrontationSequence`. */
+/** Sekwencja konfrontacji: skryptowa jeśli istnieje; inaczej budowana z dowodów.
+ *
+ *  Dwa błędy, które ta funkcja miała i które kasowały materiał dowodowy w KAŻDEJ sprawie:
+ *  1. `label.toLowerCase().includes('ofiar')` wycinał każdy dowód z tym rdzeniem w nazwie —
+ *     „Telefon ofiary", „Rana ofiary", nawet „Akt ofiarowania". Konfrontacja jest JEDYNĄ drogą
+ *     dowodu do grafu, osi czasu, licznika i cytowania, więc taki dowód znikał z całego UI.
+ *     Rolę dowodu niesie teraz zadeklarowane `kind`, nigdy treść etykiety.
+ *  2. `e.suspectIds.length > 0` wyrzucał do kosza dowód, którego autor nie przypisał nikomu.
+ *     Brak przypisania to nie powód do skasowania — taki dowód idzie na KONIEC kolejki.
+ *
+ *  Eksportowana, żeby UI pokazywał tę samą kolejność, z której korzysta przesłuchanie —
+ *  nie surowe, często puste `caseData.confrontationSequence`. */
 export function effectiveConfrontationSequence(caseData: CaseData): string[] {
   if (caseData.confrontationSequence && caseData.confrontationSequence.length > 0) {
     return caseData.confrontationSequence;
   }
-  const isVictimEvent = (e: CaseData['keyEvidence'][number]) =>
-    e.id === 'ev-ofiara' || e.label.toLowerCase().includes('ofiar');
-  const candidates = caseData.keyEvidence.filter((e) => !isVictimEvent(e) && e.suspectIds.length > 0);
+  const candidates = confrontableEvidence(caseData);
   // Czysto strukturalna heurystyka, bez znajomości winy z góry: dowody dotyczące wielu osób
   // (wspólny kontekst, alibi) budują scenę najpierw; dowody wskazujące wąsko na jedną osobę
-  // (z natury najbardziej konfrontacyjne) zostają na koniec.
+  // (z natury najbardziej konfrontacyjne) idą dalej; nieprzypisane zamykają kolejkę.
   const broad = candidates.filter((e) => e.suspectIds.length > 1);
   const narrow = candidates.filter((e) => e.suspectIds.length === 1);
-  return [...broad.map((e) => e.id), ...narrow.map((e) => e.id)];
+  const unassigned = candidates.filter((e) => e.suspectIds.length === 0);
+  return [...broad, ...narrow, ...unassigned].map((e) => e.id);
+}
+
+/** Ile dowodów przedstawiono już danej osobie — miara „uwagi" prokuratora, liczona wyłącznie
+ *  z transkryptu. */
+function confrontationCountTo(messages: Message[], suspectId: string): number {
+  return messages.filter(
+    (m) => m.sender === 'prosecutor' && !m.isAdmonition && m.suspectId === suspectId && m.citedEvidenceId
+  ).length;
+}
+
+/** Osoba z podanego zbioru, która dostała dotąd najmniej konfrontacji. Remis rozstrzyga
+ *  kolejność ze sprawy, więc wynik jest w pełni deterministyczny. Używane tam, gdzie dane
+ *  sprawy nie wskazują adresata — zamiast zawsze brać pierwszego podejrzanego z listy. */
+export function leastConfrontedSuspectId(
+  candidateIds: string[],
+  messages: Message[],
+  caseData: CaseData
+): SuspectId | undefined {
+  const order = caseData.suspects.map((s) => s.id as string);
+  const pool = candidateIds.filter((id) => order.includes(id));
+  if (pool.length === 0) return undefined;
+  let best = pool[0];
+  let bestCount = confrontationCountTo(messages, best);
+  for (const id of pool.slice(1)) {
+    const count = confrontationCountTo(messages, id);
+    if (count < bestCount || (count === bestCount && order.indexOf(id) < order.indexOf(best))) {
+      best = id;
+      bestCount = count;
+    }
+  }
+  return best as SuspectId;
 }
 
 /** Domyślna konfrontacja dla dowodu bez skryptu: target = kogo dowód wymienia, tekst z opisu.
- *  LLM Prosecutora formułuje z tego naturalne pytanie w kontekście dotychczasowych zeznań. */
+ *  Dowód nieprzypisany nikomu trafia do osoby z najmniejszą liczbą konfrontacji — inaczej
+ *  cały nieprzypisany materiał spadłby na pierwszego podejrzanego z listy. */
 function defaultConfrontation(
   evidence: CaseData['keyEvidence'][number],
-  caseData: CaseData
+  caseData: CaseData,
+  messages: Message[]
 ): { targetSuspectId: SuspectId; text: string } {
-  const target = (evidence.suspectIds[0] as SuspectId) ?? caseData.suspects[0].id;
+  const target =
+    (evidence.suspectIds[0] as SuspectId) ??
+    leastConfrontedSuspectId(
+      caseData.suspects.map((s) => s.id),
+      messages,
+      caseData
+    ) ??
+    caseData.suspects[0].id;
   return {
     targetSuspectId: target,
     text: `w aktach sprawy znajduje się dowód: ${evidence.label}${evidence.time ? ` (godz. ${evidence.time})` : ''}. ${evidence.description} Proszę się do tego odnieść.`,
   };
+}
+
+/** Wątek otwarty, czyli coś, co pozostaje niewyjaśnione po wyczerpaniu konfrontacji:
+ *  dowód dotyczący osoby, którego jej nie przedstawiono, albo rozbieżność z innym świadkiem,
+ *  której z nikim nie podjęto.
+ *
+ *  Powód istnienia: głębokość przesłuchania była wcześniej funkcją WYŁĄCZNIE liczby dowodów.
+ *  Osoba, której nie dotyczył żaden dowód, dostawała dokładnie trzy pytania i znikała z
+ *  przesłuchania — choćby jej wersja kłóciła się z zeznaniami wszystkich pozostałych. */
+export interface OpenThread {
+  suspectId: string;
+  kind: 'unconfronted_evidence' | 'cross_witness' | 'evasive' | 'motive';
+  ref: string;
+}
+
+/** Kolejność zwróconej tablicy JEST priorytetem: rozbieżność wysokiej wagi, niewyjaśniony
+ *  dowód, odpowiedź wymijająca na pytanie o konkret, relacja z ofiarą (motyw), na końcu słabsze
+ *  rozbieżności.
+ *
+ *  Motyw jest tu osobnym wątkiem, bo inaczej nie miał jak paść: pytanie o relację z ofiarą
+ *  przegrywało w rankingu z każdym dowodem, więc osoba, której dotyczyły dowody — czyli
+ *  najczęściej ta najważniejsza — nigdy nie była pytana, dlaczego mogłaby to zrobić. */
+export function openThreads(
+  messages: Message[],
+  caseData: CaseData,
+  crossWitness: CrossWitnessContradiction[] = []
+): OpenThread[] {
+  const cited = alreadyConfrontedEvidence(messages);
+  // Rozbieżność uznajemy za podjętą, gdy padła z KIMKOLWIEK — pytanie o nią z drugiej strony
+  // byłoby powtórzeniem tego samego wątku.
+  const raisedCross = new Set<string>();
+  const motiveRaised = new Set<string>();
+  for (const m of messages) {
+    if (m.sender !== 'prosecutor' || m.isAdmonition) continue;
+    if (m.focusKind === 'cross_witness' && m.focusRef) raisedCross.add(m.focusRef);
+    if (m.focusKind === 'motive') motiveRaised.add(m.suspectId);
+  }
+  const allIds = caseData.suspects.map((s) => s.id);
+  const followUpsTo = (id: string) =>
+    messages.filter(
+      (m) => m.sender === 'prosecutor' && !m.isAdmonition && m.phase === 'doprecyzowanie' && m.suspectId === id
+    ).length;
+  // Rozbieżność ma dwie strony. Adresatem jest ta, która dostała mniej doprecyzowań — inaczej
+  // wątek przypisany osobie z wyczerpanym limitem przepadałby, choć druga strona może go wyjaśnić.
+  const crossThread = (c: CrossWitnessContradiction): OpenThread[] => {
+    const parties: string[] = [c.statementA.suspectId, c.statementB.suspectId];
+    const fewest = Math.min(...parties.map(followUpsTo));
+    const owner = leastConfrontedSuspectId(
+      parties.filter((p) => followUpsTo(p) === fewest),
+      messages,
+      caseData
+    );
+    return owner ? [{ suspectId: owner, kind: 'cross_witness', ref: c.id }] : [];
+  };
+  const pendingCross = crossWitness.filter((c) => !raisedCross.has(c.id));
+
+  const threads: OpenThread[] = [];
+  for (const c of pendingCross.filter((c) => c.severity === 'high')) threads.push(...crossThread(c));
+
+  for (const e of confrontableEvidence(caseData)) {
+    if (cited.has(e.id)) continue;
+    // Dowód bez wskazanej osoby NIE wypada: trafia do osoby z najmniejszą liczbą konfrontacji,
+    // tak samo jak w fazie konfrontacji. Nic z akt nie może zniknąć po cichu.
+    const owner =
+      e.confrontation?.targetSuspectId ?? e.suspectIds[0] ?? leastConfrontedSuspectId(allIds, messages, caseData);
+    if (!owner) continue;
+    threads.push({ suspectId: owner, kind: 'unconfronted_evidence', ref: e.id });
+  }
+
+  // Odpowiedź wymijająca na pytanie o konkret, której prokurator jeszcze nie docisnął. Świadka,
+  // którego nie obciąża żaden dokument, dało się wcześniej przesłuchać samymi ogólnikami.
+  const pressedEvasive = new Set<string>();
+  for (const m of messages) {
+    if (m.sender === 'prosecutor' && !m.isAdmonition && m.focusKind === 'evasive' && m.focusRef) {
+      pressedEvasive.add(m.focusRef);
+    }
+  }
+  for (const m of messages) {
+    if (m.sender === 'suspect' && m.isEvasive && !pressedEvasive.has(m.id)) {
+      threads.push({ suspectId: m.suspectId, kind: 'evasive', ref: m.id });
+    }
+  }
+
+  // Motyw: raz na osobę i tylko wtedy, gdy z danych sprawy wynika jakakolwiek relacja — bez tego
+  // warunku prokurator zmyślałby relację, której autor nigdy nie opisał.
+  for (const s of caseData.suspects) {
+    if (motiveRaised.has(s.id)) continue;
+    if (!hasRelationshipContext(caseData, s)) continue;
+    threads.push({ suspectId: s.id, kind: 'motive', ref: s.id });
+  }
+
+  for (const c of pendingCross.filter((c) => c.severity !== 'high')) threads.push(...crossThread(c));
+  return threads;
 }
 
 export function alreadyConfrontedEvidence(messages: Message[]): Set<string> {
@@ -131,7 +292,11 @@ export function alreadyConfrontedEvidence(messages: Message[]): Set<string> {
   return used;
 }
 
-export function pickProsecutorAction(messages: Message[], caseData: CaseData): ProsecutorAction {
+export function pickProsecutorAction(
+  messages: Message[],
+  caseData: CaseData,
+  crossWitness: CrossWitnessContradiction[] = []
+): ProsecutorAction {
   const allSuspectIds = caseData.suspects.map((s) => s.id);
   const qPerSuspect: Record<string, number> = {};
   for (const id of allSuspectIds) {
@@ -235,18 +400,29 @@ export function pickProsecutorAction(messages: Message[], caseData: CaseData): P
     // Skryptowe weryfikacje wyczerpane/brak → prokurator generuje własne pytanie z zeznań
     // właśnie przepytywanej osoby (ciąg A→B). Max 3 dynamiczne, tylko gdy zostały jeszcze dowody.
     const dynamicUsed = [...usedVerificationIdx].filter((i) => i >= 1000).length;
-    const others = caseData.suspects.filter((s) => s.id !== last2ProsecutorTargets[1]);
-    if (nextVerification < 0 && dynamicUsed < 3 && others.length > 0 && nextEvidenceId) {
-      const target = others[dynamicUsed % others.length];
+    const focusId = last2ProsecutorTargets[1];
+    // Weryfikacja ma sens tylko u osoby, którą z przesłuchiwanym COŚ w materiale łączy. Osoba
+    // bez żadnego związku nie ma czego potwierdzić ani obalić — pytanie jej o cudzą wersję
+    // zmuszało model do wymyślenia powiązania.
+    const linked = caseData.suspects
+      .filter((s) => s.id !== focusId)
+      .map((s) => ({ s, reason: suspectLink(focusId, s.id, messages, caseData, crossWitness) }))
+      .filter((x): x is { s: CharacterBrief; reason: string } => x.reason !== null);
+    if (nextVerification < 0 && dynamicUsed < 3 && linked.length > 0 && nextEvidenceId) {
+      const { s: target, reason } = linked[dynamicUsed % linked.length];
+      const g = genderedForms(target);
       return {
         phase: 'konfrontacja',
         targetSuspectId: target.id,
         questionText: composeQuestion(
           buildAddressing(target),
-          'czy może się Pan odnieść do wersji wydarzeń przedstawianej przez pozostałych przesłuchiwanych — czy coś z Pana wiedzy ją potwierdza lub podważa?'
+          // Rodzaj brany z danych świadka — wcześniej tekst był zaszyty w rodzaju męskim
+          // i kobieta dostawała pytanie „czy może się Pan odnieść… z Pana wiedzy".
+          `czy może się ${g.panPani} odnieść do wersji wydarzeń przedstawianej przez pozostałych przesłuchiwanych — czy coś z ${g.panaPani} wiedzy ją potwierdza lub podważa?`
         ),
         verificationIdx: 1000 + dynamicUsed,
         dynamicVerification: true,
+        linkReason: reason,
         expectedFacts: [],
       };
     }
@@ -257,7 +433,7 @@ export function pickProsecutorAction(messages: Message[], caseData: CaseData): P
     if (evidence) {
       // Skryptowa konfrontacja gdy jest; inaczej domyślna zbudowana z opisu dowodu —
       // LLM prokuratora sformułuje z niej naturalne pytanie w kontekście zeznań.
-      const conf = evidence.confrontation ?? defaultConfrontation(evidence, caseData);
+      const conf = evidence.confrontation ?? defaultConfrontation(evidence, caseData, messages);
       const target = caseData.suspects.find((s) => s.id === conf.targetSuspectId);
       if (target) {
         return {
@@ -273,16 +449,79 @@ export function pickProsecutorAction(messages: Message[], caseData: CaseData): P
     }
   }
 
-  // ── Faza 5: werdykt ──
-  // Kieruj do ostatnio przepytywanej osoby dla spójności stylistycznej — bez znajomości
-  // "kto jest sprawcą" z góry. Brak skryptowego werdyktu → placeholder; finalny tekst
-  // składa App z VerdictReasoning (LLM, wyprowadzone samodzielnie z transkryptu).
+  // ── Faza 5: DOPRECYZOWANIE — domykanie otwartych wątków przed werdyktem ──
+  // Bez tej fazy głębokość przesłuchania była funkcją WYŁĄCZNIE liczby dowodów: osoba, której
+  // nie dotyczył żaden dowód, dostawała dokładnie 3 pytania i znikała z przesłuchania, choćby
+  // jej wersja kłóciła się z zeznaniami innych. Limity to jawna dźwignia kosztu — zero
+  // dodatkowych wywołań modelu, gdy nic nie zostało otwarte.
+  const threads = openThreads(messages, caseData, crossWitness);
+  if (threads.length > 0) {
+    // Limit liczy WYŁĄCZNIE pytania tej fazy (tracker `phase` na wiadomości). Stary licznik
+    // brał każde pytanie z oznaczonym wątkiem — a takie oznaczenie dostają też pytania
+    // szczegółowe i konfrontacje — więc limit był wyczerpany, zanim faza się zaczęła.
+    const perSuspectUsed = new Map<string, number>();
+    for (const m of messages) {
+      if (m.sender !== 'prosecutor' || m.isAdmonition || m.phase !== 'doprecyzowanie') continue;
+      perSuspectUsed.set(m.suspectId, (perSuspectUsed.get(m.suspectId) ?? 0) + 1);
+    }
+    const severityOf = new Map(crossWitness.map((c) => [c.id, c.severity]));
+    const rank = (t: OpenThread) =>
+      t.kind === 'cross_witness'
+        ? severityOf.get(t.ref) === 'high'
+          ? 0
+          : 4
+        : t.kind === 'unconfronted_evidence'
+          ? 1
+          : t.kind === 'evasive'
+            ? 2
+            : 3;
+    const usedBy = (t: OpenThread) => perSuspectUsed.get(t.suspectId) ?? 0;
+    // Najpierw waga wątku, potem osoba z najmniejszą liczbą doprecyzowań — deterministycznie
+    // i bez wiedzy o tym, kto jest sprawcą.
+    const thread = threads
+      .map((t, order) => ({ t, order }))
+      .filter(({ t }) => usedBy(t) < MAX_FOLLOW_UPS_PER_SUSPECT)
+      .sort((a, b) => rank(a.t) - rank(b.t) || usedBy(a.t) - usedBy(b.t) || a.order - b.order)[0]?.t;
+    if (thread) {
+      const target = caseData.suspects.find((s) => s.id === thread.suspectId);
+      if (target) {
+        const g = genderedForms(target);
+        const evidence =
+          thread.kind === 'unconfronted_evidence' ? caseData.keyEvidence.find((e) => e.id === thread.ref) : undefined;
+        const conflict = thread.kind === 'cross_witness' ? crossWitness.find((c) => c.id === thread.ref) : undefined;
+        // Tekst awaryjny — trafia do protokołu tylko wtedy, gdy model nie sformułuje pytania.
+        const fallback = evidence
+          ? defaultConfrontation(evidence, caseData, messages).text
+          : conflict
+            ? `proszę odnieść się do rozbieżności między ${g.panaPani} zeznaniem a zeznaniem innej przesłuchiwanej osoby w kwestii: ${conflict.subject || conflict.topic}.`
+            : thread.kind === 'evasive'
+              ? 'proszę odpowiedzieć konkretnie na wcześniejsze pytanie — podać nazwiska, godziny i treść, o które padło pytanie, bo dotychczasowa odpowiedź ich nie zawierała.'
+              : `proszę opisać, na czym polegała ${g.panaPani} relacja z osobą pokrzywdzoną (${caseData.victim.fullName}), kiedy ostatnio ${g.panPani} się z nią ${g.kontaktowal} i czy w ostatnim czasie dochodziło do jakichkolwiek sporów lub rozliczeń.`;
+        return {
+          phase: 'doprecyzowanie',
+          targetSuspectId: target.id,
+          questionText: composeQuestion(buildAddressing(target), fallback),
+          // Dowód omówiony w doprecyzowaniu jest PRZEDSTAWIONY — musi trafić do licznika
+          // pokrycia, do grafu i na kartę osoby dokładnie tak jak w konfrontacji.
+          ...(evidence ? { citedEvidenceId: evidence.id } : {}),
+          focusKind: thread.kind === 'unconfronted_evidence' ? 'evidence' : thread.kind,
+          focusRef: thread.ref,
+          expectedFacts: [],
+        };
+      }
+    }
+  }
+
+  // ── Faza 6: werdykt ──
+  // Komunikat zamykający jest NEUTRALNY i nie należy do nikogo. Wcześniej brzmiał „Prokurator
+  // formułuje akt oskarżenia…" (albo był skryptowym werdyktem z nazwiskiem sprawcy) i lądował
+  // pod zakładką ostatnio przesłuchiwanej osoby — także takiej z żelaznym alibi. Stanowisko
+  // wobec KAŻDEJ osoby UI pokazuje osobno, dopiero po analizie materiału.
   const accusedTarget =
     caseData.suspects.find((s) => s.id === lastProsecutorTargetId(messages)) ??
     caseData.suspects[caseData.suspects.length - 1];
   const verdictText =
-    caseData.verdictTemplate?.trim() ||
-    'Przesłuchanie zakończone. Prokurator formułuje akt oskarżenia na podstawie zgromadzonego materiału dowodowego…';
+    'Przesłuchanie zakończone. Prokurator analizuje zgromadzony materiał dowodowy i zajmie stanowisko wobec każdej z przesłuchanych osób.';
   return {
     phase: 'werdykt',
     targetSuspectId: accusedTarget.id,
@@ -297,7 +536,6 @@ export async function runInterrogationPipeline(
   messages: Message[],
   newAnswer: { suspectId: string; text: string } | null,
   caseData: CaseData,
-  _confrontedContradictions: string[],
   onStep?: (step: AgentStep) => void
 ): Promise<LLMResponse> {
   // Ostatnie pytanie prokuratora — kontekst dla InsultCheck i Parsera (rozwiązywanie odniesień).
@@ -336,7 +574,7 @@ export async function runInterrogationPipeline(
 
   // Maszyna stanów wybiera akcję prokuratora — deterministycznie, bez wywołania LLM.
   onStep?.('strategist');
-  const action = pickProsecutorAction(messages, caseData);
+  const action = pickProsecutorAction(messages, caseData, crossWitnessCache);
 
   // Parser analizuje nową odpowiedź świadka i wyciąga z niej encje na potrzeby grafu i osi czasu.
   let parseResult: ParseResult = { extractedEntities: [], detectedContradiction: null };
@@ -355,8 +593,10 @@ export async function runInterrogationPipeline(
   const suspectTurnCount = messages.filter((m) => m.sender === 'suspect').length;
   if (suspectTurnCount >= 2 && suspectTurnCount - lastAnalysisTurnCount >= ANALYSIS_INTERVAL) {
     try {
-      const newAnalysis = await analyzeCrossWitness(messages, caseData);
-      if (newAnalysis.length > 0) crossWitnessCache = newAnalysis;
+      // Pusty wynik TEŻ zastępuje cache. Wcześniejszy warunek `length > 0` czynił zły wsad
+      // lepkim: raz wykryta bzdura wracała do każdego kolejnego pytania do końca sesji, nawet
+      // gdy późniejsze zeznania ją rozwiązały. Brak sprzeczności to informacja, nie brak danych.
+      crossWitnessCache = await analyzeCrossWitness(messages, caseData);
       lastAnalysisTurnCount = suspectTurnCount;
     } catch (e) {
       console.warn('[pipeline] CrossWitnessAnalyzer failed (non-fatal):', e);
@@ -365,8 +605,14 @@ export async function runInterrogationPipeline(
 
   // W fazach reaktywnych prokurator generuje pytanie kontekstowo. Przy błędzie wracamy do skryptu.
   let questionText = action.questionText;
+  // Temat faktycznie podjęty przez prokuratora. Domyślnie ten wskazany przez maszynę stanów,
+  // ale gdy pytanie generuje model, wraca temat, który naprawdę trafił do promptu.
+  let focusKind = action.focusKind;
+  let focusRef = action.focusRef;
   const isReactivePhase =
-    action.phase === 'pytania_szczegolowe' || action.phase === 'konfrontacja';
+    action.phase === 'pytania_szczegolowe' ||
+    action.phase === 'konfrontacja' ||
+    action.phase === 'doprecyzowanie';
   if (action.dynamicVerification) {
     // Dynamiczna weryfikacja: prokurator generuje pytanie do świadka na podstawie zeznań
     // osoby, wobec której właśnie skupiła się rozmowa (nie z góry znanego "sprawcy").
@@ -374,7 +620,7 @@ export async function runInterrogationPipeline(
     const recentFocus = caseData.suspects.find((s) => s.id === lastProsecutorTargetId(messages));
     const target = caseData.suspects.find((s) => s.id === action.targetSuspectId);
     if (recentFocus && target) {
-      const llmText = await generateVerificationQuestion(recentFocus, target, messages, caseData);
+      const llmText = await generateVerificationQuestion(recentFocus, target, messages, caseData, action.linkReason);
       if (llmText) questionText = llmText;
     }
   } else if (isReactivePhase) {
@@ -382,16 +628,33 @@ export async function runInterrogationPipeline(
     const cited = action.citedEvidenceId
       ? caseData.keyEvidence.find((e) => e.id === action.citedEvidenceId)
       : undefined;
-    const llmText = await generateProsecutorQuestion({
+    const generated = await generateProsecutorQuestion({
       phase: action.phase,
       target,
       scriptedTemplate: action.questionText,
       expectedFacts: action.expectedFacts ?? [],
       deepeningTemplates: action.deepeningTemplates,
       availableTopics: action.availableTopics,
-      crossWitnessContradictions: crossWitnessCache,
-      // W szczegółowych pytaniach prokurator czyta swobodną świadka, w innych fazach trzyma się skryptu.
-      mode: action.phase === 'pytania_szczegolowe' ? 'extract_from_swobodna' : 'default',
+      // Model dostaje WYŁĄCZNIE sprzeczności dotyczące tego świadka. Wcześniej dostawał całą
+      // listę z miękką instrukcją „użyj, JEŚLI dotyczy" — ocena trafności spadała na model,
+      // który potrafił skonfrontować świadka z rozbieżnością między dwiema innymi osobami.
+      crossWitnessContradictions: crossWitnessCache.filter(
+        (c) =>
+          c.statementA.suspectId === action.targetSuspectId ||
+          c.statementB.suspectId === action.targetSuspectId
+      ),
+      // Pytania szczegółowe i doprecyzowanie czyta się z faktycznych zeznań świadka; tylko
+      // konfrontacja trzyma się skryptowego dowodu.
+      mode:
+        action.phase === 'pytania_szczegolowe' || action.phase === 'doprecyzowanie'
+          ? 'extract_from_swobodna'
+          : 'default',
+      // W doprecyzowaniu wątek wskazuje maszyna stanów i prokurator MUSI podjąć właśnie ten.
+      // Gdy wybierał temat sam, potrafił wziąć inny — wskazany zostawał otwarty i wracał.
+      forcedFocus:
+        action.phase === 'doprecyzowanie' && action.focusKind && action.focusRef
+          ? { kind: action.focusKind, ref: action.focusRef }
+          : undefined,
       // Dowód bez skryptowej konfrontacji dostaje tekst zbudowany z opisu (defaultConfrontation).
       citedEvidence: cited
         ? {
@@ -405,17 +668,34 @@ export async function runInterrogationPipeline(
       messages,
       caseData,
     });
-    if (llmText) questionText = llmText;
+    if (generated) {
+      questionText = generated.text;
+      if (generated.focusKind && generated.focusRef) {
+        focusKind = generated.focusKind;
+        focusRef = generated.focusRef;
+      }
+    }
   }
 
   return {
     nextQuestion: questionText,
     targetSuspectId: action.targetSuspectId,
     extractedEntities: parseResult.extractedEntities,
+    // Te trzy pola były wyliczane przez Parsera i gubione dokładnie tutaj: pipeline przepisywał
+    // do wyniku wyłącznie encje i tekst sprzeczności. Przedziały czasowe („byłem tam od 19:30
+    // do 23:30") to najpilniej pilnowane pole promptu Parsera, a mimo to nie miały jak dotrzeć
+    // na oś czasu; nazwy miejsc nie miały jak trafić do geokodowania; wydźwięk sprzeczności nie
+    // miał jak pokolorować grafu. Dotyczyło to każdej sprawy i każdej odpowiedzi świadka.
+    extractedTimeRanges: parseResult.extractedTimeRanges,
+    extractedLocations: parseResult.extractedLocations,
+    contradictionPolarity: parseResult.contradictionPolarity,
+    evasiveAnswer: parseResult.evasive,
     detectedContradiction: parseResult.detectedContradiction,
     verdict: action.verdict ?? null,
     currentPhase: action.phase,
     citedEvidenceId: action.citedEvidenceId,
     verificationIdx: action.verificationIdx,
+    focusKind,
+    focusRef,
   };
 }

@@ -1,5 +1,8 @@
-@import "tailwindcss";
+/* Import czcionek MUSI stać przed importem Tailwinda: Tailwind wstawia w swoje miejsce
+   gotowe reguły CSS, a reguła @import po zwykłych regułach jest przez przeglądarkę
+   ignorowana — czcionki po prostu by się nie wczytały. */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@300;400;600;700&display=swap');
+@import "tailwindcss";
 
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
