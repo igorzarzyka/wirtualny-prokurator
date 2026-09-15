@@ -40,8 +40,38 @@ function unique<T>(items: T[]): T[] {
   return Array.from(new Set(items));
 }
 
+/** Lista innych opisów tego samego czasu — bez duplikatów i bez etykiety, która została główną. */
+function withAlias(existing: string[] | undefined, alias: string, mainLabel: string): string[] | undefined {
+  const list = unique([...(existing ?? []), alias]).filter((a) => a && a !== mainLabel);
+  return list.length > 0 ? list : undefined;
+}
+
 /** Próg, powyżej którego wersje godzin różnych świadków oznaczamy jako rozbieżne. */
 export const TIME_DISCREPANCY_MIN = 15;
+
+/** Przedziały przesunięte względem siebie (każdy wystaje z jednej strony): jeden pobyt, gdy
+ *  pokrywają co najmniej tę część krótszego. „21:05–22:30 Pobyt w Trattoria Nova" i „22:00–23:00
+ *  Kolacja w restauracji" (połowa krótszego) to ta sama kolacja w dwóch wersjach godzin;
+ *  „18:00–20:00 Praca" i „19:45–22:00 Kolacja" (kwadrans) — dwa kolejne zajęcia. */
+export const STAGGERED_SAME_STAY = 0.4;
+
+/** Przedział zawarty w drugim: jeden pobyt tylko wtedy, gdy są prawie równe. Krótka czynność
+ *  W TRAKCIE dłuższej (rozmowa telefoniczna w pracy) to osobny fakt, nie drugi opis tego czasu. */
+export const CONTAINED_SAME_STAY = 0.75;
+
+/** Czy dwa przedziały TEJ SAMEJ osoby o różnej treści opisują ten sam pobyt — jedna osoba nie
+ *  jest w dwóch miejscach naraz. Minuty już po obsłudze północy. Eksportowane do testów. */
+export function sameStay(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {
+  const lenA = aEnd - aStart;
+  const lenB = bEnd - bStart;
+  if (lenA <= 0 || lenB <= 0) return false;
+  const overlap = Math.max(0, Math.min(aEnd, bEnd) - Math.max(aStart, bStart));
+  if (overlap === 0) return false;
+  const contained = (aStart <= bStart && bEnd <= aEnd) || (bStart <= aStart && aEnd <= bEnd);
+  return contained
+    ? overlap / Math.max(lenA, lenB) >= CONTAINED_SAME_STAY
+    : overlap / Math.min(lenA, lenB) >= STAGGERED_SAME_STAY;
+}
 
 /** Świadkowie pasma. Starsze wpisy nie mają listy — tożsamość niesie wtedy `suspectId`. */
 export function rangeWitnesses(r: TimelineRange): string[] {
@@ -123,6 +153,9 @@ export function mergeTimelineEvent(prev: TimelineEvent[], candidate: TimelineEve
 
 /** Scala pasmo z osią czasu.
  *  - Ten sam świadek: podobna treść nakładająca się lub stykająca (odstęp ≤30 min) → unia.
+ *  - Ten sam świadek, INNA treść, ale czas pokrywa się w ≥50% krótszego przedziału → też jeden
+ *    pasek: jedna osoba nie jest w dwóch miejscach naraz, więc to ten sam pobyt opisany dwa razy
+ *    („Kolacja w restauracji" i „Pobyt w Trattoria Nova"). Druga etykieta trafia do `aliases`.
  *  - Inny świadek, podobna treść i RZECZYWIŚCIE nakładający się czas → jeden pasek z listą
  *    świadków i wersją godzin każdego z nich (`variants`). Przyjęcie w biurze opowiedziane przez
  *    czterech świadków to jedno zdarzenie, a nie cztery nakładające się paski — ale to, że jeden
@@ -137,16 +170,21 @@ export function mergeTimelineRange(prev: TimelineRange[], candidate: TimelineRan
     const r = prev[i];
     const rW = rangeWitnesses(r);
     const sameWitness = candW.length > 0 && candW.some((w) => rW.includes(w));
-    if (sameWitness && r.startTime === candidate.startTime && r.endTime === candidate.endTime) {
-      if (labelCandidateWins(r.label, candidate.label)) {
-        const next = [...prev];
-        next[i] = { ...r, label: candidate.label, description: candidate.description ?? r.description };
-        return next;
-      }
-      return prev;
-    }
     const similar = isSimilarLabel(r.label, candidate.label) || sharedWordCount(r.label, candWords) >= 2;
-    if (!similar) continue;
+    if (sameWitness && r.startTime === candidate.startTime && r.endTime === candidate.endTime) {
+      const wins = labelCandidateWins(r.label, candidate.label);
+      const aliases = similar ? r.aliases : withAlias(r.aliases, wins ? r.label : candidate.label, wins ? candidate.label : r.label);
+      if (!wins && aliases === r.aliases) return prev;
+      const next = [...prev];
+      next[i] = {
+        ...r,
+        label: wins ? candidate.label : r.label,
+        description: wins ? candidate.description ?? r.description : r.description,
+        ...(aliases ? { aliases } : {}),
+      };
+      return next;
+    }
+    if (!similar && !sameWitness) continue;
     const rs = timeToMinutes(r.startTime);
     const re = timeToMinutes(r.endTime);
     if (rs === null || re === null) continue;
@@ -155,15 +193,32 @@ export function mergeTimelineRange(prev: TimelineRange[], candidate: TimelineRan
     for (const shift of [0, 1440]) {
       const s2 = cs + shift;
       const e2 = (ce < cs ? ce + 1440 : ce) + shift;
-      const joins = sameWitness ? s2 <= reN + GAP && rs <= e2 + GAP : s2 < reN && rs < e2;
+      const joins = sameWitness
+        ? similar
+          ? s2 <= reN + GAP && rs <= e2 + GAP
+          : sameStay(rs, reN, s2, e2)
+        : s2 < reN && rs < e2;
       if (!joins) continue;
+      const candidateWins = labelCandidateWins(r.label, candidate.label);
+      const label = candidateWins ? candidate.label : r.label;
       const merged: TimelineRange = {
         ...r,
         startTime: minutesToTime(Math.min(rs, s2)),
         endTime: minutesToTime(Math.max(reN, e2)),
-        label: labelCandidateWins(r.label, candidate.label) ? candidate.label : r.label,
+        label,
         description: r.description ?? candidate.description,
       };
+      if (!similar) {
+        // Druga wersja zostaje widoczna RAZEM ze swoimi godzinami, a rozjazd godzin między
+        // wersjami tej samej osoby jest oznaczany — tak jak „2 os. ⚠" przy różnych świadkach.
+        const loser = candidateWins ? r : candidate;
+        const aliases = withAlias(r.aliases, `${loser.label} (${loser.startTime}–${loser.endTime})`, label);
+        if (aliases) merged.aliases = aliases;
+        const differ =
+          (minutesApart(r.startTime, candidate.startTime) ?? 0) > TIME_DISCREPANCY_MIN ||
+          (minutesApart(r.endTime, candidate.endTime) ?? 0) > TIME_DISCREPANCY_MIN;
+        if (differ || r.selfTimesDiffer) merged.selfTimesDiffer = true;
+      }
       if (!sameWitness) {
         merged.witnesses = unique([...rW, ...candW]) as SuspectId[];
         merged.variants = [
@@ -193,8 +248,14 @@ export function mergeTimelineRange(prev: TimelineRange[], candidate: TimelineRan
 
 /** Czy punkt na osi jest już opowiedziany przez pasmo tego samego świadka o powiązanej
  *  etykiecie (np. "23:30 Kolacja" pod pasmem "20:00–23:30 Kolacja — Belvedere"). Świadka
- *  rozpoznajemy po liście świadków, a gdy jej brak — po kolorze. */
-export function isCoveredByRange(ev: TimelineEvent, ranges: TimelineRange[]): boolean {
+ *  rozpoznajemy po liście świadków, a gdy jej brak — po kolorze.
+ *
+ *  `placeNames` — nazwy miejsc sprawy (znane miejsca, wzmianki ze zeznań). Punkt nazwany jak
+ *  miejsce („Trattoria Nova"), leżący w paśmie tej samej osoby („Kolacja w restauracji"), mówi
+ *  tylko GDZIE ta osoba była w tym czasie — to ten sam pobyt, nie drugie zdarzenie. */
+export function isCoveredByRange(ev: TimelineEvent, ranges: TimelineRange[], placeNames: string[] = []): boolean {
+  if (ev.source === 'evidence') return false; // godzina z akt to nie jest opowieść świadka
+  const namesPlace = placeNames.some((p) => isSimilarLabel(p, ev.label));
   const t = timeToMinutes(ev.time);
   if (t === null) return false;
   const evWords = significantWords(ev.label);
@@ -208,7 +269,10 @@ export function isCoveredByRange(ev: TimelineEvent, ranges: TimelineRange[]): bo
     if (start === null || end === null) continue;
     const inside = start <= end ? t >= start && t <= end : t >= start || t <= end;
     if (!inside) continue;
-    if (isSimilarLabel(r.label, ev.label) || sharedWordCount(r.label, evWords) >= 1) return true;
+    if (namesPlace) return true;
+    for (const label of [r.label, ...(r.aliases ?? [])]) {
+      if (isSimilarLabel(label, ev.label) || sharedWordCount(label, evWords) >= 1) return true;
+    }
   }
   return false;
 }

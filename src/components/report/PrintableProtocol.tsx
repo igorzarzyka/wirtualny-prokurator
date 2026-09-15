@@ -289,11 +289,18 @@ export function PrintableProtocol({
               )}
               <div>
                 <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">
-                  Ustalony motyw
+                  {verdictReasoning.motive && verdictReasoning.motiveSource === 'inferred'
+                    ? 'Motyw — wniosek z materiału'
+                    : 'Ustalony motyw'}
                 </p>
                 <p className={verdictReasoning.motive ? '' : 'italic text-slate-500'}>
                   {verdictReasoning.motive ?? 'Przesłuchanie nie ujawniło motywu.'}
                 </p>
+                {verdictReasoning.motive && verdictReasoning.motiveSource === 'inferred' && (
+                  <p className="italic text-slate-500 mt-0.5">
+                    Powód nie padł wprost w wyjaśnieniach — to wniosek z zebranego materiału.
+                  </p>
+                )}
               </div>
               {(verdictReasoning.admissions ?? []).length > 0 && (
                 <div>
@@ -301,7 +308,11 @@ export function PrintableProtocol({
                   <ul className="list-disc pl-4 space-y-0.5">
                     {(verdictReasoning.admissions ?? []).map((a, i) => (
                       <li key={i}>
-                        <span className="font-bold">{suspectName(a.suspectId)}:</span> „{a.statement}”
+                        {/* Przyznanie do samego czynu i do elementu pobocznego (zacieranie śladów)
+                            muszą się różnić także w protokole — to nie jest ten sam ciężar. */}
+                        <span className="font-bold">{suspectName(a.suspectId)}</span>
+                        <span className="uppercase tracking-widest text-[9px] text-slate-600"> ({a.scope === 'element' ? 'element czynu' : 'do czynu'})</span>
+                        : „{a.statement}”
                       </li>
                     ))}
                   </ul>

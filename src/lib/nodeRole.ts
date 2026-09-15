@@ -16,6 +16,10 @@ export function nodeRole(node: TestimonyNode, caseData: CaseData): NodeRole {
   if (node.id === 'victim') return 'victim';
   if ((caseData?.suspects ?? []).some((s) => s.id === node.id)) return 'suspect';
   if (node.admission) return 'admission';
+  // Fakt, który obalił WŁASNĄ wersję osoby (także w sprawie ubocznej), jest sprzecznością — nawet
+  // gdy w sprawie zabójstwa ją oczyszcza. SMS-y obalające zaprzeczenie romansu świeciły na zielono
+  // jak alibi, choć złapały świadka na kłamstwie.
+  if ((node.refutesClaimOf ?? []).length > 0) return 'contradiction';
   if (node.polarity === 'exculpatory') return 'supporting';
   if (node.status === 'contradiction') return 'contradiction';
   return 'parsed';

@@ -37,6 +37,73 @@ describe('timeToMinutes / minutesToTime', () => {
   });
 });
 
+describe('mergeTimelineRange — ta sama osoba nie jest w dwóch miejscach naraz', () => {
+  it('dwa opisy tego samego czasu przez jedną osobę dają JEDEN pasek z drugą etykietą w aliasach', () => {
+    const a = range({ id: 'a', startTime: '19:00', endTime: '21:00', label: 'Kolacja w restauracji', color: 'rose', suspectId: 'S1' });
+    const b = range({ id: 'b', startTime: '19:30', endTime: '21:30', label: 'Pobyt w Trattoria Nova', color: 'rose', suspectId: 'S1' });
+    const out = mergeTimelineRange([a], b);
+    expect(out).toHaveLength(1);
+    expect(out[0].startTime).toBe('19:00');
+    expect(out[0].endTime).toBe('21:30');
+    const labels = [out[0].label, ...(out[0].aliases ?? [])];
+    expect(labels.some((l) => l.startsWith('Kolacja w restauracji'))).toBe(true);
+    expect(labels.some((l) => l.startsWith('Pobyt w Trattoria Nova'))).toBe(true);
+  });
+
+  it('przypadek z testu: Trattoria 21:05–22:30 i kolacja 22:00–23:00 tej samej osoby → jeden wpis z ⚠', () => {
+    const a = range({ id: 'a', startTime: '21:05', endTime: '22:30', label: 'Pobyt w Trattoria Nova', color: 'rose', suspectId: 'S1' });
+    const b = range({ id: 'b', startTime: '22:00', endTime: '23:00', label: 'Kolacja w restauracji', color: 'rose', suspectId: 'S1' });
+    const out = mergeTimelineRange([a], b);
+    expect(out).toHaveLength(1);
+    expect(out[0].startTime).toBe('21:05');
+    expect(out[0].endTime).toBe('23:00');
+    expect(out[0].selfTimesDiffer).toBe(true);
+    expect(out[0].aliases?.[0]).toMatch(/\(\d{2}:\d{2}–\d{2}:\d{2}\)$/);
+  });
+
+  it('krótka czynność W TRAKCIE dłuższej zostaje osobnym wpisem', () => {
+    const a = range({ id: 'a', startTime: '18:00', endTime: '20:00', label: 'Praca w biurze', color: 'rose', suspectId: 'S1' });
+    const b = range({ id: 'b', startTime: '19:00', endTime: '19:30', label: 'Rozmowa z siostrą', color: 'rose', suspectId: 'S1' });
+    expect(mergeTimelineRange([a], b)).toHaveLength(2);
+  });
+
+  it('kolejne zajęcia stykające się na krawędzi zostają osobno', () => {
+    const a = range({ id: 'a', startTime: '18:00', endTime: '20:00', label: 'Praca w biurze', color: 'rose', suspectId: 'S1' });
+    const b = range({ id: 'b', startTime: '19:45', endTime: '22:00', label: 'Kolacja w restauracji', color: 'rose', suspectId: 'S1' });
+    expect(mergeTimelineRange([a], b)).toHaveLength(2);
+  });
+
+  it('różne osoby z różną treścią w tym samym czasie zostają osobno', () => {
+    const a = range({ id: 'a', startTime: '19:00', endTime: '21:00', label: 'Kolacja w restauracji', color: 'rose', suspectId: 'S1' });
+    const b = range({ id: 'b', startTime: '19:00', endTime: '21:00', label: 'Trening na siłowni', color: 'cyan', suspectId: 'S2' });
+    expect(mergeTimelineRange([a], b)).toHaveLength(2);
+  });
+
+  it('te same godziny, inna treść — jeden pasek, druga etykieta w aliasach', () => {
+    const a = range({ id: 'a', startTime: '19:00', endTime: '21:00', label: 'Kolacja w restauracji', color: 'rose', suspectId: 'S1' });
+    const b = range({ id: 'b', startTime: '19:00', endTime: '21:00', label: 'Trattoria Nova', color: 'rose', suspectId: 'S1' });
+    const out = mergeTimelineRange([a], b);
+    expect(out).toHaveLength(1);
+    expect([out[0].label, ...(out[0].aliases ?? [])]).toEqual(expect.arrayContaining(['Kolacja w restauracji', 'Trattoria Nova']));
+    expect(out[0].selfTimesDiffer).toBeUndefined();
+  });
+});
+
+describe('isCoveredByRange — punkt nazwany jak miejsce w paśmie tej samej osoby', () => {
+  it('„Trattoria Nova" o 20:00 w paśmie „Kolacja w restauracji" tej samej osoby jest pokryte', () => {
+    const r = range({ id: 'r', startTime: '19:00', endTime: '21:00', label: 'Kolacja w restauracji', color: 'rose', witnesses: ['S1'] });
+    const point = ev({ id: 'p', time: '20:00', label: 'Trattoria Nova', color: 'rose', witnesses: ['S1'] });
+    expect(isCoveredByRange(point, [r])).toBe(false);
+    expect(isCoveredByRange(point, [r], ['Trattoria Nova'])).toBe(true);
+  });
+
+  it('godzina z akt nigdy nie znika pod pasmem świadka', () => {
+    const r = range({ id: 'r', startTime: '19:00', endTime: '21:00', label: 'Kolacja', color: 'rose', witnesses: ['S1'] });
+    const point = ev({ id: 'ev-rachunek', time: '20:00', label: 'Kolacja — rachunek', color: 'rose', source: 'evidence' });
+    expect(isCoveredByRange(point, [r])).toBe(false);
+  });
+});
+
 describe('mergeTimelineEvent', () => {
   it('nie duplikuje zdarzenia o tym samym id', () => {
     const e = ev({ id: 'a', time: '20:00', label: 'Kolacja', color: 'cyan' });

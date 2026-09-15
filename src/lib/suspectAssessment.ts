@@ -25,9 +25,10 @@ import type {
   TestimonyNode,
   VerdictReasoning,
 } from '../types';
-import { countProsecutorQuestionsTo } from '../agents/pipeline';
+import { countAnswersFrom, countProsecutorQuestionsTo } from '../agents/pipeline';
 import { countLabel } from './plural';
 import { genitiveOf } from './polishNames';
+import { sameQuote } from './textLabels';
 
 /** Stanowisko wobec pojedynczej osoby. `not_interrogated` nie występuje w werdykcie modelu —
  *  to stan wyprowadzany z transkryptu, bo „brak wyjaśnień" to co innego niż „brak dowodów". */
@@ -49,6 +50,53 @@ export interface SuspectAssessment {
   chargeLies: number;
   /** Odpowiedzi wymijające na pytania o konkret — słaby sygnał, pokazywany osobno. */
   evasiveAnswers: number;
+  /** Dosłowne cytaty przyznań (werdykt + węzły przyznania z grafu), przyznanie do czynu pierwsze. */
+  admissions: string[];
+  /** Czy wśród przyznań jest przyznanie do SAMEGO czynu (a nie tylko do elementu pobocznego). */
+  actAdmitted: boolean;
+  /** Fakty oczyszczające tę osobę (potwierdzone alibi, dowód na jej korzyść). */
+  exculpatory: Array<{ id: string; label: string }>;
+}
+
+/** Węzły oczyszczające osobę: polaryzacja `exculpatory`, przypisane po tym, KTO był konfrontowany
+ *  (`outcomeBy`), a gdy tego brak — po tym, kogo fakt dotyczy. Wcześniej ocena karty w ogóle ich
+ *  nie widziała, więc osoba z potwierdzonym alibi i bez niezależnego świadka wychodziła jako
+ *  „brak niezależnego potwierdzenia" — choć potwierdzał ją dowód. */
+export function exculpatoryFor(nodes: TestimonyNode[], suspectId: string): TestimonyNode[] {
+  return (nodes ?? []).filter(
+    (n) =>
+      n.polarity === 'exculpatory' &&
+      !n.admission &&
+      // Dowód, który obalił twierdzenie tej osoby, nie może jednocześnie figurować na jej karcie jako
+      // oczyszczający — nawet gdy w trakcie przesłuchania model ocenił go na jej korzyść.
+      !(n.refutesClaimOf ?? []).includes(suspectId) &&
+      (n.outcomeBy && n.outcomeBy.length > 0 ? n.outcomeBy : n.suspects ?? []).includes(suspectId)
+  );
+}
+
+/** Przyznania osoby: z werdyktu i z węzłów przyznania, które TA osoba wypowiedziała. Ta sama
+ *  wypowiedź w wersji uciętej i pełnej liczy się raz; przyznanie do czynu stoi pierwsze. */
+function admissionsFor(
+  suspectId: string,
+  nodes: TestimonyNode[],
+  reasoning: VerdictReasoning | null
+): { quotes: string[]; actAdmitted: boolean } {
+  const found: Array<{ quote: string; act: boolean }> = [];
+  const push = (quote: string | undefined, act: boolean) => {
+    const q = (quote ?? '').trim();
+    if (!q) return;
+    const i = found.findIndex((x) => sameQuote(x.quote, q));
+    if (i >= 0) {
+      if (q.length > found[i].quote.length) found[i].quote = q;
+      found[i].act = found[i].act || act;
+      return;
+    }
+    found.push({ quote: q, act });
+  };
+  for (const a of reasoning?.admissions ?? []) if (a.suspectId === suspectId) push(a.statement, a.scope !== 'element');
+  for (const n of nodes ?? []) if (n.admission && (n.saidBy ?? []).includes(suspectId)) push(n.quote, n.admissionScope !== 'element');
+  found.sort((a, b) => Number(b.act) - Number(a.act));
+  return { quotes: found.map((x) => x.quote), actAdmitted: found.some((x) => x.act) };
 }
 
 /** Węzły realnie obciążające: sporne i nie oczyszczające. Jedno źródło dla nagłówka raportu,
@@ -134,11 +182,22 @@ function lieOwner(
   return null;
 }
 
+/** Jak nazwać przyznanie w prozie raportu — JEDNO źródło dla wszystkich zdań.
+ *
+ *  Powód istnienia: sekcja „Przyznanie się" poprawnie tagowała cytat jako [ELEMENT CZYNU], ale
+ *  „Wnioski wobec przesłuchiwanych" o tym samym cytacie pisały „przyznał się do czynu" — jeden
+ *  dokument mówił dwie różne rzeczy o tym samym zdaniu. `admissionsFor` sortuje czyn przed
+ *  elementem, więc `actAdmitted` opisuje dokładnie ten cytat, który trafia do raportu. */
+export function admissionScopePhrase(actAdmitted: boolean): string {
+  return actAdmitted ? 'do czynu' : 'do elementu czynu';
+}
+
 /** Człony opisujące materiał obciążający — bez imiesłowów, bo te musiałyby zgadzać się
  *  liczbą z policzonym rzeczownikiem („5 kłamstw wykazanych", ale „1 kłamstwo wykazane").
  *  Frazy przyimkowe są odporne na każdą z trzech polskich form. */
 function incriminatingParts(a: SuspectAssessment): string[] {
   const parts: string[] = [];
+  if (a.admissions.length > 0) parts.push(`przyznanie się ${admissionScopePhrase(a.actAdmitted)}`);
   if (a.contradictionCount > 0) {
     parts.push(`${countLabel(a.contradictionCount, 'sprzeczność', 'sprzeczności', 'sprzeczności')} w wyjaśnieniach`);
   }
@@ -162,6 +221,11 @@ function deriveStanding(a: SuspectAssessment): { standing: Standing; summary: st
     return { standing: 'not_interrogated', summary };
   }
 
+  // Przyznanie się do czynu to najmocniejszy materiał w sprawie — nigdy „niejednoznaczny".
+  if (a.actAdmitted) {
+    return { standing: 'accused', summary: `Przyznanie się do czynu: „${a.admissions[0]}".` };
+  }
+
   const parts = incriminatingParts(a);
   if (parts.length > 0) {
     return { standing: 'unresolved', summary: `Materiał niejednoznaczny: ${parts.join(', ')}.` };
@@ -179,7 +243,45 @@ function deriveStanding(a: SuspectAssessment): { standing: Standing; summary: st
     };
   }
 
+  if (a.exculpatory.length > 0) {
+    return {
+      standing: 'cleared',
+      summary: `Brak materiału obciążającego; materiał potwierdza wersję tej osoby: ${a.exculpatory.map((e) => e.label).join(', ')}.`,
+    };
+  }
+
   return { standing: 'unresolved', summary: 'Brak materiału obciążającego, brak niezależnego potwierdzenia.' };
+}
+
+/** Materiał osoby wyłącznie ją oczyszcza: jest potwierdzenie (dowód albo świadek), nie ma
+ *  obciążających sprzeczności, kłamstw o czyn ani przyznania. Rozbieżność ze wskazanym sprawcą
+ *  jej nie obciąża — sprawca kłamie o innych z definicji. */
+function onlyExculpatory(a: SuspectAssessment, accusedId: string): boolean {
+  if (a.exculpatory.length === 0 && a.confirmedFacts.length === 0) return false;
+  if (a.contradictionCount > 0 || a.chargeLies > 0 || a.admissions.length > 0) return false;
+  return a.crossWitnessConflicts.every(
+    (c) => c.statementA?.suspectId === accusedId || c.statementB?.suspectId === accusedId
+  );
+}
+
+/** Osoba z przyznaniem, której werdykt nie wskazał — nigdy „oczyszczona". Zakres przyznania musi
+ *  paść wprost: „przyznanie się do elementu czynu, ale werdykt nie wskazał tej osoby" to zupełnie
+ *  inna informacja niż to samo zdanie o przyznaniu do zabójstwa. */
+function admissionNotChosen(a: SuspectAssessment): { standing: Standing; summary: string } {
+  return {
+    standing: 'unresolved',
+    summary: `Zarejestrowano przyznanie się ${admissionScopePhrase(a.actAdmitted)} („${a.admissions[0]}"), ale werdykt nie wskazał tej osoby — przyznanie wymaga weryfikacji.`,
+  };
+}
+
+/** Zdanie o osobie oczyszczonej wskazaniem kogoś innego — z NAZWISKAMI, bez zaimków.
+ *  „materiał dotyczący tej osoby ją oczyszcza" nie mówiło, o kim mowa: o wskazanym sprawcy czy
+ *  o osobie, której karta jest opisywana. */
+function clearedByOtherSummary(a: SuspectAssessment, caseData: CaseData, reasoning: VerdictReasoning): string {
+  const suspect = (caseData?.suspects ?? []).find((s) => s.id === a.suspectId);
+  const name = suspect?.fullName?.trim() || a.suspectId;
+  const about = (suspect ? genitiveOf(name, suspect.gender) : null) ?? name;
+  return `Prokurator wskazał jako sprawcę: ${accusedDisplayName(caseData, reasoning)}. Materiał zebrany wobec ${about} nie daje podstaw do zarzutu.`;
 }
 
 function accusedDisplayName(caseData: CaseData, reasoning: VerdictReasoning): string {
@@ -199,9 +301,16 @@ function resolveStanding(
 ): { standing: Standing; summary: string } {
   const derived = deriveStanding(a);
   if (!reasoning) return derived;
+  const otherAccused = !!reasoning.accusedId && reasoning.accusedId !== a.suspectId;
 
   const entry = (reasoning.perSuspect ?? []).find((p) => p?.suspectId === a.suspectId);
   if (entry && MODEL_STANDINGS.has(entry.standing)) {
+    if (entry.standing === 'cleared' && a.admissions.length > 0) return admissionNotChosen(a);
+    // Model zostawił „nierozstrzygnięte" osobie, której cały materiał ją oczyszcza, a sprawcą
+    // wskazał kogoś innego — to sprzeczność wewnątrz werdyktu, nie ostrożność.
+    if (entry.standing === 'unresolved' && otherAccused && onlyExculpatory(a, reasoning.accusedId as string)) {
+      return { standing: 'cleared', summary: clearedByOtherSummary(a, caseData, reasoning) };
+    }
     return { standing: entry.standing as Standing, summary: entry.summary?.trim() || derived.summary };
   }
 
@@ -215,13 +324,17 @@ function resolveStanding(
     };
   }
 
-  if (reasoning.accusedId && reasoning.accusedId !== a.suspectId) {
+  if (otherAccused) {
+    if (a.admissions.length > 0) return admissionNotChosen(a);
     return {
       standing: 'cleared',
       summary: `Prokurator wskazał inną osobę (${accusedDisplayName(caseData, reasoning)}); brak podstaw do zarzutu wobec tej osoby.`,
     };
   }
 
+  // Werdykt jest i nikogo nie wskazał (np. przyznania kilku osób się wykluczają) — wyprowadzone
+  // „oskarżenie" z samego przyznania byłoby sprzeczne z werdyktem.
+  if (derived.standing === 'accused') return admissionNotChosen(a);
   return derived;
 }
 
@@ -262,13 +375,18 @@ export function assessSuspects(input: AssessSuspectsInput): SuspectAssessment[] 
       standing: 'unresolved',
       summary: '',
       questionsAsked: countProsecutorQuestionsTo(messages, s.id),
-      answersGiven: messages.filter((m) => m.sender === 'suspect' && m.suspectId === s.id).length,
+      answersGiven: countAnswersFrom(messages, s.id),
       confrontedEvidence,
       unconfrontedEvidence,
       contradictionCount: contradictionsFor(nodes, s.id).length,
       liesAgainst: ownLies.map((l) => l.lie),
       chargeLies: ownLies.filter((l) => l.lie.relevance === 'charge').length,
       evasiveAnswers: messages.filter((m) => m.sender === 'suspect' && m.suspectId === s.id && m.isEvasive).length,
+      ...(() => {
+        const { quotes, actAdmitted } = admissionsFor(s.id, nodes, reasoning ?? null);
+        return { admissions: quotes, actAdmitted };
+      })(),
+      exculpatory: exculpatoryFor(nodes, s.id).map((n) => ({ id: n.id, label: n.label })),
       confirmedFacts: (reasoning?.crossWitnessSupport ?? []).filter((f) => (f.confirmedBy ?? []).includes(s.id)),
       crossWitnessConflicts: crossWitness.filter(
         (c) => c.statementA?.suspectId === s.id || c.statementB?.suspectId === s.id
@@ -309,15 +427,25 @@ export function closingStatement(
   }
 
   if (a.standing === 'accused') {
-    const charge = reasoning?.charge?.trim();
-    const head = charge
-      ? wobec(`prokurator wnosi o postawienie zarzutu — ${charge}.`)
-      : wobec('prokurator wnosi o postawienie zarzutu; kwalifikacja czynu nie została nazwana w werdykcie.');
+    const byVerdict = reasoning?.accusedId === a.suspectId;
+    const charge = byVerdict ? reasoning?.charge?.trim() : undefined;
+    // Przed werdyktem stanowisko „oskarżenie" pochodzi wyłącznie z przyznania — zdanie mówi to
+    // wprost, zamiast przypisywać prokuratorowi wniosek, którego jeszcze nie złożył.
+    const head = !byVerdict
+      ? wobec('zarejestrowano przyznanie się do czynu; werdykt nie został jeszcze wydany.')
+      : charge
+        ? wobec(`prokurator wnosi o postawienie zarzutu — ${charge}.`)
+        : wobec('prokurator wnosi o postawienie zarzutu; kwalifikacja czynu nie została nazwana w werdykcie.');
+    const admission =
+      a.admissions.length > 0
+        ? ` ${f ? 'Podejrzana przyznała' : 'Podejrzany przyznał'} się ${admissionScopePhrase(a.actAdmitted)}: „${a.admissions[0]}".`
+        : '';
     if (a.confrontedEvidence.length > 0) {
-      return `${head} Materiał obciążający ${f ? 'podejrzaną' : 'podejrzanego'}: ${a.confrontedEvidence
+      return `${head}${admission} Materiał obciążający ${f ? 'podejrzaną' : 'podejrzanego'}: ${a.confrontedEvidence
         .map((e) => e.label)
         .join(', ')}.`;
     }
+    if (admission) return `${head}${admission}`;
     const parts = incriminatingParts(a);
     if (parts.length > 0) return `${head} Podstawa: ${parts.join(', ')}.`;
     // Uczciwie: oskarżenie bez jednego skonfrontowanego dowodu i bez sprzeczności musi

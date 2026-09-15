@@ -18,7 +18,7 @@ export interface EvidenceCoverage {
   skipped: string[];
   /** Zacytowane, choć nie było ich w planie (np. dowód sceny przywołany przez model). */
   extraCited: string[];
-  /** Dowody-konteksty (miejsce ujawnienia ofiary) — nigdy nie są materiałem konfrontacji. */
+  /** Dowody-konteksty (miejsce znalezienia ciała) — nigdy nie są materiałem konfrontacji. */
   sceneEvidence: string[];
 }
 

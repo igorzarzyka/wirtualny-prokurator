@@ -1,4 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import { cap as capLabel } from './textLabels';
+
+describe('cap — etykiety brzmiące naturalnie', () => {
+  it('zamienia niezgrabne rzeczowniki odczasownikowe', () => {
+    expect(capLabel('wrócenie do biura ojca')).toBe('Powrót do biura ojca');
+    expect(capLabel('przyjście do restauracji')).toBe('Przybycie do restauracji');
+  });
+
+  it('nie rusza etykiet, które brzmią dobrze', () => {
+    expect(capLabel('opuszczenie biura')).toBe('Opuszczenie biura');
+    expect(capLabel('kolacja w restauracji')).toBe('Kolacja w restauracji');
+  });
+});
 import { cap, isSimilarLabel, isWeakLabel, labelCandidateWins, looksLikeSentence, semanticLabel, sharedWordCount, significantWords } from './textLabels';
 
 describe('cap', () => {

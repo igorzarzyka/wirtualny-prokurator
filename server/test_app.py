@@ -91,6 +91,40 @@ def test_llm_without_key_returns_503_even_for_valid_payload(app_without_key):
     assert "klucza API" in res.get_json()["error"]["message"]
 
 
+def test_timeout_is_clamped_to_safe_range(app_with_key):
+    clamp = app_with_key.clamp_timeout
+    assert clamp(120) == 120
+    assert clamp(5) == app_with_key.MIN_TIMEOUT_SEC
+    assert clamp(10_000) == app_with_key.MAX_TIMEOUT_SEC
+    for bad in (None, "120", True, float("nan")):
+        assert clamp(bad) == app_with_key.DEFAULT_TIMEOUT_SEC
+
+
+def test_timeout_from_payload_reaches_upstream(app_with_key, monkeypatch):
+    seen = {}
+
+    class FakeResponse:
+        status_code = 200
+        content = b'{"choices": []}'
+        headers = {}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        seen["timeout"] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr(app_with_key.requests, "post", fake_post)
+    client = app_with_key.app.test_client()
+    body = {
+        "tier": "reasoning",
+        "systemPrompt": "x",
+        "userContent": "y",
+        "timeoutSec": 120,
+    }
+    res = client.post("/api/llm", json=body)
+    assert res.status_code == 200
+    assert seen["timeout"] == 120
+
+
 def test_model_fallback_keys_match_known_models(app_with_key):
     # MODEL_FALLBACKS jest kluczowany dokładnie nazwą modelu z MODELS —
     # literówka w kluczu nie rzuca błędu, tylko po cichu wyłącza fallback

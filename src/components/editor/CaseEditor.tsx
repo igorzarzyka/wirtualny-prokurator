@@ -16,6 +16,12 @@ import {
 import { CaseData, GeoLocation, SuspectId } from '../../types';
 import { geocodeDetailed } from '../../agents/Geocoder';
 import { newCaseId, suggestCaseCode } from '../../lib/caseIdentity';
+import { genderConflict, suggestGender } from '../../lib/polishNames';
+
+/** Płeć nowej osoby jest PUSTA, dopóki nie podpowie jej imię i nazwisko albo nie wybierze jej
+ *  autor — walidacja „wybierz płeć" działa dopiero wtedy. Dawny domyślny „mężczyzna" przechodził
+ *  walidację po cichu i psuł odmianę w raporcie oraz formy w przesłuchaniu. */
+const UNSET_GENDER = '' as unknown as CaseData['suspects'][number]['gender'];
 
 interface Props {
   /** null = nowa sprawa (edytor startuje z pustego szkieletu). */
@@ -49,7 +55,7 @@ const CASE_SKELETON: Omit<CaseData, 'id' | 'caseCode'> = {
       fullName: '',
       role: '',
       color: 'rose',
-      gender: 'M',
+      gender: UNSET_GENDER,
       publicProfile: '',
       scenarioTruthful: true,
       scenarioNotes: '',
@@ -59,7 +65,7 @@ const CASE_SKELETON: Omit<CaseData, 'id' | 'caseCode'> = {
       fullName: '',
       role: '',
       color: 'cyan',
-      gender: 'M',
+      gender: UNSET_GENDER,
       publicProfile: '',
       scenarioTruthful: true,
       scenarioNotes: '',
@@ -196,14 +202,14 @@ function validateCase(data: any): string[] {
       if (e?.kind === 'scene') scenes += 1;
       else confrontable += 1;
     }
-    // Sprawa ma JEDNO miejsce ujawnienia ofiary. Dwa oznaczone dawałyby dwie czerwone pinezki
+    // Sprawa ma JEDNO miejsce znalezienia ciała. Dwa oznaczone dawałyby dwie czerwone pinezki
     // i dwa różne konteksty zdarzenia — nie do rozstrzygnięcia ani dla mapy, ani dla prokuratora.
-    req(scenes <= 1, `Tylko jeden dowód może być oznaczony jako miejsce ujawnienia ofiary (oznaczono: ${scenes}).`);
+    req(scenes <= 1, `Tylko jeden dowód może być oznaczony jako miejsce znalezienia ciała (oznaczono: ${scenes}).`);
     // Sprawa złożona wyłącznie z miejsca ujawnienia nie ma czym konfrontować — przesłuchanie
     // przeszłoby od razu do werdyktu, a autor nie dowiedziałby się dlaczego.
     req(
       evidence.length === 0 || confrontable >= 1,
-      'Dodaj co najmniej jeden dowód do konfrontacji — sprawa złożona wyłącznie z miejsca ujawnienia ofiary nie da się przesłuchać.'
+      'Dodaj co najmniej jeden dowód do konfrontacji — sprawa złożona wyłącznie z miejsca znalezienia ciała nie da się przesłuchać.'
     );
   }
   const evidenceIds = new Set<string>(Array.isArray(evidence) ? evidence.map((e: any) => e?.id) : []);
@@ -214,7 +220,7 @@ function validateCase(data: any): string[] {
   const suspectIds = new Set<string>(Array.isArray(suspects) ? suspects.map((s: any) => s?.id) : []);
   if (Array.isArray(evidence)) {
     for (const e of evidence) {
-      // Miejsce ujawnienia ofiary z natury nie dotyczy konkretnej osoby — wymaganie przypisania
+      // Miejsce znalezienia ciała z natury nie dotyczy konkretnej osoby — wymaganie przypisania
       // blokowało zapis KAŻDEJ sprawy, w której autor je oznaczył.
       if (e?.kind !== 'scene' && Array.isArray(e?.suspectIds) && e.suspectIds.length === 0) {
         errors.push(`Dowód "${e?.label ?? e?.id ?? '?'}": zaznacz co najmniej jednego podejrzanego, którego dotyczy.`);
@@ -638,7 +644,7 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, existingCodes = [], o
             fullName: '',
             role: '',
             color: freeColor,
-            gender: 'M' as const,
+            gender: UNSET_GENDER,
             publicProfile: '',
             scenarioTruthful: true,
             scenarioNotes: '',
@@ -740,7 +746,7 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, existingCodes = [], o
       keyEvidence: prev.keyEvidence.map((e, i) => (i === idx ? { ...e, location: undefined } : e)),
     }));
 
-  /** Rola dowodu. Semantyka radia: zaznaczenie „miejsce ujawnienia ofiary" zdejmuje tę rolę
+  /** Rola dowodu. Semantyka radia: zaznaczenie „miejsce znalezienia ciała" zdejmuje tę rolę
    *  z pozostałych dowodów, bo sprawa ma jedno takie miejsce i to ono rysuje czerwoną pinezkę. */
   const setEvidenceKind = (idx: number, kind: 'exhibit' | 'scene') =>
     setDraft((prev) => ({
@@ -955,13 +961,24 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, existingCodes = [], o
                     </button>
                   </div>
                   <div className="grid grid-cols-4 gap-2">
-                    <Field label="Imię i nazwisko" value={s.fullName} onChange={(v) => setSuspect(idx, { fullName: v })} />
+                    <Field
+                      label="Imię i nazwisko"
+                      value={s.fullName}
+                      onChange={(v) => {
+                        // Dopóki autor nie wybrał płci sam, podpowiada ją forma imienia i nazwiska
+                        // („Ewa Nowicka" → kobieta). Wcześniej każda nowa osoba była po cichu
+                        // mężczyzną i raport pisał „Wobec Ewy Nowicki".
+                        const suggested = suggestGender(v);
+                        setSuspect(idx, { fullName: v, ...(!s.genderConfirmed && suggested ? { gender: suggested } : {}) });
+                      }}
+                    />
                     <Field label="Rola" value={s.role} onChange={(v) => setSuspect(idx, { role: v })} placeholder="np. wspólnik ofiary" />
                     <Select
-                      label="Płeć"
-                      value={s.gender}
-                      onChange={(v) => setSuspect(idx, { gender: v as 'M' | 'F' })}
+                      label={s.genderConfirmed || !s.gender ? 'Płeć' : 'Płeć (podpowiedź)'}
+                      value={s.gender ?? ''}
+                      onChange={(v) => setSuspect(idx, { gender: v as 'M' | 'F', genderConfirmed: v === 'M' || v === 'F' })}
                       options={[
+                        ...(s.gender === 'M' || s.gender === 'F' ? [] : [{ value: '', label: '— wybierz —' }]),
                         { value: 'M', label: 'Mężczyzna' },
                         { value: 'F', label: 'Kobieta' },
                       ]}
@@ -973,6 +990,12 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, existingCodes = [], o
                       options={COLOR_OPTIONS}
                     />
                   </div>
+                  {(s.gender === 'M' || s.gender === 'F') && genderConflict(s.fullName, s.gender) && (
+                    <p className="text-[10px] text-amber-400 leading-snug">
+                      Wybrana płeć nie pasuje do formy imienia lub nazwiska („{s.fullName}"). Sprawdź — od płci zależy
+                      odmiana w raporcie („Wobec…"), zwrot „Pan/Pani" i formy „byłem/byłam" w symulacji.
+                    </p>
+                  )}
                   <Area label="Profil publiczny" value={s.publicProfile} onChange={(v) => setSuspect(idx, { publicProfile: v })} rows={2} placeholder="Co o nim wiadomo oficjalnie — zawód, wiek, powiązania ze sprawą…" />
 
                   {/* Scenariusz testowy AI — opcjonalny, zwinięty domyślnie. Prokurator i werdykt
@@ -1060,7 +1083,7 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, existingCodes = [], o
                     <Field label="Godzina" value={e.time ?? ''} onChange={(v) => setEvidence(idx, { time: v || undefined })} placeholder="22:57" />
                   </div>
                   {/* Rola dowodu — deklarowana, nigdy zgadywana z nazwy. Silnik wyłącza z
-                      konfrontacji WYŁĄCZNIE dowód oznaczony tu jako miejsce ujawnienia ofiary
+                      konfrontacji WYŁĄCZNIE dowód oznaczony tu jako miejsce znalezienia ciała
                       i tylko on rysuje czerwoną pinezkę na mapie. */}
                   <Select
                     label="Rola w sprawie"
@@ -1068,7 +1091,7 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, existingCodes = [], o
                     onChange={(v) => setEvidenceKind(idx, v as 'exhibit' | 'scene')}
                     options={[
                       { value: 'exhibit', label: 'Dowód do konfrontacji' },
-                      { value: 'scene', label: 'Miejsce ujawnienia ofiary (nie do konfrontacji)' },
+                      { value: 'scene', label: 'Miejsce znalezienia ciała (nie do konfrontacji)' },
                     ]}
                   />
                   <Area label="Opis" value={e.description} onChange={(v) => setEvidence(idx, { description: v })} rows={2} />

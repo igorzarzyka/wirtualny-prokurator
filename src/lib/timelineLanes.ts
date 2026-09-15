@@ -66,6 +66,12 @@ export interface LaneAssignment {
   clusterAnchorId?: string;
   /** Ustawione na KOTWICY: ile zdarzeń (z nią samą) reprezentuje. 1 = sama sobie. */
   clusterSize?: number;
+  /** Lewa krawędź etykiety w pikselach — DOKŁADNIE ten prostokąt, dla którego sprawdzono kolizje.
+   *  Etykieta przy krawędzi panelu jest przesunięta do środka, więc nie wolno jej rysować
+   *  wyśrodkowanej na kropce. */
+  labelLeftPx?: number;
+  /** Szerokość tego prostokąta — u kotwicy klastra powiększona o miejsce na „+N zdarzeń". */
+  labelWidthPx?: number;
 }
 
 export interface LaneOptions {
@@ -75,10 +81,17 @@ export interface LaneOptions {
   widthPx: number;
   /** Domyślna szerokość etykiety, gdy zdarzenie nie podaje własnej; 200 px. */
   labelWidthPx?: number;
-  /** Ile pasów mieści się w zmierzonej wysokości — twardy budżet, nigdy nieprzekraczany. */
-  laneCount: number;
-  /** Maksymalna liczba zdarzeń reprezentowanych przez jedną kotwicę; domyślnie 4. */
+  /** Ile pasów mieści się w zmierzonej wysokości — twardy budżet, nigdy nieprzekraczany.
+   *  Używane, gdy wołający nie poda `lanes`. */
+  laneCount?: number;
+  /** Konkretne pasy do użycia (z `laneGeometry().laneOffsets`). Gdy nad osią nie ma miejsca,
+   *  lista zawiera wyłącznie pasy ujemne — etykiety nie wejdą na podpisy przedziałów. */
+  lanes?: number[];
+  /** Maksymalna liczba zdarzeń reprezentowanych przez jedną kotwicę; domyślnie 4. Limit MIĘKKI:
+   *  ustępuje, gdy jego przestrzeganie wymusiłoby narysowanie dwóch etykiet jedna na drugiej. */
   maxPerCluster?: number;
+  /** O ile poszerza się etykieta kotwicy po dopisaniu „+N zdarzeń"; domyślnie 86 px. */
+  clusterExtraPx?: number;
 }
 
 /** Minimalny odstęp między krawędziami sąsiednich etykiet na jednym pasie. */
@@ -100,10 +113,13 @@ function buildLaneOrder(laneCount: number): number[] {
  *  zdarzenie jest albo rozmieszczone (własny pas), albo złożone do klastra sąsiada. Funkcja jest
  *  deterministyczna — remisy rozstrzyga kolejność wejściowa. */
 export function assignLanes(events: LaneInput[], opts: LaneOptions): LaneAssignment[] {
-  const { startHour, endHour, laneCount } = opts;
+  const { startHour, endHour } = opts;
+  const laneCount = opts.laneCount ?? opts.lanes?.length ?? 2;
   const defaultWidth = opts.labelWidthPx ?? 200;
   const maxPerCluster = Math.max(1, Math.floor(opts.maxPerCluster ?? 4));
-  const laneOrder = buildLaneOrder(Math.max(1, Math.floor(laneCount)));
+  const clusterExtra = Math.max(0, opts.clusterExtraPx ?? 86);
+  const laneOrder =
+    opts.lanes && opts.lanes.length > 0 ? opts.lanes.slice() : buildLaneOrder(Math.max(1, Math.floor(laneCount)));
   const plotWidth = Number.isFinite(opts.widthPx) ? Math.max(0, opts.widthPx) : 0;
   const halfOf = (ev: LaneInput): number => {
     const w = ev.widthPx;
@@ -118,66 +134,108 @@ export function assignLanes(events: LaneInput[], opts: LaneOptions): LaneAssignm
     })
     .sort((a, b) => a.xPercent - b.xPercent || a.index - b.index);
 
-  /** Ostatnia (najbardziej na prawo) etykieta na pasie: środek i połowa szerokości. */
-  const laneLast = new Map<number, { x: number; half: number }>();
-  const anchors: Array<{ id: string; xPx: number; half: number; assignment: LaneAssignment }> = [];
+  /** Prostokąt etykiety, który NAPRAWDĘ zostanie narysowany: wyśrodkowany na kropce, a przy
+   *  krawędzi panelu przesunięty do środka. Wcześniej kolizje liczono dla prostokąta
+   *  wyśrodkowanego, a rysowano przesunięty — etykieta przy lewej krawędzi wchodziła na sąsiada
+   *  („iateriały z Kongresu" pod „20:30 +2 zdarzenia"). */
+  const rectOf = (xPx: number, half: number): { left: number; right: number } => {
+    const width = half * 2;
+    const left = plotWidth > 0 ? Math.min(Math.max(xPx - half, 0), Math.max(0, plotWidth - width)) : xPx - half;
+    return { left, right: left + width };
+  };
+
+  /** Prawa krawędź ostatniej (najbardziej na prawo) etykiety na pasie. */
+  const laneLast = new Map<number, number>();
+  const anchors: Array<{ id: string; xPx: number; left: number; right: number; assignment: LaneAssignment }> = [];
   const out: LaneAssignment[] = [];
 
-  const place = (id: string, xPercent: number, xPx: number, half: number, lane: number): void => {
-    const assignment: LaneAssignment = { id, xPercent, lane, clusterSize: 1 };
-    laneLast.set(lane, { x: xPx, half });
-    anchors.push({ id, xPx, half, assignment });
+  const place = (id: string, xPercent: number, xPx: number, rect: { left: number; right: number }, lane: number): void => {
+    const assignment: LaneAssignment = {
+      id,
+      xPercent,
+      lane,
+      clusterSize: 1,
+      labelLeftPx: rect.left,
+      labelWidthPx: rect.right - rect.left,
+    };
+    laneLast.set(lane, Math.max(laneLast.get(lane) ?? -Infinity, rect.right));
+    anchors.push({ id, xPx, left: rect.left, right: rect.right, assignment });
     out.push(assignment);
+  };
+
+  /** Dopisanie „+N zdarzeń" poszerza etykietę kotwicy — prostokąt musi urosnąć RAZEM z nią,
+   *  inaczej kolejne zdarzenie liczy kolizję ze starą, węższą etykietą i ląduje na niej. */
+  const fold = (anchor: (typeof anchors)[number], id: string, xPercent: number): void => {
+    const size = (anchor.assignment.clusterSize ?? 1) + 1;
+    anchor.assignment.clusterSize = size;
+    if (size === 2 && clusterExtra > 0) {
+      // Poszerzenie musi zmieścić się w panelu: `rectOf` klamruje prostokąt PRZED zwinięciem, więc
+      // bez tego kotwica przy prawej krawędzi wystawała poza obszar rysowania. Najpierw próbujemy
+      // odsunąć ją w lewo, a dopiero gdy i tam nie ma miejsca — przycinamy.
+      let right = anchor.right + clusterExtra;
+      if (plotWidth > 0 && right > plotWidth) {
+        const shift = Math.min(right - plotWidth, anchor.left);
+        anchor.left -= shift;
+        right -= shift;
+        anchor.assignment.labelLeftPx = anchor.left;
+      }
+      anchor.right = plotWidth > 0 ? Math.min(right, plotWidth) : right;
+      anchor.assignment.labelWidthPx = anchor.right - anchor.left;
+      laneLast.set(anchor.assignment.lane, Math.max(laneLast.get(anchor.assignment.lane) ?? -Infinity, anchor.right));
+    }
+    out.push({ id, xPercent, lane: anchor.assignment.lane, clusterAnchorId: anchor.id });
   };
 
   for (const { ev, xPercent } of sorted) {
     const xPx = (xPercent / 100) * plotWidth;
-    const half = halfOf(ev);
+    const rect = rectOf(xPx, halfOf(ev));
 
     // 1. Pierwszy pas, na którym prostokąt etykiety nie zachodzi na ostatni prostokąt pasa.
     let free: number | null = null;
     for (const lane of laneOrder) {
-      const last = laneLast.get(lane);
-      if (last === undefined || xPx - last.x >= last.half + half + LABEL_MARGIN_PX) {
+      const lastRight = laneLast.get(lane);
+      if (lastRight === undefined || rect.left >= lastRight + LABEL_MARGIN_PX) {
         free = lane;
         break;
       }
     }
     if (free !== null) {
-      place(ev.id, xPercent, xPx, half, free);
+      place(ev.id, xPercent, xPx, rect, free);
       continue;
     }
 
     // 2. Wszystkie pasy zajęte → składamy do najbliższej kotwicy, z którą etykieta by się nałożyła
     //    i która ma jeszcze miejsce. Remis odległości wygrywa kotwica wcześniejsza.
-    let best: (typeof anchors)[number] | null = null;
-    let bestDistance = Infinity;
-    for (const anchor of anchors) {
-      if ((anchor.assignment.clusterSize ?? 1) >= maxPerCluster) continue;
-      const distance = Math.abs(xPx - anchor.xPx);
-      if (distance < anchor.half + half + LABEL_MARGIN_PX && distance < bestDistance) {
-        best = anchor;
-        bestDistance = distance;
+    const overlapping = anchors.filter(
+      (anchor) => rect.left < anchor.right + LABEL_MARGIN_PX && anchor.left < rect.right + LABEL_MARGIN_PX
+    );
+    const nearest = (pool: typeof anchors): (typeof anchors)[number] | null => {
+      let best: (typeof anchors)[number] | null = null;
+      let bestDistance = Infinity;
+      for (const anchor of pool) {
+        const distance = Math.abs(xPx - anchor.xPx);
+        if (distance < bestDistance) {
+          best = anchor;
+          bestDistance = distance;
+        }
       }
-    }
-    if (best) {
-      best.assignment.clusterSize = (best.assignment.clusterSize ?? 1) + 1;
-      out.push({ id: ev.id, xPercent, lane: best.assignment.lane, clusterAnchorId: best.id });
+      return best;
+    };
+    const withRoom = nearest(overlapping.filter((a) => (a.assignment.clusterSize ?? 1) < maxPerCluster));
+    if (withRoom) {
+      fold(withRoom, ev.id, xPercent);
       continue;
     }
 
-    // 3. Nawet klastry pełne → NOWA kotwica na pasie o największym zapasie (gwarancja postępu).
-    let fallbackLane = laneOrder[0];
-    let bestSlack = -Infinity;
-    for (const lane of laneOrder) {
-      const last = laneLast.get(lane);
-      const slack = last === undefined ? Infinity : xPx - last.x - last.half - half;
-      if (slack > bestSlack) {
-        bestSlack = slack;
-        fallbackLane = lane;
-      }
+    // 3. Klastry pełne, ale miejsca na osobną etykietę NADAL nie ma. Dwie etykiety jedna na drugiej
+    //    są gorsze niż klaster ponad limit — limit ustępuje przed czytelnością. Nowa kotwica
+    //    powstaje wyłącznie tam, gdzie prostokąt jest naprawdę wolny (krok 1).
+    const crowded = nearest(overlapping);
+    if (crowded) {
+      fold(crowded, ev.id, xPercent);
+      continue;
     }
-    place(ev.id, xPercent, xPx, half, fallbackLane);
+    place(ev.id, xPercent, xPx, rect, laneOrder[0]);
   }
 
   return out;
@@ -197,8 +255,12 @@ export interface LaneGeometryOptions {
 }
 
 export interface LaneGeometry {
-  /** Ile pasów mieści się w wysokości — zawsze parzyste, co najmniej 2 (jeden nad, jeden pod osią). */
+  /** Ile pasów mieści się w wysokości. */
   laneCount: number;
+  /** Pasy, które NAPRAWDĘ się mieszczą, w kolejności użycia. Gdy górę zajmują podpisy przedziałów,
+   *  lista zawiera same pasy pod osią — wcześniej wymuszaliśmy jeden pas nad osią zawsze i etykiety
+   *  zdarzeń siadały na tych podpisach. */
+  laneOffsets: number[];
   /** Środek etykiety danego pasa, w pikselach od górnej krawędzi obszaru. */
   laneCenterPx: (lane: number) => number;
 }
@@ -214,10 +276,18 @@ export function laneGeometry(opts: LaneGeometryOptions): LaneGeometry {
   const belowNear = axis + (opts.gapBelowAxisPx ?? 22) + label / 2;
   const belowFar = height - 4 - label / 2;
   const capacity = (span: number) => (span >= 0 ? Math.floor(span / label) + 1 : 0);
-  // Co najmniej jeden pas z każdej strony — na bardzo niskim panelu lepiej ciasno niż wcale.
-  const perSide = Math.max(1, Math.min(capacity(aboveNear - aboveFar), capacity(belowFar - belowNear)));
+  // Każda strona osi liczona OSOBNO: nad osią mieści się tyle pasów, ile zostało po podpisach
+  // przedziałów — czasem zero. Wtedy wszystkie etykiety idą pod oś, zamiast lądować na podpisach.
+  const above = capacity(aboveNear - aboveFar);
+  const below = Math.max(1, capacity(belowFar - belowNear));
+  const laneOffsets: number[] = [];
+  for (let depth = 1; laneOffsets.length < above + below; depth++) {
+    if (depth <= above) laneOffsets.push(depth);
+    if (depth <= below) laneOffsets.push(-depth);
+  }
   return {
-    laneCount: perSide * 2,
+    laneCount: laneOffsets.length,
+    laneOffsets,
     laneCenterPx: (lane: number) => {
       const depth = Math.max(1, Math.abs(Math.trunc(lane)));
       return lane > 0 ? aboveNear - (depth - 1) * label : belowNear + (depth - 1) * label;
@@ -250,6 +320,67 @@ export function assignRangeRows(
     }
     rowEnd[row] = Math.max(bar.startPx, bar.endPx);
     out.set(bar.id, row);
+  }
+  return out;
+}
+
+/** Przedział, którego godziny krańców mają zostać pokazane (w pikselach obszaru rysowania). */
+export interface RangeEdgeInput {
+  id: string;
+  startPx: number;
+  endPx: number;
+  startText: string;
+  endText: string;
+}
+
+/** Które etykiety krańców narysować: początek, koniec albo jedna wspólna „HH:MM–HH:MM". */
+export interface RangeEdgePlacement {
+  start: boolean;
+  end: boolean;
+  combined: boolean;
+}
+
+/** Szacunek szerokości etykiety godziny: 9 px JetBrains Mono ≈ 5,4 px/znak, plus padding i ramka. */
+const EDGE_CHAR_PX = 5.4;
+const EDGE_CHROME_PX = 10;
+const EDGE_GAP_PX = 3;
+
+export function edgeLabelWidthPx(text: string): number {
+  return (text ?? '').length * EDGE_CHAR_PX + EDGE_CHROME_PX;
+}
+
+/** Godziny krańców podświetlonych przedziałów bez nachodzenia na siebie.
+ *
+ *  Powód istnienia: godziny były rysowane w każdym pasku osobno, bez wiedzy o sąsiadach. Najechanie na
+ *  osobę podświetla naraz WSZYSTKIE jej przedziały, więc kilka krańców w oknie 21:50–22:05 zlewało się
+ *  w nieczytelne „21:50 1:[?]22:05". Teraz:
+ *  - pasek zbyt krótki na dwie godziny dostaje jedną etykietę zakresu, wyśrodkowaną;
+ *  - etykiety idą od lewej, a każda zostaje tylko wtedy, gdy nie wchodzi na poprzednią.
+ *  Pozycje liczone dokładnie tak, jak są rysowane (wyśrodkowane na krańcu), bez klamrowania. */
+export function placeRangeEdgeLabels(ranges: RangeEdgeInput[]): Map<string, RangeEdgePlacement> {
+  type Candidate = { id: string; part: keyof RangeEdgePlacement; left: number; width: number; order: number };
+  const candidates: Candidate[] = [];
+  const out = new Map<string, RangeEdgePlacement>();
+  const sorted = [...(ranges ?? [])].sort((a, b) => a.startPx - b.startPx || a.id.localeCompare(b.id));
+  for (const r of sorted) {
+    out.set(r.id, { start: false, end: false, combined: false });
+    const startWidth = edgeLabelWidthPx(r.startText);
+    const endWidth = edgeLabelWidthPx(r.endText);
+    if (r.endPx - r.startPx < startWidth / 2 + endWidth / 2 + EDGE_GAP_PX) {
+      const width = edgeLabelWidthPx(`${r.startText}–${r.endText}`);
+      candidates.push({ id: r.id, part: 'combined', left: (r.startPx + r.endPx) / 2 - width / 2, width, order: 0 });
+    } else {
+      candidates.push({ id: r.id, part: 'start', left: r.startPx - startWidth / 2, width: startWidth, order: 0 });
+      candidates.push({ id: r.id, part: 'end', left: r.endPx - endWidth / 2, width: endWidth, order: 1 });
+    }
+  }
+  candidates.sort((a, b) => a.left - b.left || a.id.localeCompare(b.id) || a.order - b.order);
+  let lastRight = -Infinity;
+  for (const c of candidates) {
+    if (c.left < lastRight + EDGE_GAP_PX) continue;
+    lastRight = c.left + c.width;
+    const placement = out.get(c.id);
+    if (placement) placement[c.part] = true;
   }
   return out;
 }

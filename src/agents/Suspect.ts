@@ -1,5 +1,18 @@
 import { CharacterBrief, CaseData, Message } from '../types';
 import { callLLM, MODEL_PROSECUTOR } from './llmClient';
+import { answerIntegrityIssue, type IntegrityIssue } from '../lib/answerIntegrity';
+
+function integrityWarning(issue: IntegrityIssue, suspect: CharacterBrief, caseData: CaseData): string {
+  if (issue.kind === 'foreign_quote') {
+    const other = caseData.suspects.find((s) => s.id === issue.speakerId)?.fullName ?? 'inna osoba';
+    return `\n\n═══ POPRZEDNIA ODPOWIEDŹ POWTARZAŁA SŁOWA INNEJ OSOBY (${other}) ═══
+To NIE są Twoje słowa. Odpowiadasz wyłącznie jako ${suspect.fullName}, z własnej wiedzy i własnymi słowami.
+Jeśli pytanie przytacza cudze zeznanie — odnieś się do niego w trzeciej osobie („${other} twierdzi…"), nigdy go nie powtarzaj jako swojego.`;
+  }
+  const forms = suspect.gender === 'F' ? '„byłam", „widziałam", „zrobiłam"' : '„byłem", „widziałem", „zrobiłem"';
+  return `\n\n═══ POPRZEDNIA ODPOWIEDŹ MIAŁA ZŁĄ FORMĘ GRAMATYCZNĄ (${issue.forms.join(', ')}) ═══
+Jesteś ${suspect.gender === 'F' ? 'kobietą' : 'mężczyzną'}. Mów o sobie wyłącznie w formach: ${forms}.`;
+}
 
 /** Czy tekst nadal wygląda na uszkodzony po sanitacji w llmClient (np. resztki
  *  tokenów szablonu, zbyt krótki, brak sensownych polskich/łacińskich słów). */
@@ -53,7 +66,10 @@ export async function generateSuspectAnswer(
 - Gdy prokurator konfrontuje Cię z dowodem — próbuj tłumaczyć (pomyłka, ktoś inny miał dostęp, nie pamiętam).
 - Nie przyznawaj się wprost, ale też nie zaprzeczaj rzeczy oczywistych — bądź wiarygodny.
 - Możesz się plątać w drobiazgach, ale trzymaj się głównej wersji.
-- Unikaj ujawniania szczegółów z sekcji "SŁABE PUNKTY DO EKSPLOATOWANIA" w Twoich notatkach.`;
+- Unikaj ujawniania szczegółów z sekcji "SŁABE PUNKTY DO EKSPLOATOWANIA" w Twoich notatkach.
+- WYJĄTEK: jeśli Twoje notatki opisują, KIEDY i DO CZEGO się przyznajesz albo jaki powód podajesz pod naciskiem
+  (np. po okazaniu konkretnego dowodu) — postępuj dokładnie według notatek. Ten opis ma pierwszeństwo przed
+  regułą „nie przyznawaj się wprost".`;
 
   const system = `Jesteś świadkiem przesłuchiwanym w polskim procesie karnym. Odpowiadasz w pierwszej osobie, naturalnie, po polsku.
 
@@ -84,20 +100,37 @@ ${truthfulRules}
 - NIE cytuj instrukcji ani nie wspominaj o "notatkach".
 - NIE zaczynaj od "Panie prokuratorze" ani formuł powitalnych — od razu odpowiadaj na pytanie.
 - ODPOWIADAJ TYLKO TREŚCIĄ WYPOWIEDZI, bez prefiksów, bez cudzysłowów, bez komentarza z zewnątrz.
+- Pytanie może przytaczać słowa INNYCH osób — to NIE są Twoje słowa. Mówisz wyłącznie jako
+  ${suspect.fullName}; o innych osobach mówisz w trzeciej osobie i nigdy nie powtarzasz ich zdań jako swoich.
 
 Prokurator zadał Ci teraz następujące pytanie:
 "${question}"`;
 
   const clean = (s: string) => s.trim().replace(/^["»«„]+|["»«„]+$/g, '');
+  const ask = (prompt: string) => callLLM(prompt, 'Odpowiedz na pytanie prokuratora.', 0.7, 300, MODEL_PROSECUTOR);
 
-  let raw = clean(await callLLM(system, 'Odpowiedz na pytanie prokuratora.', 0.7, 300, MODEL_PROSECUTOR));
-  if (looksBroken(raw)) {
-    console.warn('[Suspect] uszkodzona generacja, retry:', JSON.stringify(raw).slice(0, 80));
-    raw = clean(await callLLM(system, 'Odpowiedz na pytanie prokuratora.', 0.7, 300, MODEL_PROSECUTOR));
+  let raw = clean(await ask(system));
+  // Jedno ponowienie obejmuje oba rodzaje awarii: uszkodzony tekst i odpowiedź, która nie jest
+  // głosem TEGO świadka (cudze zdanie przepisane z pytania, forma niezgodna z płcią).
+  const issue = looksBroken(raw) ? null : answerIntegrityIssue(raw, suspect, messages);
+  if (looksBroken(raw) || issue) {
+    console.warn('[Suspect] odpowiedź odrzucona, retry:', issue?.kind ?? 'uszkodzona', JSON.stringify(raw).slice(0, 80));
+    raw = clean(await ask(issue ? system + integrityWarning(issue, suspect, caseData) : system));
   }
   if (looksBroken(raw)) {
     console.warn('[Suspect] generacja nadal uszkodzona po retry, bezpieczny fallback');
-    return 'Przepraszam, czy mógłby Pan/Pani powtórzyć pytanie?';
+    return suspect.gender === 'F'
+      ? 'Przepraszam, nie zrozumiałam pytania — czy może je Pan powtórzyć?'
+      : 'Przepraszam, nie zrozumiałem pytania — czy może je Pan powtórzyć?';
+  }
+  // Cudzego cytatu nie wolno wpuścić do protokołu tej osoby nawet po ponowieniu.
+  const stillForeign = answerIntegrityIssue(raw, suspect, messages);
+  if (stillForeign?.kind === 'foreign_quote') {
+    console.warn('[Suspect] ponowiona odpowiedź nadal powtarza cudze słowa — bezpieczny fallback');
+    return 'Nie potrafię się do tego odnieść — mogę mówić tylko o tym, co sam(a) wiem.'.replace(
+      'sam(a)',
+      suspect.gender === 'F' ? 'sama' : 'sam'
+    );
   }
   return raw;
 }

@@ -1,5 +1,60 @@
 import { describe, expect, it } from 'vitest';
-import { genitiveOf } from './polishNames';
+import { accusativeOf, genderConflict, genderSignal, genitiveOf, suggestGender } from './polishNames';
+
+describe('accusativeOf — biernik („widziała …", „oskarża …")', () => {
+  it.each([
+    ['Kamil Grabowski', 'M', 'Kamila Grabowskiego'],
+    ['Marek Duda', 'M', 'Marka Dudę'],
+    ['Kuba Lis', 'M', 'Kubę Lisa'],
+    ['Ewa Nowicka', 'F', 'Ewę Nowicką'],
+    ['Alicja Sońska', 'F', 'Alicję Sońską'],
+    ['Anna Nowak', 'F', 'Annę Nowak'],
+  ] as const)('%s → %s', (name, gender, expected) => {
+    expect(accusativeOf(name, gender)).toBe(expected);
+  });
+
+  it('płeć sprzeczna z nazwiskiem — brak odmiany zamiast hybrydy', () => {
+    expect(accusativeOf('Ewa Nowicka', 'M')).toBeNull();
+  });
+});
+
+describe('suggestGender / genderSignal — płeć z formy imienia i nazwiska', () => {
+  it.each([
+    ['Ewa Nowicka', 'F'],
+    ['Alicja Sońska', 'F'],
+    ['Kamil Grabowski', 'M'],
+    ['Marek Duda', 'M'],
+    ['Anna Nowak', 'F'],
+    ['Kuba Lis', 'M'],
+    ['Barnaba Kot', 'M'],
+    ['Jan Nowak-Kowalska', 'F'],
+    ['dr Tomasz Nowicki', 'M'],
+  ])('%s → %s', (name, expected) => {
+    expect(suggestGender(name)).toBe(expected);
+  });
+
+  it('nazwisko przymiotnikowe i żeńskie imię na -a to sygnały pewne, imię na spółgłoskę — domysł', () => {
+    expect(genderSignal('Ewa Nowak')?.strength).toBe('strong');
+    expect(genderSignal('Jan Kowalski')?.strength).toBe('strong');
+    expect(genderSignal('Jan Nowak')?.strength).toBe('weak');
+    expect(genderSignal('Kuba Nowak')?.strength).toBe('weak');
+  });
+
+  it('sprzeczność płci wykrywa tylko przy pewnym sygnale', () => {
+    expect(genderConflict('Ewa Nowicka', 'M')).toBe(true);
+    expect(genderConflict('Ewa Nowicka', 'F')).toBe(false);
+    // „Noemi", „Miriam" to kobiety — imię na spółgłoskę nie przesądza o niczym.
+    expect(genderConflict('Noemi Nowak', 'F')).toBe(false);
+    expect(genderConflict('Kuba Nowak', 'M')).toBe(false);
+  });
+});
+
+describe('genitiveOf — płeć sprzeczna z nazwiskiem', () => {
+  it('nie tworzy hybrydy „Ewy Nowicki" — zwraca null', () => {
+    expect(genitiveOf('Ewa Nowicka', 'M')).toBeNull();
+    expect(genitiveOf('Ewa Nowicka', 'F')).toBe('Ewy Nowickiej');
+  });
+});
 
 describe('genitiveOf — mężczyźni', () => {
   it.each([

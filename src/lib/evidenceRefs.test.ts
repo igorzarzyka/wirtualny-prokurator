@@ -36,11 +36,32 @@ describe('humanizeRefs — w prozie nie zostaje żaden identyfikator', () => {
     expect(humanizeRefs('Potwierdza to nagranie (ev-zmyslony-99).', caseData)).toBe('Potwierdza to nagranie.');
   });
 
-  it('zamienia identyfikator osoby na imię i nazwisko', () => {
+  it('zamienia identyfikator osoby na imię i nazwisko — w przypadku, którego wymaga zdanie', () => {
     expect(humanizeRefs('Zarzut wobec S2 opiera się na dwóch dowodach.', caseData)).toBe(
-      'Zarzut wobec Kamil Grabowski opiera się na dwóch dowodach.'
+      'Zarzut wobec Kamila Grabowskiego opiera się na dwóch dowodach.'
     );
     expect(humanizeRefs('Kamil Grabowski [S2] skłamał.', caseData)).toBe('Kamil Grabowski skłamał.');
+  });
+
+  it('przypadki z raportu testera: dopełniacz po rzeczowniku, biernik po czasowniku', () => {
+    expect(humanizeRefs('Alibi S2 nie jest potwierdzone.', caseData)).toBe('Alibi Kamila Grabowskiego nie jest potwierdzone.');
+    expect(humanizeRefs('Odcisk palca S2 znajduje się na statuetce.', caseData)).toBe(
+      'Odcisk palca Kamila Grabowskiego znajduje się na statuetce.'
+    );
+    expect(humanizeRefs('S1 widziała S2, gdy wychodził.', caseData)).toBe('Alicja Sońska widziała Kamila Grabowskiego, gdy wychodził.');
+  });
+
+  it('wyliczenie dziedziczy przypadek, a podmiot zostaje w mianowniku', () => {
+    expect(humanizeRefs('Zeznania S1 i S2 są sprzeczne.', caseData)).toBe('Zeznania Alicji Sońskiej i Kamila Grabowskiego są sprzeczne.');
+    expect(humanizeRefs('Wieczorem S2 wrócił do biura.', caseData)).toBe('Wieczorem Kamil Grabowski wrócił do biura.');
+    expect(humanizeRefs('Jak twierdzi S1, nic nie widziała.', caseData)).toBe('Jak twierdzi Alicja Sońska, nic nie widziała.');
+  });
+
+  it('nazwisko wpisane przez model w mianowniku zostaje odmienione po jednoznacznym wyzwalaczu', () => {
+    expect(humanizeRefs('Ewa Nowicka widziała Kamil Grabowski, a alibi Kamil Grabowski upadło.', caseData)).toBe(
+      'Ewa Nowicka widziała Kamila Grabowskiego, a alibi Kamila Grabowskiego upadło.'
+    );
+    expect(humanizeRefs('Kamil Grabowski skłamał wobec Alicja Sońska.', caseData)).toBe('Kamil Grabowski skłamał wobec Alicji Sońskiej.');
   });
 
   it('nie rusza tekstu bez identyfikatorów', () => {

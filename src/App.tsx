@@ -27,12 +27,21 @@ import { CaseEditor } from './components/editor/CaseEditor';
 import { PrintableProtocol } from './components/report/PrintableProtocol';
 import { CaseTimeline, TimelineEvent } from './components/timeline/CaseTimeline';
 import { AVAILABLE_CASES } from './cases';
-import { runInterrogationPipeline, AgentStep, getSessionUsage, resetSessionUsage, getCrossWitnessCache, resetCrossWitnessCache } from './agents/pipeline';
+import {
+  runInterrogationPipeline,
+  AgentStep,
+  countProsecutorQuestionsTo,
+  getSessionUsage,
+  resetSessionUsage,
+  getCrossWitnessCache,
+  resetCrossWitnessCache,
+} from './agents/pipeline';
 import { generateVerdictReasoning } from './agents/VerdictReasoner';
 import { generateSuspectAnswer } from './agents/Suspect';
-import { Message, TestimonyNode, TestimonyLink, LLMResponse, InterrogationPhase, NodePolarity, VerdictReasoning, TimelineRange, CaseData, SuspectId, LocationMention } from './types';
+import { Message, TestimonyNode, TestimonyLink, LLMResponse, InterrogationPhase, NodePolarity, VerdictReasoning, TimelineRange, CaseData, SuspectId, LocationMention, AdmissionScope } from './types';
 import { VerdictSections } from './components/report/VerdictSections';
 import { evidenceTargets } from './lib/mapMarkers';
+import { applyVerdictNodeMarks, verdictNodeMarks, withVerdictLinks } from './lib/verdictGraphMarks';
 
 // Typ mieszka w types.ts (potrzebują go czyste biblioteki); re-eksport dla starszych importów.
 export type { LocationMention };
@@ -57,7 +66,17 @@ const SUSPECT_COLOR_MAPS: {
   dotBg: Record<string, string>;
   textStrong: Record<string, string>;
   accent: Record<string, string>;
+  activeTab: Record<string, string>;
 } = {
+  // Aktywna zakładka w kolorze TEJ osoby. Wcześniej każda aktywna zakładka świeciła na cyjan, więc na
+  // zrzucie z karty dowolnej osoby wyglądało to tak, jakby miała kolor cyjanowy.
+  activeTab: {
+    amber: 'bg-amber-500 border-amber-400 text-white shadow-[0_0_15px_rgba(245,158,11,0.3)]',
+    cyan: 'bg-cyan-500 border-cyan-400 text-white shadow-[0_0_15px_rgba(6,182,212,0.3)]',
+    rose: 'bg-rose-500 border-rose-400 text-white shadow-[0_0_15px_rgba(244,63,94,0.3)]',
+    violet: 'bg-violet-500 border-violet-400 text-white shadow-[0_0_15px_rgba(139,92,246,0.3)]',
+    emerald: 'bg-emerald-500 border-emerald-400 text-white shadow-[0_0_15px_rgba(16,185,129,0.3)]',
+  },
   dotBg: {
     amber: 'bg-amber-500',
     cyan: 'bg-cyan-500',
@@ -87,10 +106,32 @@ const lastName = (fullName: string) => fullName.trim().split(/\s+/).slice(-1)[0]
 const suspectTextColor = (c: string) => SUSPECT_COLOR_MAPS.textStrong[c] ?? 'text-slate-400';
 const suspectAccent = (c: string) =>
   SUSPECT_COLOR_MAPS.accent[c] ?? 'text-slate-400 bg-slate-800/40 border-slate-700/40';
+const suspectActiveTab = (c: string) =>
+  SUSPECT_COLOR_MAPS.activeTab[c] ?? 'bg-slate-600 border-slate-500 text-white';
 
-import { cap, isWeakLabel, isSimilarLabel, semanticLabel, sharesStem } from './lib/textLabels';
+import {
+  cap,
+  isWeakLabel,
+  isSimilarLabel,
+  quoteAppearsInText,
+  sameQuote,
+  semanticLabel,
+  sharedTokenCount,
+  sharesStem,
+  statementsMatch,
+} from './lib/textLabels';
 import { suspectColor, mergeTimelineEvent, mergeTimelineRange, isCoveredByRange, rangeWitnesses, timeToMinutes } from './lib/timelineMerge';
-import { contextLabel, sentenceContaining, activityLabel, labelFromSentence } from './lib/timelineExtraction';
+import { refutation, type Refutation } from './lib/timelineCredibility';
+import { contextLabel, sentenceContaining, activityLabel, labelFromSentence, quoteAround } from './lib/timelineExtraction';
+import {
+  detectDeniedByEvidence,
+  detectDenialOfEvidence,
+  detectDenialThenAdmission,
+  findEarlierClaim,
+} from './lib/confessionSignals';
+import { evidenceRelevance, type EvidenceRelevance } from './lib/evidenceRelevance';
+import { isGroundedInAnswer } from './lib/entityGrounding';
+import { resolveSuspectRefs } from './lib/suspectIds';
 
 /** Karta "oflagowanej" treści w czacie — dowód konfrontacji i wykryta sprzeczność to ta sama
  *  struktura (ikona + etykieta + treść), różny kolor niesie realną semantykę ważności, więc
@@ -179,7 +220,12 @@ export default function App() {
   const [links, setLinks] = useState<TestimonyLink[]>([]);
   // Przyznania się zarejestrowane w tej sesji (z cytatem potwierdzonym przez Parser) — trafiają do
   // werdyktu wprost, żeby nie zależały od tego, czy model sam je wyłowi z długiego transkryptu.
-  const admissionsRef = useRef<Array<{ suspectId: string; quote: string }>>([]);
+  const admissionsRef = useRef<Array<{ suspectId: string; quote: string; scope?: AdmissionScope }>>([]);
+  // Powody podane przez same osoby i odwołane przez nie wersje — do werdyktu wprost, deterministycznie.
+  const motivesRef = useRef<Array<{ suspectId: string; quote: string }>>([]);
+  const retractionsRef = useRef<
+    Array<{ suspectId: string; quote: string; earlierClaim?: string; evidenceId?: string; relevance?: EvidenceRelevance }>
+  >([]);
   const [focusedNodeId, setFocusedNodeIdRaw] = useState<string | null>(null);
   // Licznik żądań fokusu: bez niego ponowny klik w TEN SAM dowód nie zmieniał propa, więc
   // efekt w grafie nie odpalał się i kliknięcie wyglądało na zignorowane.
@@ -241,7 +287,6 @@ export default function App() {
   // Ślad rozumowania prokuratora generowany przy werdykcie.
   const [verdictReasoning, setVerdictReasoning] = useState<VerdictReasoning | null>(null);
   const [isGeneratingReasoning, setIsGeneratingReasoning] = useState(false);
-  const [questionCount, setQuestionCount] = useState(0);
   // LIVE timeline: completely empty at start. Events appear as Parser extracts times from
   // suspect answers AND as the prosecutor cites evidence in confrontations.
   const initialTimelineEvents: TimelineEvent[] = [];
@@ -335,17 +380,21 @@ export default function App() {
   const applyLLMEntities = (
     response: LLMResponse,
     currentNodes: TestimonyNode[],
-    lastSuspectId: string | null
+    lastSuspectId: string | null,
+    /** Odpowiedź, z której encje mają pochodzić, i pytanie, z którego pochodzić NIE mogą. */
+    grounding: { answer: string; question: string }
   ) => {
     const newNodes: TestimonyNode[] = [];
     const newLinks: TestimonyLink[] = [];
     const existingIds = new Set(currentNodes.map((n) => n.id));
-    // Przyznania dotyczące węzłów, które już istnieją — wołający nadaje im rolę przyznania.
-    const admissionMarks: Array<{ id: string; quote?: string }> = [];
+    // Istniejące węzły, o których mówiący właśnie zeznał — wołający dopisuje go do `saidBy`.
+    const speakerMarks: string[] = [];
+    const evidenceIds = new Set(caseData.keyEvidence.map((e) => e.id));
 
     // Dedup: encje Parsera które są w rzeczywistości ofiarą lub podejrzanym → mapujemy na istniejący węzeł.
     const normalizedVictim = normalizeLabel(caseData.victim.fullName);
     const suspectAliases = new Map<string, string>();
+    const suspectAliasIds = new Set<string>(caseData.suspects.map((s) => s.id));
     for (const s of caseData.suspects) {
       suspectAliases.set(normalizeLabel(s.fullName), s.id);
       const parts = s.fullName.split(/\s+/);
@@ -354,8 +403,42 @@ export default function App() {
       if (parts.length > 0) suspectAliases.set(normalizeLabel(parts[0]), s.id);
     }
 
+    // Przyznania się — ZAWSZE własny węzeł mówiącego, jeden na zakres: CZYN i ELEMENT osobno.
+    // Doklejanie flagi do „podobnego" węzła stawiało gwiazdę na zwykłych faktach („Rozmowa z ojcem"),
+    // a jedno przyznanie na odpowiedź pozwalało zabraniu laptopa wyprzeć samo uderzenie.
+    if (lastSuspectId) {
+      for (const adm of response.admissions ?? []) {
+        const admissionId = `admission-${lastSuspectId}-${adm.scope}`;
+        if (existingIds.has(admissionId) || newNodes.some((n) => n.id === admissionId)) continue;
+        newNodes.push({
+          id: admissionId,
+          label: cap(adm.label),
+          type: 'event',
+          suspects: [lastSuspectId],
+          status: 'confirmed',
+          polarity: 'incriminating',
+          admission: true,
+          admissionScope: adm.scope,
+          quote: adm.quote,
+          saidBy: [lastSuspectId],
+        });
+        newLinks.push({ source: lastSuspectId, target: admissionId, type: 'relates' });
+        if (adm.relatedNodeId && existingIds.has(adm.relatedNodeId)) {
+          newLinks.push({ source: admissionId, target: adm.relatedNodeId, type: 'supports' });
+        }
+      }
+    }
+
     for (const entity of response.extractedEntities) {
       if (isWeakLabel(entity.label)) continue;
+      // Fakt trafia na kartę osoby tylko wtedy, gdy padł w JEJ odpowiedzi. Pytanie prokuratora
+      // cytuje dosłownie zeznania innych osób, a Parser dostaje je jako kontekst do rozwiązywania
+      // odniesień — bez tej bramki cudzy wątek stawał się węzłem przesłuchiwanego („Konflikt
+      // o przetarg", wątek jednego świadka, wylądował w grafie drugiego).
+      if (!isGroundedInAnswer(entity.label, grounding.answer, grounding.question)) {
+        console.warn(`[App] odrzucono encję bez pokrycia w odpowiedzi (treść z pytania): ${entity.label}`);
+        continue;
+      }
       const entityN = normalizeLabel(entity.label);
       // Redirect do istniejącej ofiary jeśli entity to jej imię/nazwisko.
       if (
@@ -380,7 +463,7 @@ export default function App() {
       }
       const nodeId = parsedNodeId(entity.label);
       if (existingIds.has(nodeId) || newNodes.some((n) => n.id === nodeId)) {
-        if (entity.admission) admissionMarks.push({ id: nodeId, quote: entity.admissionQuote });
+        speakerMarks.push(nodeId);
         // Węzeł już jest — dodajmy tylko krawędź od mówiącego, jeśli brak.
         if (lastSuspectId) {
           const linkExists =
@@ -394,12 +477,11 @@ export default function App() {
       }
       // Ten sam przedmiot opisany innymi słowami („Skradziony laptop ofiary" i „Zabranie laptopa
       // i gotówki"): Parser wskazał powiązany dowód, a etykiety mają wspólny rdzeń słowa → zamiast
-      // bliźniaka krawędź od mówiącego do węzła dowodu. Przyznań nigdy nie scalamy — muszą zostać
-      // widoczne jako osobny węzeł.
+      // bliźniaka krawędź od mówiącego do węzła dowodu. Przyznania obsłużono wyżej — mają własny węzeł.
       const relatedEvidence = entity.relatedNodeId
         ? currentNodes.find((n) => n.id === entity.relatedNodeId && caseData.keyEvidence.some((e) => e.id === n.id))
         : undefined;
-      if (!entity.admission && relatedEvidence && sharesStem(relatedEvidence.label, entity.label)) {
+      if (relatedEvidence && sharesStem(relatedEvidence.label, entity.label)) {
         if (lastSuspectId && !newLinks.some((l) => l.source === lastSuspectId && l.target === relatedEvidence.id)) {
           newLinks.push({ source: lastSuspectId, target: relatedEvidence.id, type: 'relates' });
         }
@@ -407,11 +489,14 @@ export default function App() {
       }
       // Dedup semantyczny: encja podobna do już istniejącego węzła (parsed/dowód/sprzeczność)
       // → nie tworzymy bliźniaka, tylko krawędź od mówiącego do istniejącego.
+      // Ten sam fakt opisany innymi słowami („Ewa opuszcza biuro" i „Opuszczenie biura") — przy
+      // rdzeniu 5-literowym „biuro"/„biura" się rozjeżdżały, więc powstawały dwa węzły.
+      const sameFact = (a: string, b: string) => isSimilarLabel(a, b) || sharedTokenCount(a, b, 4) >= 2;
       const similarExisting =
-        currentNodes.find((n) => n.id !== 'victim' && isSimilarLabel(n.label, entity.label)) ??
-        newNodes.find((n) => isSimilarLabel(n.label, entity.label));
+        currentNodes.find((n) => n.id !== 'victim' && sameFact(n.label, entity.label)) ??
+        newNodes.find((n) => sameFact(n.label, entity.label));
       if (similarExisting) {
-        if (entity.admission) admissionMarks.push({ id: similarExisting.id, quote: entity.admissionQuote });
+        speakerMarks.push(similarExisting.id);
         if (lastSuspectId && lastSuspectId !== similarExisting.id) {
           const linkExists = newLinks.some(
             (l) => l.source === lastSuspectId && l.target === similarExisting.id
@@ -422,11 +507,16 @@ export default function App() {
         }
         continue;
       }
-      const subjectIds =
-        (entity as { subjectSuspectIds?: string[] }).subjectSuspectIds &&
-        (entity as { subjectSuspectIds?: string[] }).subjectSuspectIds!.length > 0
-          ? (entity as { subjectSuspectIds: string[] }).subjectSuspectIds
-          : entity.suspectIds;
+      const declaredSubjects = (entity as { subjectSuspectIds?: string[] }).subjectSuspectIds;
+      // Id od modelu przepuszczone przez rozpoznanie tolerancyjne: „S9" z innej sprawy albo śmieć
+      // nie może postawić węzła na karcie osoby, której w tej sprawie nie ma. Gdy nie zostaje nic —
+      // podmiotem jest mówiący.
+      const resolvedSubjects = resolveSuspectRefs(
+        declaredSubjects && declaredSubjects.length > 0 ? declaredSubjects : entity.suspectIds,
+        caseData.suspects
+      );
+      const subjectIds: string[] =
+        resolvedSubjects.length > 0 ? resolvedSubjects : lastSuspectId ? [lastSuspectId] : [];
       newNodes.push({
         id: nodeId,
         label: cap(entity.label),
@@ -434,18 +524,12 @@ export default function App() {
         suspects: subjectIds,
         // Fakt oczyszczający (potwierdzone alibi) jest ustalony, nie „niezweryfikowany" —
         // bez tego graf nie umiał odróżnić dowodu na korzyść od zwykłej wzmianki.
-        status: entity.admission
-          ? 'confirmed'
-          : entity.isContradiction
-            ? 'contradiction'
-            : entity.polarity === 'exculpatory'
-              ? 'confirmed'
-              : 'unverified',
+        status: entity.isContradiction ? 'contradiction' : entity.polarity === 'exculpatory' ? 'confirmed' : 'unverified',
         polarity: entity.polarity ?? 'neutral',
-        // Przyznanie się — osobna rola w grafie, z dosłownym cytatem w dymku.
-        ...(entity.admission ? { admission: true, quote: entity.admissionQuote } : {}),
         // Kto wszedł w sprzeczność — licznik osoby liczy po tym polu, nie po `suspects`.
         ...(entity.isContradiction && lastSuspectId ? { outcomeBy: [lastSuspectId] } : {}),
+        // Kto to zeznał — dymek podpisuje źródło, gdy węzeł stoi na karcie innej osoby.
+        ...(lastSuspectId ? { saidBy: [lastSuspectId] } : {}),
       });
       if (lastSuspectId) {
         newLinks.push({ source: lastSuspectId, target: nodeId, type: 'relates' });
@@ -462,7 +546,9 @@ export default function App() {
       }
     }
 
-    return { newNodes, newLinks, admissionMarks };
+    // Dowody z akt i osoby nie są „zeznane" przez nikogo — podpis źródła dotyczy faktów z zeznań.
+    const markable = speakerMarks.filter((id) => !evidenceIds.has(id) && id !== 'victim' && !suspectAliasIds.has(id));
+    return { newNodes, newLinks, speakerMarks: markable };
   };
 
   /** Natychmiastowa post-processingowa ekstrakcja z tekstu zeznania (regex, bez LLM).
@@ -779,25 +865,40 @@ export default function App() {
       }
 
       const withSkeleton = [...currentNodes, ...additions];
-      const { newNodes, newLinks, admissionMarks } = applyLLMEntities(response, withSkeleton, lastSuspectId);
+      // Pytanie, na które właśnie odpowiedziano — nowe nie jest jeszcze w messagesRef. Służy do
+      // odróżnienia faktu z zeznania od treści przepisanej z samego pytania prokuratora.
+      const askedQuestion =
+        messagesRef.current.filter((m) => m.sender === 'prosecutor' && !m.isAdmonition).slice(-1)[0]?.text ?? '';
+      const { newNodes, newLinks, speakerMarks } = applyLLMEntities(response, withSkeleton, lastSuspectId, {
+        answer: lastAnswer?.text ?? '',
+        question: askedQuestion,
+      });
 
       if (linkAdditions.length > 0 || newLinks.length > 0) {
         setLinks((prev) => [...prev, ...linkAdditions, ...newLinks]);
       }
       const merged = [...withSkeleton, ...newNodes];
-      if (admissionMarks.length === 0) return merged;
-      // Przyznanie dotyczące faktu, który już był w grafie — węzeł dostaje rolę przyznania,
-      // zamiast zostać zwykłą szarą encją.
-      return merged.map((n) => {
-        const mark = admissionMarks.find((m) => m.id === n.id);
-        return mark ? { ...n, admission: true, quote: n.quote ?? mark.quote, polarity: 'incriminating' as const } : n;
-      });
+      if (speakerMarks.length === 0 || !lastSuspectId) return merged;
+      // Fakt, który już był w grafie, a teraz zeznał o nim kolejny świadek — dopisujemy źródło.
+      return merged.map((n) =>
+        speakerMarks.includes(n.id) && !(n.saidBy ?? []).includes(lastSuspectId)
+          ? { ...n, saidBy: [...(n.saidBy ?? []), lastSuspectId] }
+          : n
+      );
     });
 
-    // Przyznania się z tej odpowiedzi — do werdyktu wprost, z cytatem potwierdzonym przez Parser.
+    // Przyznania się i powody z tej odpowiedzi — do werdyktu wprost, z cytatem potwierdzonym przez
+    // Parser. Ta sama wypowiedź w wersji uciętej i pełnej to jeden wpis (zostaje pełniejsza).
     if (lastSuspectId) {
-      for (const e of response.extractedEntities) {
-        if (e.admission && e.admissionQuote) admissionsRef.current.push({ suspectId: lastSuspectId, quote: e.admissionQuote });
+      const speaker = lastSuspectId;
+      for (const adm of response.admissions ?? []) {
+        const i = admissionsRef.current.findIndex((a) => a.suspectId === speaker && sameQuote(a.quote, adm.quote));
+        if (i < 0) admissionsRef.current.push({ suspectId: speaker, quote: adm.quote, scope: adm.scope });
+        else if (adm.quote.length > admissionsRef.current[i].quote.length) admissionsRef.current[i] = { suspectId: speaker, quote: adm.quote, scope: adm.scope };
+      }
+      const motive = response.motive?.quote;
+      if (motive && !motivesRef.current.some((m) => m.suspectId === speaker && sameQuote(m.quote, motive))) {
+        motivesRef.current.push({ suspectId: speaker, quote: motive });
       }
     }
 
@@ -806,6 +907,103 @@ export default function App() {
     const answeredCitedId = messagesRef.current
       .filter((m) => m.sender === 'prosecutor' && !m.isAdmonition)
       .slice(-1)[0]?.citedEvidenceId;
+
+    // Odwołanie własnej wcześniejszej wersji („tak, wysłałem ten e-mail" po okazaniu dowodu).
+    // To kłamstwo tej osoby — także w sprawie ubocznej — więc: (1) trafia do werdyktu jako materiał
+    // do detectedLies, (2) okazany dowód i węzeł z odwołanym twierdzeniem stają się w grafie
+    // sprzecznością tej osoby. Wcześniej ten wzorzec liczył się wyłącznie u oskarżonego.
+    // Sygnał bierzemy od Parsera, a gdy go nie zwrócił — z samego układu przesłuchania: wcześniejsze
+    // zaprzeczenie o tym samym przedmiocie, okazany dowód i potwierdzenie w odpowiedzi. Bez tej
+    // drugiej, deterministycznej ścieżki kłamstwa liczyły się w praktyce tylko osobie oskarżonej.
+    const citedEvidence = answeredCitedId ? caseData.keyEvidence.find((e) => e.id === answeredCitedId) : undefined;
+    const ownLastAnswer = lastSuspectId
+      ? messagesRef.current.filter((m) => m.sender === 'suspect' && m.suspectId === lastSuspectId).slice(-1)[0]?.text ?? ''
+      : '';
+    // Dowód, który po tej odpowiedzi POTWIERDZA wersję świadka (alibi), niczego nie obala. Bez tego
+    // warunku dorzucenie plakietki z kongresu wyglądało jak odwołanie wcześniejszej wersji i osoba
+    // z żelaznym alibi dostawała kłamstwo.
+    const citedClears =
+      !!answeredCitedId &&
+      response.extractedEntities.some((e) => e.relatedNodeId === answeredCitedId && e.polarity === 'exculpatory');
+    const retractionSignal = ((): { quote: string; earlierClaim?: string } | undefined => {
+      if (citedClears) return undefined;
+      if (response.retraction) return response.retraction;
+      if (!lastSuspectId || !citedEvidence || !ownLastAnswer) return undefined;
+      const input = {
+        messages: messagesRef.current,
+        suspectId: lastSuspectId,
+        answer: ownLastAnswer,
+        evidenceText: `${citedEvidence.label} ${citedEvidence.description}`,
+      };
+      const admitted = detectDenialThenAdmission(input);
+      if (admitted) return admitted;
+      // Twierdzenie obalone samym dowodem — osoba nie musi się przyznać, żeby jej wcześniejsze
+      // zaprzeczenie upadło. Bez tego prawdziwe kłamstwo zostawało niepoliczone, gdy świadek
+      // po okazaniu dowodu dalej tłumaczył.
+      const denied = detectDeniedByEvidence(input);
+      if (denied) return { quote: '', earlierClaim: denied.earlierClaim };
+      // Zaprzeczenie wypowiedziane DOPIERO w reakcji na okazany dowód. Obie reguły wyżej pomijają
+      // bieżącą odpowiedź, więc świadek, któremu okazano e-mail i który dopiero wtedy powiedział
+      // „nie pisałem", nie był dla silnika kłamcą: węzeł dowodu zostawał szarym kółkiem, a licznik
+      // kłamstw zerem — łapał to wyłącznie model, a gdy milczał, kłamstwo przepadało.
+      const denies = detectDenialOfEvidence({ answer: ownLastAnswer, evidenceText: input.evidenceText });
+      return denies ? { quote: '', earlierClaim: denies.claim } : undefined;
+    })();
+    if (retractionSignal && lastSuspectId) {
+      const speaker = lastSuspectId;
+      const cited = citedEvidence;
+      const lastQuestionText = messagesRef.current.filter((m) => m.sender === 'prosecutor' && !m.isAdmonition).slice(-1)[0]?.text ?? '';
+      const earlierClaim =
+        retractionSignal.earlierClaim?.trim() ||
+        findEarlierClaim(messagesRef.current, speaker, [cited?.label ?? '', cited?.description ?? '', lastQuestionText, retractionSignal.quote]) ||
+        undefined;
+      // Istotność bierze się z tego, CZEGO dotyczy obalony dowód: zaprzeczenie obecności na miejscu
+      // zdarzenia w oknie zgonu obciąża w zarzucie, zatajony romans czy kontakt handlowy — nie.
+      const retraction = {
+        suspectId: speaker,
+        quote: retractionSignal.quote,
+        earlierClaim,
+        evidenceId: cited?.id,
+        relevance: evidenceRelevance(cited, caseData),
+      };
+      // Wpis bez cytatu (twierdzenie obalone samym dowodem) rozpoznajemy po dowodzie i odwołanym
+      // twierdzeniu — porównanie cytatów nic by tu nie dało.
+      const alreadyNoted = retractionsRef.current.some(
+        (r) =>
+          r.suspectId === speaker &&
+          (retraction.quote ? sameQuote(r.quote, retraction.quote) : r.evidenceId === retraction.evidenceId && r.earlierClaim === earlierClaim)
+      );
+      if (!alreadyNoted) retractionsRef.current.push(retraction);
+      setNodes((prev) => {
+        const mark = (n: TestimonyNode): TestimonyNode => ({ ...n, refutesClaimOf: Array.from(new Set([...(n.refutesClaimOf ?? []), speaker])) });
+        const next = prev.map((n) => {
+          const isEvidence = !!cited && n.id === cited.id;
+          const isClaim = !!earlierClaim && !n.admission && (n.saidBy ?? []).includes(speaker) && statementsMatch(n.label, earlierClaim);
+          return isEvidence || isClaim ? mark(n) : n;
+        });
+        if (cited && !prev.some((n) => n.id === cited.id)) {
+          next.push({ id: cited.id, label: cited.label, type: cited.type, suspects: cited.suspectIds, status: 'unverified', refutesClaimOf: [speaker] });
+        }
+        return next;
+      });
+      if (cited) {
+        // Krawędź osoba → dowód ORAZ twierdzenie → dowód: para „Brak kontaktu ↔ E-mail" ma być
+        // w grafie widoczna jako sprzeczność, a nie jako dwa niepołączone, szare kółka.
+        const claimNode = earlierClaim
+          ? nodes.find((n) => !n.admission && (n.saidBy ?? []).includes(speaker) && statementsMatch(n.label, earlierClaim))
+          : undefined;
+        setLinks((prev) => {
+          const add: TestimonyLink[] = [];
+          if (!prev.some((l) => l.source === speaker && l.target === cited.id && l.type === 'contradicts')) {
+            add.push({ source: speaker, target: cited.id, type: 'contradicts' });
+          }
+          if (claimNode && !prev.some((l) => l.source === claimNode.id && l.target === cited.id && l.type === 'contradicts')) {
+            add.push({ source: claimNode.id, target: cited.id, type: 'contradicts' });
+          }
+          return add.length > 0 ? [...prev, ...add] : prev;
+        });
+      }
+    }
 
     // Wynik konfrontacji, gdy odpowiedź NIE była sprzecznością. Dowód, który potwierdza wersję
     // świadka (bilet, portier, materiały z konferencji), robi się zielony; przyznany fakt
@@ -902,7 +1100,9 @@ export default function App() {
           next.push({
             name,
             suspectId: lastSuspectId,
-            quote: lastAnswer?.text?.slice(0, 120) ?? name,
+            // Zdanie z nazwą miejsca, przycięte na granicy słowa — nie pierwsze 120 znaków
+            // wypowiedzi ucięte w pół wyrazu („…organizacją przyjęcia. O").
+            quote: lastAnswer?.text ? quoteAround(lastAnswer.text, name, 160) : name,
           });
         }
         return next;
@@ -950,7 +1150,6 @@ export default function App() {
 
     setActiveSuspectTarget(targetId);
     setActiveSuspectTab(targetId);
-    setQuestionCount((c) => c + 1);
 
     // Phase-independent: any prosecutor citation grows BOTH graph and timeline.
     // Węzeł grafu dla dowodu powstał już na początku tej funkcji (przed encjami) —
@@ -967,6 +1166,8 @@ export default function App() {
               label: cited.label,
               color: suspectColor(cited.suspectIds, caseData),
               description: cited.description,
+              // Godzina z akt, nie twierdzenie świadka — chronologia podpisuje ją jako „akta".
+              source: 'evidence',
             })
           );
         }
@@ -1032,7 +1233,10 @@ export default function App() {
           messagesRef.current,
           lastAnswer,
           caseData,
-          setAgentStep
+          setAgentStep,
+          // Przyznania sesji — maszyna stanów musi wiedzieć, kto przyznał się tylko do elementu
+          // pobocznego i wciąż nie został zapytany o sam przebieg zdarzenia.
+          admissionsRef.current
         );
         setIsLLMThinking(false);
         setAgentStep(null);
@@ -1051,6 +1255,8 @@ export default function App() {
             try {
               reasoning = await generateVerdictReasoning(messagesRef.current, getCrossWitnessCache(), caseData, {
                 admissions: admissionsRef.current,
+                motives: motivesRef.current,
+                retractions: retractionsRef.current,
               });
             } catch (e) {
               console.warn('[App] VerdictReasoner failed:', e);
@@ -1156,9 +1362,30 @@ export default function App() {
   // Punkty w pełni opowiedziane przez pasmo tego samego świadka znikają z osi (filtr w renderze,
   // więc pasmo dodane PÓŹNIEJ niż punkt też go tłumi).
   const visibleTimelineEvents = useMemo(
-    () => timelineDisplayEvents.filter((ev) => !isCoveredByRange(ev, timelineRanges)),
-    [timelineDisplayEvents, timelineRanges]
+    () => {
+      // Nazwy miejsc sprawy — punkt nazwany jak miejsce w paśmie tej samej osoby to ten sam pobyt.
+      const placeNames = [...Object.keys(caseData.knownLocations ?? {}), ...locationMentions.map((m) => m.name)];
+      return timelineDisplayEvents.filter((ev) => !isCoveredByRange(ev, timelineRanges, placeNames));
+    },
+    [timelineDisplayEvents, timelineRanges, locationMentions, caseData]
   );
+
+  // Twierdzenia świadków na osi czasu zestawione z tym, co ustalono o ich wiarygodności —
+  // chronologia nie może stawiać obalonego alibi obok faktu bez żadnego oznaczenia.
+  const timelineRefutations = useMemo(() => {
+    const inputs = { lies: verdictReasoning?.detectedLies ?? [], nodes, crossWitness: getCrossWitnessCache() };
+    const out: Record<string, Refutation> = {};
+    for (const r of timelineRanges) {
+      const description = [r.description, ...(r.aliases ?? [])].filter(Boolean).join(' ');
+      const found = refutation({ label: r.label, description, witnesses: rangeWitnesses(r) }, inputs);
+      if (found) out[r.id] = found;
+    }
+    for (const e of visibleTimelineEvents) {
+      const found = refutation({ label: e.label, description: e.description, witnesses: e.witnesses ?? [], source: e.source }, inputs);
+      if (found) out[e.id] = found;
+    }
+    return out;
+  }, [timelineRanges, visibleTimelineEvents, nodes, verdictReasoning]);
 
   // Hover na grafie LUB na pinie mapy → elementy osi czasu do podświetlenia (oba źródła dzielą
   // ten sam mechanizm — graf i mapa nigdy nie są widoczne naraz, więc nie kolidują). Korelacja:
@@ -1250,8 +1477,9 @@ export default function App() {
     setNodes([]);
     setLinks([]);
     admissionsRef.current = [];
+    motivesRef.current = [];
+    retractionsRef.current = [];
     setCurrentPhase('pouczenie');
-    setQuestionCount(0);
     setVerdict(null);
     setErrorMsg(null);
     setFocusedNodeId(null);
@@ -1278,6 +1506,33 @@ export default function App() {
   // i oba są funkcją transkryptu, a nie jednego globalnego `accusedId` — dzięki temu raport
   // mówi prawdę również wtedy, gdy prokurator nikogo nie wskazał.
   const coverage = useMemo(() => computeEvidenceCoverage(caseData, messages), [caseData, messages]);
+  // Graf i raport z jednego źródła: po werdykcie kolor dowodu wynika z reguły, a nie z oceny modelu
+  // w jednej turze. Czerwony — dowód obalił czyjeś twierdzenie (także wymieniony z nazwy w opisie
+  // kłamstwa); zielony — dowód okazany osobie oczyszczonej, który jej wersji nie obalił.
+  useEffect(() => {
+    if (!verdictReasoning) return;
+    setNodes((prev) => {
+      const marks = verdictNodeMarks({
+        caseData,
+        messages: messagesRef.current,
+        nodes: prev,
+        crossWitness: getCrossWitnessCache(),
+        reasoning: verdictReasoning,
+      });
+      setLinks((prevLinks) => withVerdictLinks(prevLinks, marks));
+      return applyVerdictNodeMarks(prev, marks, caseData);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [verdictReasoning]);
+
+  // Liczba pytań z tego samego źródła co karty osób. Wcześniej licznik rósł przy każdej wiadomości
+  // prokuratora — łącznie z napomnieniem i komunikatem zamykającym — i nagłówek nie zgadzał się
+  // z sumą kart („30 pytań", a na kartach 28).
+  const questionCount = useMemo(
+    () => suspects.reduce((total, s) => total + countProsecutorQuestionsTo(messages, s.id), 0),
+    [messages, suspects]
+  );
+
   const assessments = useMemo(
     () =>
       assessSuspects({
@@ -1332,13 +1587,25 @@ export default function App() {
         id: r.id,
         time: `${r.startTime}–${r.endTime}`,
         sort: order(r.startTime),
-        label: r.label,
+        label: (r.aliases ?? []).length > 0 ? `${r.label} (także: ${r.aliases!.join(', ')})` : r.label,
         who: known(rangeWitnesses(r)),
+        source: 'testimony' as 'testimony' | 'evidence',
+        refutation: timelineRefutations[r.id] ?? null,
+        selfTimesDiffer: !!r.selfTimesDiffer,
       })),
-      ...visibleTimelineEvents.map((e) => ({ id: e.id, time: e.time, sort: order(e.time), label: e.label, who: known(e.witnesses ?? []) })),
+      ...visibleTimelineEvents.map((e) => ({
+        id: e.id,
+        time: e.time,
+        sort: order(e.time),
+        label: e.label,
+        who: known(e.witnesses ?? []),
+        source: (e.source === 'evidence' ? 'evidence' : 'testimony') as 'testimony' | 'evidence',
+        refutation: timelineRefutations[e.id] ?? null,
+        selfTimesDiffer: false,
+      })),
     ];
     return rows.sort((a, b) => a.sort - b.sort);
-  }, [timelineRanges, visibleTimelineEvents, caseData]);
+  }, [timelineRanges, visibleTimelineEvents, caseData, timelineRefutations]);
 
   // ─── SPLASH SCREEN ──────────────────────────────────────────────────────────
   if (step === 'splash') {
@@ -1782,9 +2049,66 @@ export default function App() {
             {/* `isolate` zamyka wewnętrzne z-indexy (przełączniki, warstwy Leaflet) w tym panelu —
                 bez tego przebijały się ponad okna raportu i przecinały karty podejrzanych. */}
             <div className="col-span-8 relative isolate overflow-hidden border-r border-slate-800 bg-slate-950/20 min-w-0">
-              {/* Bez nagłówka — graf/mapa dostaje pełną wysokość panelu, przełącznik jako overlay. */}
-              <div className="absolute inset-0 p-3">
-                <div className="w-full h-full relative bg-slate-900/40 rounded-xl overflow-hidden border border-slate-800">
+              {/* Stały pasek nagłówka z przełącznikami NAD obszarem grafu/mapy. Jako nakładka w rogu
+                  grafu przełączniki zasłaniały legendę (graf) albo listę miejsc (mapa) — w każdym
+                  rogu coś już stało, więc jedynym miejscem, które nie koliduje, jest poza obszarem. */}
+              <div className="absolute inset-0 p-3 flex flex-col gap-2">
+                <div className="shrink-0 flex flex-wrap items-center gap-2">
+                  <div className="flex items-center bg-slate-950/90 rounded-lg border border-slate-700 overflow-hidden">
+                    <span className="pl-3 pr-1 text-[8px] font-bold text-slate-500 uppercase tracking-widest select-none">
+                      Widok
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('graph')}
+                      className={cn(
+                        'px-3 py-1 text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
+                        activeView === 'graph' ? 'bg-cyan-500 text-white' : 'text-slate-400 hover:text-slate-200'
+                      )}
+                    >
+                      <Network className="w-3.5 h-3.5" /> Graf
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('map')}
+                      className={cn(
+                        'px-3 py-1 text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
+                        activeView === 'map' ? 'bg-cyan-500 text-white' : 'text-slate-400 hover:text-slate-200'
+                      )}
+                    >
+                      <MapIcon className="w-3.5 h-3.5" /> Mapa
+                    </button>
+                  </div>
+                  {/* Zakres grafu — karta jednego świadka albo cały materiał sprawy. */}
+                  {activeView === 'graph' && (
+                    <div className="flex items-center bg-slate-950/90 rounded-lg border border-slate-700 overflow-hidden">
+                      <span className="pl-3 pr-1 text-[8px] font-bold text-slate-500 uppercase tracking-widest select-none">
+                        Zakres
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setGraphScope('suspect')}
+                        className={cn(
+                          'px-3 py-1 text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
+                          graphScope === 'suspect' ? 'bg-cyan-500 text-white' : 'text-slate-400 hover:text-slate-200'
+                        )}
+                      >
+                        <User className="w-3.5 h-3.5" /> Karta świadka
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGraphScope('all')}
+                        className={cn(
+                          'px-3 py-1 text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
+                          graphScope === 'all' ? 'bg-cyan-500 text-white' : 'text-slate-400 hover:text-slate-200'
+                        )}
+                      >
+                        <UsersIcon className="w-3.5 h-3.5" /> Wszyscy
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div className="flex-1 min-h-0 w-full relative bg-slate-900/40 rounded-xl overflow-hidden border border-slate-800">
                   {activeView === 'graph' ? (() => {
                     // Tryb „Wszyscy" pokazuje cały materiał naraz — bez niego jedyne, czego
                     // NIE dało się zobaczyć, to powiązania MIĘDZY świadkami, czyli dokładnie to,
@@ -1843,62 +2167,6 @@ export default function App() {
                       onMarkerHover={setHoveredMapMarker}
                     />
                   )}
-                  {/* Przełączniki widoku i zakresu — JEDNA grupa w prawym dolnym rogu. Wcześniej
-                      „Zakres" stał w lewym dolnym rogu, dokładnie na legendzie grafu. */}
-                  <div className="absolute bottom-3 right-3 z-[1000] flex items-center bg-slate-950/90 rounded-lg border border-slate-600 ring-1 ring-cyan-500/10 overflow-hidden shadow-lg">
-                    <span className="pl-3 pr-1 text-[8px] font-bold text-slate-500 uppercase tracking-widest select-none">
-                      Widok
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setActiveView('graph')}
-                      className={cn(
-                        'px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
-                        activeView === 'graph' ? 'bg-cyan-500 text-white' : 'text-slate-400 hover:text-slate-200'
-                      )}
-                    >
-                      <Network className="w-3.5 h-3.5" /> Graf
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveView('map')}
-                      className={cn(
-                        'px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
-                        activeView === 'map' ? 'bg-cyan-500 text-white' : 'text-slate-400 hover:text-slate-200'
-                      )}
-                    >
-                      <MapIcon className="w-3.5 h-3.5" /> Mapa
-                    </button>
-                    {/* Zakres grafu — karta jednego świadka albo cały materiał sprawy. */}
-                    {activeView === 'graph' && (
-                      <>
-                        <span className="w-px self-stretch bg-slate-700 mx-1" />
-                        <span className="pl-2 pr-1 text-[8px] font-bold text-slate-500 uppercase tracking-widest select-none">
-                          Zakres
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setGraphScope('suspect')}
-                          className={cn(
-                            'px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
-                            graphScope === 'suspect' ? 'bg-cyan-500 text-white' : 'text-slate-400 hover:text-slate-200'
-                          )}
-                        >
-                          <User className="w-3.5 h-3.5" /> Karta świadka
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setGraphScope('all')}
-                          className={cn(
-                            'px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
-                            graphScope === 'all' ? 'bg-cyan-500 text-white' : 'text-slate-400 hover:text-slate-200'
-                          )}
-                        >
-                          <UsersIcon className="w-3.5 h-3.5" /> Wszyscy
-                        </button>
-                      </>
-                    )}
-                  </div>
                 </div>
               </div>
             </div>
@@ -1918,7 +2186,7 @@ export default function App() {
                       className={cn(
                         'px-3 py-2 rounded-lg text-[9px] font-bold uppercase transition-all flex items-center gap-2 whitespace-nowrap border relative',
                         activeSuspectTab === s.id
-                          ? 'bg-cyan-500 border-cyan-400 text-white shadow-[0_0_15px_rgba(6,182,212,0.3)]'
+                          ? suspectActiveTab(s.color)
                           : 'text-slate-500 border-transparent hover:text-slate-400 hover:bg-slate-800/50'
                       )}
                     >
@@ -2060,12 +2328,24 @@ export default function App() {
                             {isProsecutor && textParts
                               ? textParts.map((part, i) => {
                                   if (quoteRegex.test(part)) {
+                                    const quoted = part.slice(1, -1);
+                                    // Czyje to słowa — cytat z zeznań innej osoby pod zakładką
+                                    // przesłuchiwanego bez podpisu czytał się jak JEGO wypowiedź.
+                                    const sourceId = messages.find(
+                                      (x) => x.sender === 'suspect' && quoteAppearsInText(quoted, x.text)
+                                    )?.suspectId;
+                                    const source = caseData.suspects.find((s) => s.id === sourceId);
                                     return (
                                       <blockquote
                                         key={i}
                                         className="border-l-2 border-amber-500/50 bg-amber-500/10 px-2 py-1 my-1 text-amber-100 italic block"
                                       >
-                                        {part.slice(1, -1)}
+                                        {source && (
+                                          <span className="block not-italic text-[9px] font-mono uppercase tracking-widest text-amber-400/80 mb-0.5">
+                                            {source.id === m.suspectId ? 'Z zeznań tej osoby' : `Z zeznań: ${source.fullName}`}
+                                          </span>
+                                        )}
+                                        {quoted}
                                       </blockquote>
                                     );
                                   }
@@ -2177,6 +2457,7 @@ export default function App() {
               ranges={timelineRanges}
               config={caseData.timelineConfig}
               suspectNames={suspectNames}
+              refutations={timelineRefutations}
               highlightActive={!!hoveredGraphNodeId || !!hoveredMapMarker}
               highlightedEventIds={highlightedEventIds}
               highlightedRangeIds={highlightedRangeIds}
@@ -2415,6 +2696,14 @@ export default function App() {
                             </span>
                           </div>
 
+                          {/* Różnica pytań i odpowiedzi ma powód — ostatnie pytanie padło przed
+                              zamknięciem przesłuchania. Bez tego zdania licznik „9 / 8" wygląda na błąd. */}
+                          {a.questionsAsked > a.answersGiven && (
+                            <p className="text-[10px] text-slate-500 leading-snug mb-3">
+                              Ostatnie pytanie pozostało bez odpowiedzi — przesłuchanie zamknięto wcześniej.
+                            </p>
+                          )}
+
                           {/* Kłamstwa i odpowiedzi wymijające KAŻDEJ osoby, także z zerem — ten sam
                               wzorzec zaprzeczenia u osoby oczyszczonej nie może znikać z raportu. */}
                           <p className="text-[9px] font-mono uppercase tracking-widest text-slate-500 mb-3">
@@ -2499,7 +2788,7 @@ export default function App() {
                       })}
                       {coverage.sceneEvidence.length > 0 && (
                         <p className="text-[9px] font-mono text-slate-600 uppercase tracking-widest pt-1">
-                          Poza konfrontacją (miejsce ujawnienia ofiary):{' '}
+                          Dowody nieprzeznaczone do konfrontacji (miejsce znalezienia ciała):{' '}
                           {coverage.sceneEvidence.length}
                         </p>
                       )}
@@ -2563,12 +2852,43 @@ export default function App() {
                               className="flex gap-4 items-start pl-4 py-2 hover:bg-slate-800/30 border-b border-slate-800/30"
                             >
                               <span className="text-[10px] font-mono text-cyan-500 shrink-0 w-24">{row.time}</span>
-                              <p className="text-[11px] leading-tight text-slate-300">
-                                {row.label}
-                                {row.who.length > 0 && (
-                                  <span className="text-slate-500"> — {row.who.map(suspectName).join(', ')}</span>
+                              <div className="text-[11px] leading-tight">
+                                <p>
+                                  <span
+                                    className={cn(
+                                      row.refutation?.kind === 'refuted'
+                                        ? 'text-slate-500 line-through decoration-rose-500/70'
+                                        : 'text-slate-300'
+                                    )}
+                                  >
+                                    {row.label}
+                                  </span>
+                                  {/* Źródło wpisu: akta (godzina dowodu) albo czyje to zeznanie. */}
+                                  {row.source === 'evidence' ? (
+                                    <span className="text-slate-500"> — akta sprawy</span>
+                                  ) : (
+                                    row.who.length > 0 && (
+                                      <span className="text-slate-500"> — zeznanie: {row.who.map(suspectName).join(', ')}</span>
+                                    )
+                                  )}
+                                </p>
+                                {row.refutation && (
+                                  <p
+                                    className={cn(
+                                      'text-[10px] mt-0.5',
+                                      row.refutation.kind === 'refuted' ? 'text-rose-400' : 'text-amber-400'
+                                    )}
+                                  >
+                                    ⚠ {row.refutation.kind === 'refuted' ? 'Twierdzenie obalone' : 'Twierdzenie sporne'} —{' '}
+                                    {row.refutation.reason}
+                                  </p>
                                 )}
-                              </p>
+                                {row.selfTimesDiffer && (
+                                  <p className="text-[10px] mt-0.5 text-amber-400">
+                                    ⚠ Ta sama osoba podała różne godziny tego pobytu.
+                                  </p>
+                                )}
+                              </div>
                             </div>
                           ))
                         )}

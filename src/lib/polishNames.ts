@@ -79,18 +79,68 @@ function femaleSurname(word: string): string | null {
   return null;
 }
 
-/** Dopełniacz pełnego imienia i nazwiska albo `null`, gdy którakolwiek część jest niepewna. */
-export function genitiveOf(fullName: string, gender: Gender): string | null {
+/** Imiona męskie zakończone na -a — wyjątki od reguły „imię na -a to imię żeńskie". */
+const MALE_NAMES_IN_A = new Set([
+  'kuba', 'barnaba', 'kosma', 'bonawentura', 'jarema', 'dyzma', 'zawisza', 'żegota', 'sasza', 'sasha',
+  'misza', 'grisza', 'nikita', 'ilja', 'luka', 'luca', 'andrea', 'nicola', 'joshua', 'dima', 'kostia',
+]);
+
+export interface GenderSignal {
+  gender: Gender;
+  /** `strong` — polska forma przesądza (nazwisko przymiotnikowe, imię żeńskie na -a);
+   *  `weak` — tylko domysł (imię na spółgłoskę bywa też żeńskie: Noemi, Miriam, Ingrid). */
+  strength: 'strong' | 'weak';
+}
+
+/** Co o płci mówi sama forma imienia i nazwiska. Nazwisko przymiotnikowe rozstrzyga pierwsze
+ *  („Nowicka" to zawsze kobieta, „Nowicki" — mężczyzna), potem końcówka imienia. */
+export function genderSignal(fullName: string): GenderSignal | null {
+  const tokens = (fullName ?? '').trim().split(/\s+/).filter(Boolean);
+  while (tokens.length > 1 && TITLE.test(tokens[0])) tokens.shift();
+  if (tokens.length === 0) return null;
+  if (tokens.length >= 2) {
+    for (const part of tokens[tokens.length - 1].toLowerCase().split('-')) {
+      if (/(?:ski|cki|dzki)$/.test(part)) return { gender: 'M', strength: 'strong' };
+      if (/(?:ska|cka|dzka)$/.test(part)) return { gender: 'F', strength: 'strong' };
+    }
+  }
+  if (!LETTERS.test(tokens[0])) return null;
+  const first = tokens[0].toLowerCase();
+  if (first.endsWith('a')) {
+    return MALE_NAMES_IN_A.has(first) ? { gender: 'M', strength: 'weak' } : { gender: 'F', strength: 'strong' };
+  }
+  return { gender: 'M', strength: 'weak' };
+}
+
+/** Podpowiedź płci dla formularza — `null`, gdy z imienia i nazwiska nic nie wynika. */
+export function suggestGender(fullName: string): Gender | null {
+  return genderSignal(fullName)?.gender ?? null;
+}
+
+/** Czy zapisana płeć przeczy polskiej formie imienia lub nazwiska. Dawny formularz po cichu
+ *  wstawiał „mężczyzna", więc „Ewa Nowicka" potrafiła trafić do sprawy jako mężczyzna — i raport
+ *  pisał „Wobec Ewy Nowicki", a symulacja odpowiadała jej głosem w rodzaju męskim. */
+export function genderConflict(fullName: string, gender: string | undefined): boolean {
+  const signal = genderSignal(fullName);
+  return !!signal && signal.strength === 'strong' && signal.gender !== gender;
+}
+
+type WordDecliner = (word: string) => string | null;
+
+/** Odmiana pełnego imienia i nazwiska regułami dla części; `null`, gdy którakolwiek część jest
+ *  niepewna albo płeć przeczy formie nazwiska (hybryda „Ewy Nowicki" jest gorsza niż brak odmiany). */
+function declineFullName(fullName: string, gender: Gender, first: WordDecliner, surnamePart: WordDecliner): string | null {
   const tokens = (fullName ?? '').trim().split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return null;
+  if (genderConflict(fullName, gender)) return null;
   const titles: string[] = [];
   while (tokens.length > 1 && TITLE.test(tokens[0])) titles.push(tokens.shift() as string);
 
   const surname = tokens.pop() as string;
   const firstNames: string[] = [];
-  for (const first of tokens) {
-    if (!LETTERS.test(first)) return null;
-    const declined = gender === 'F' ? femaleFirstName(first) : maleFirstName(first);
+  for (const name of tokens) {
+    if (!LETTERS.test(name)) return null;
+    const declined = first(name);
     if (!declined) return null;
     firstNames.push(declined);
   }
@@ -99,9 +149,48 @@ export function genitiveOf(fullName: string, gender: Gender): string | null {
   const parts: string[] = [];
   for (const part of surname.split('-')) {
     if (!LETTERS.test(part)) return null;
-    const declined = gender === 'F' ? femaleSurname(part) : maleSurname(part);
+    const declined = surnamePart(part);
     if (!declined) return null;
     parts.push(declined);
   }
   return [...titles, ...firstNames, parts.join('-')].join(' ');
+}
+
+/** Dopełniacz pełnego imienia i nazwiska albo `null`, gdy którakolwiek część jest niepewna. */
+export function genitiveOf(fullName: string, gender: Gender): string | null {
+  return gender === 'F'
+    ? declineFullName(fullName, gender, femaleFirstName, femaleSurname)
+    : declineFullName(fullName, gender, maleFirstName, maleSurname);
+}
+
+/** Rzeczownik na -a w bierniku: Ewa → Ewę, Alicja → Alicję, Kasia → Kasię, Kuba → Kubę, Duda → Dudę. */
+function accusativeNounA(word: string): string {
+  return `${word.slice(0, -1)}ę`;
+}
+
+/** Biernik męski: rzeczowniki na -a jak żeńskie (Kubę, Dudę), reszta męskoosobowa = dopełniacz
+ *  (Kamila Grabowskiego, Marka Nowaka). */
+function maleAccusativeFirst(word: string): string | null {
+  return word.toLowerCase().endsWith('a') ? accusativeNounA(word) : maleFirstName(word);
+}
+function maleAccusativeSurname(word: string): string | null {
+  return word.toLowerCase().endsWith('a') ? accusativeNounA(word) : maleSurname(word);
+}
+function femaleAccusativeFirst(word: string): string | null {
+  return word.toLowerCase().endsWith('a') ? accusativeNounA(word) : null;
+}
+function femaleAccusativeSurname(word: string): string | null {
+  const low = word.toLowerCase();
+  if (/(?:ska|cka|dzka)$/.test(low)) return `${word.slice(0, -1)}ą`; // Nowicka → Nowicką
+  if (low.endsWith('a')) return accusativeNounA(word); // Duda → Dudę
+  if (/[bcćdfghjklłmnńprsśtwzźż]$/.test(low)) return word; // Ewa Nowak → Ewę Nowak
+  return null;
+}
+
+/** Biernik pełnego imienia i nazwiska („widziała Kamila Grabowskiego", „oskarża Ewę Nowicką")
+ *  albo `null`, gdy którakolwiek część jest niepewna. */
+export function accusativeOf(fullName: string, gender: Gender): string | null {
+  return gender === 'F'
+    ? declineFullName(fullName, gender, femaleAccusativeFirst, femaleAccusativeSurname)
+    : declineFullName(fullName, gender, maleAccusativeFirst, maleAccusativeSurname);
 }

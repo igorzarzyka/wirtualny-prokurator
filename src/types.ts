@@ -4,14 +4,24 @@ export type SuspectId = 'S1' | 'S2' | 'S3' | 'S4';
  *  potwierdzone alibi jest jednocześnie `confirmed` i `exculpatory`. */
 export type NodePolarity = 'incriminating' | 'exculpatory' | 'neutral';
 
-/** Rola dowodu w sprawie. `scene` = miejsce/okoliczności ujawnienia ofiary: kontekst sprawy,
+/** Rola dowodu w sprawie. `scene` = miejsce/okoliczności znalezienia ciała: kontekst sprawy,
  *  a NIE materiał do konfrontacji. Brak pola znaczy `exhibit`. Deklarowane przez autora
  *  w formularzu — nigdy zgadywane z treści etykiety. */
 export type EvidenceKind = 'exhibit' | 'scene';
 
 /** Na czym skupia się pytanie prokuratora. Deterministyczny tracker wątku — tak samo jak
  *  `citedEvidenceId`, nigdy przez dopasowywanie tekstu. */
-export type FocusKind = 'evidence' | 'cross_witness' | 'missing_fact' | 'motive' | 'vague_detail' | 'evasive';
+export type FocusKind =
+  | 'evidence'
+  | 'cross_witness'
+  | 'missing_fact'
+  | 'motive'
+  | 'vague_detail'
+  | 'evasive'
+  /** Osoba przyznała się do elementu pobocznego (zabranie rzeczy, zacieranie śladów), ale nikt
+   *  nie zapytał jej o sam przebieg zdarzenia — bez tego pytania przepada i motyw, i materiał
+   *  do kwalifikacji czynu. */
+  | 'admission_gap';
 
 /** Wspomnienie lokalizacji przez świadka — używane na mapie do kolorów markerów i cytatów w popupie. */
 export interface LocationMention {
@@ -46,8 +56,33 @@ export interface Message {
   isEvasive?: boolean;
 }
 
+/** Zakres przyznania: `act` — sam czyn (atak na ofiarę), `element` — jego element poboczny
+ *  (zacieranie śladów, zabranie rzeczy, obecność na miejscu). Przyznanie do czynu jest
+ *  najmocniejszym materiałem sprawy i zawsze ma pierwszeństwo. */
+export type AdmissionScope = 'act' | 'element';
+
+export interface AdmissionFinding {
+  /** Dosłowny cytat, sprawdzony w odpowiedzi. */
+  quote: string;
+  scope: AdmissionScope;
+  /** Fraza nominalna do węzła grafu („Uderzenie ofiary statuetką"). */
+  label: string;
+  relatedNodeId?: string;
+}
+
+/** Osoba sama przyznaje fakt, któremu wcześniej zaprzeczała — jej wcześniejsza wersja była nieprawdziwa. */
+export interface RetractionFinding {
+  quote: string;
+  earlierClaim?: string;
+}
+
 export interface ParseResult {
   extractedEntities: LLMResponse['extractedEntities'];
+  /** Najwyżej jedno przyznanie każdego zakresu: najpierw czyn, potem element. */
+  admissions?: AdmissionFinding[];
+  /** Powód konfliktu z ofiarą albo czynu — w słowach samej osoby. */
+  motive?: { quote: string };
+  retraction?: RetractionFinding;
   extractedTimeRanges?: TimelineRange[];
   extractedLocations?: string[];
   detectedContradiction: string | null;
@@ -87,7 +122,7 @@ export interface VerdictReasoning {
   chargeRationale?: string;
   /** Przyznania się do czynu, z dosłownym cytatem. Najmocniejszy materiał w sprawie — wcześniej
    *  ginął jako zwykła „encja z zeznań" między innymi wątkami. */
-  admissions?: Array<{ suspectId: SuspectId; statement: string }>;
+  admissions?: Array<{ suspectId: SuspectId; statement: string; scope?: AdmissionScope }>;
   accusedId: SuspectId | null;
   accusedName: string;
   /** Czytelne uzasadnienie prozą (3-6 zdań) przywołujące konkretne dowody i sprzeczności.
@@ -96,6 +131,9 @@ export interface VerdictReasoning {
   /** Motyw ustalony z materiału; `null` gdy przesłuchanie go nie ujawniło.
    *  NIGDY dopisywany po to, żeby uzasadnić oskarżenie. */
   motive: string | null;
+  /** Skąd motyw: `own_words` — wskazana osoba sama podała powód (cytat w protokole); `inferred` —
+   *  wniosek z materiału. Raport nie może nazywać „ustalonym" motywu, którego nikt nie wypowiedział. */
+  motiveSource?: 'own_words' | 'inferred';
   establishedFacts: Array<{
     fact: string;
     sourceEvidenceIds: string[];
@@ -124,6 +162,9 @@ export interface VerdictReasoning {
   }>;
   logicalChain: string[];
   legalBasis: string[];
+  /** Skąd wzięło się wskazanie: z analizy modelu, z twardej reguły przyznania się (model nikogo
+   *  nie wskazał, a do czynu przyznała się dokładnie jedna osoba) albo z awarii technicznej. */
+  decisionSource?: 'model' | 'admission_rule' | 'technical';
 }
 
 export interface TestimonyNode {
@@ -147,6 +188,15 @@ export interface TestimonyNode {
    *  po tym polu, a nie po `suspects` — dowód dotyczący dwóch osób, któremu przeczy jedna,
    *  nie może obciążać obu. */
   outcomeBy?: string[];
+  /** Kto to zeznał. Węzeł o Ewie wypowiedziany przez Kamila stoi na karcie Ewy — bez podpisu
+   *  wyglądał jak jej własne słowa. */
+  saidBy?: string[];
+  /** Zakres przyznania (przy węźle przyznania): czyn albo jego element. */
+  admissionScope?: AdmissionScope;
+  /** Osoby, których WŁASNĄ wcześniejszą wersję ten fakt obalił — także w sprawie ubocznej
+   *  (romans, kontakt z ofiarą). Oś wiarygodności, niezależna od tego, czy fakt obciąża w sprawie
+   *  zabójstwa: SMS-y obalające zaprzeczenie romansu nie obciążają, ale łapią na kłamstwie. */
+  refutesClaimOf?: string[];
 }
 
 export interface TestimonyLink {
@@ -167,6 +217,9 @@ export interface CharacterBrief {
   role: string;
   color: string;
   gender: 'M' | 'F';
+  /** Płeć wybrana przez autora w edytorze. Migracja poprawia płeć sprzeczną z imieniem
+   *  i nazwiskiem TYLKO wtedy, gdy nikt jej świadomie nie potwierdził. */
+  genderConfirmed?: boolean;
   publicProfile: string;
   /** Scenariusz testowy AI (opcjonalny) — czyta go WYŁĄCZNIE Suspect.ts przy symulacji
    *  odpowiedzi w trybie automatycznym. Prokurator i werdykt tego NIGDY nie czytają —
@@ -199,6 +252,12 @@ export interface TimelineRange {
   witnesses?: SuspectId[];
   /** Wersja godzin każdego świadka — zostaje, bo różnica godzin to materiał sprzeczności. */
   variants?: Array<{ suspectId: SuspectId; startTime: string; endTime: string }>;
+  /** Inne opisy tego samego czasu przez tę samą osobę („Kolacja w restauracji" i „Pobyt
+   *  w Trattoria Nova"). Jedna osoba nie jest w dwóch miejscach naraz — to jeden pasek. */
+  aliases?: string[];
+  /** Ta sama osoba podała różne godziny tego samego pobytu (> TIME_DISCREPANCY_MIN) — materiał
+   *  sprzeczności w jej własnych zeznaniach, pokazywany jako ⚠. */
+  selfTimesDiffer?: boolean;
 }
 
 export interface LLMResponse {
@@ -215,10 +274,11 @@ export interface LLMResponse {
     relatedNodeId?: string;
     /** Wydźwięk faktu dla podmiotu — obciąża, oczyszcza, czy obojętny. */
     polarity?: NodePolarity;
-    /** Mówiący przyznaje się do czynu; tylko z cytatem potwierdzonym w odpowiedzi. */
-    admission?: boolean;
-    admissionQuote?: string;
   }>;
+  /** Przyznania się z odpowiedzi, na którą reaguje ta tura (cytaty sprawdzone w odpowiedzi). */
+  admissions?: AdmissionFinding[];
+  motive?: { quote: string };
+  retraction?: RetractionFinding;
   extractedTimeRanges?: TimelineRange[];
   extractedLocations?: string[];
   detectedContradiction: string | null;

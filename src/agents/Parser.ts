@@ -1,7 +1,90 @@
-import { CaseData, NodePolarity, ParseResult, TimelineRange } from '../types';
+import { AdmissionFinding, AdmissionScope, CaseData, NodePolarity, ParseResult, RetractionFinding, TimelineRange } from '../types';
 import { callLLMJson, MODEL_REASONING } from './llmClient';
 import { quoteAppearsInText } from '../lib/textLabels';
 import { acceptEvasive } from '../lib/evasiveness';
+import { detectActAdmission, detectRetraction, mentionsConcealment, mentionsViolence, relatesToAct } from '../lib/confessionSignals';
+import { crimeSceneEvidence } from '../lib/caseAccess';
+
+/** Etykieta encji opisującej przemoc — ta encja staje się węzłem przyznania do czynu, zamiast
+ *  wisieć obok jako szary bliźniak („Uderzenie ofiary" bez gwiazdy obok gwiazdy na laptopie). */
+const VIOLENCE_LABEL = /(uderz|cios|zabi|zabój|morder|pchni|popchn|strzał|strzel|dusz|udusz|otru|dźgn|ugodz|atak|napa)/i;
+
+interface AdmissionCandidate extends AdmissionFinding {
+  /** Encja, z której wzięto etykietę — znika z listy encji, bo jej miejsce zajmuje węzeł przyznania. */
+  entityIndex?: number;
+}
+
+/** Zakres przyznania. Deklaracja modelu („scope": "czyn") obowiązuje TYLKO wtedy, gdy cytat
+ *  naprawdę mówi o akcie przemocy — inaczej „zrobiłem to, żeby wyglądało na włamanie" trafiało do
+ *  raportu i grafu jako przyznanie do zabójstwa. Bez pokrycia w słowach schodzimy do elementu. */
+function resolveScope(raw: unknown, quote: string, victimName?: string): AdmissionScope {
+  if (detectActAdmission(quote, victimName)) return 'act';
+  const value = String(raw ?? '').trim().toLowerCase();
+  if ((value === 'czyn' || value === 'act') && mentionsViolence(quote)) return 'act';
+  return 'element';
+}
+
+/** Przyznania z odpowiedzi: od modelu (pole odpowiedzi i — dla zgodności — flagi przy encjach) oraz
+ *  z deterministycznego wykrywacza. Każdy cytat musi naprawdę paść w odpowiedzi. Wynik: najwyżej
+ *  jedno przyznanie każdego zakresu, CZYN przed ELEMENTEM. Wcześniej brane było pierwsze oznaczone
+ *  z listy — i przyznanie do zabrania laptopa wypierało przyznanie do samego uderzenia. */
+function collectAdmissions(
+  p: any,
+  rawEntities: any[],
+  answerText: string,
+  victimName?: string,
+  placeHints: string[] = []
+): AdmissionCandidate[] {
+  const candidates: AdmissionCandidate[] = [];
+  const push = (quote: unknown, scopeRaw: unknown, label: unknown, relatedNodeId: unknown, entityIndex?: number) => {
+    const q = typeof quote === 'string' ? quote.trim() : '';
+    if (!q || !quoteAppearsInText(q, answerText)) return;
+    // Przyznanie musi dotyczyć ZARZUCANEGO CZYNU albo jego elementu. Model oznaczał jako
+    // przyznanie każdy ukrywany fakt — romans, kłótnię, zatajony kontakt — a taki wpis stawiał
+    // gwiazdę w grafie i blokował oczyszczenie osoby, która z zabójstwem nie miała nic wspólnego.
+    if (!relatesToAct(q, placeHints)) return;
+    candidates.push({
+      quote: q.slice(0, 220),
+      scope: resolveScope(scopeRaw, q, victimName),
+      label: String(label ?? '').trim().slice(0, 48),
+      ...(relatedNodeId ? { relatedNodeId: String(relatedNodeId) } : {}),
+      ...(entityIndex !== undefined ? { entityIndex } : {}),
+    });
+  };
+  if (p.admission && typeof p.admission === 'object') {
+    push(p.admission.quote, p.admission.scope, p.admission.label, p.admission.relatedNodeId);
+  }
+  rawEntities.forEach((e: any, i: number) => {
+    if (e?.admission === true) push(e.admissionQuote, e.admissionScope, e.label, e.relatedNodeId, i);
+  });
+  // Niezależnie od modelu: zdanie z przyznaniem do samego ataku („uderzyłem go", „chwyciłem
+  // statuetkę i… jedno uderzenie") jest przyznaniem do czynu, nawet gdy model go nie oznaczył.
+  const act = detectActAdmission(answerText, victimName);
+  if (act && !candidates.some((c) => c.scope === 'act')) candidates.push({ quote: act, scope: 'act', label: '' });
+
+  const out: AdmissionCandidate[] = [];
+  for (const scope of ['act', 'element'] as const) {
+    const c = candidates.find((x) => x.scope === scope);
+    if (!c) continue;
+    if (scope === 'act' && (!c.label || !VIOLENCE_LABEL.test(c.label))) {
+      const idx = rawEntities.findIndex((e: any) => VIOLENCE_LABEL.test(String(e?.label ?? '')));
+      if (idx >= 0) {
+        c.label = String(rawEntities[idx].label).slice(0, 48);
+        c.entityIndex = idx;
+        if (!c.relatedNodeId && rawEntities[idx]?.relatedNodeId) c.relatedNodeId = String(rawEntities[idx].relatedNodeId);
+      }
+    }
+    if (!c.label) c.label = scope === 'act' ? 'Przyznanie się do czynu' : 'Przyznanie się do elementu czynu';
+    out.push(c);
+  }
+  return out;
+}
+
+function quoteField(raw: unknown): string {
+  if (typeof raw === 'string') return raw.trim();
+  if (raw && typeof raw === 'object') return String((raw as any).quote ?? '').trim();
+  return '';
+}
 
 /** Poprawna godzina zegarowa 00:00–23:59 — odrzuca artefakty typu "27:00" (data odczytana jako godzina). */
 const CLOCK_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
@@ -82,8 +165,6 @@ Odpowiadaj WYŁĄCZNIE surowym JSON:
       "subjectSuspectIds": ["${knownSuspectIds}"],
       "isContradiction": false,
       "polarity": "neutral",
-      "admission": false,
-      "admissionQuote": "",
       "relatedNodeId": "ID węzła z listy powyżej — najbardziej powiązany"
     }
   ],
@@ -97,7 +178,10 @@ Odpowiadaj WYŁĄCZNIE surowym JSON:
   "extractedLocations": ["nazwa/adres miejsca dokładnie jak padł w zeznaniu"],
   "detectedContradiction": null,
   "contradictionPolarity": "neutral",
-  "evasive": false
+  "evasive": false,
+  "admission": null,
+  "motive": null,
+  "retraction": null
 }
 
 POLE "suspectIds" — KTO POWIEDZIAŁ (źródło wypowiedzi): zawsze ["${suspectId}"].
@@ -118,11 +202,25 @@ PRZYKŁADY:
   "wróciłem po torbę o 23:04"                 → "incriminating"
   "pracuję tam od pięciu lat"                 → "neutral"
 
-POLE "admission" — PRZYZNANIE SIĘ DO CZYNU:
-  true TYLKO gdy mówiący przyznaje, że SAM popełnił badany czyn albo jego bezpośredni element
-  („uderzyłem go", „to ja go zabiłem", „zabrałem laptopa, żeby wyglądało na włamanie").
+POLE "admission" (dla całej odpowiedzi) — PRZYZNANIE SIĘ MÓWIĄCEGO DO WŁASNEGO CZYNU, albo null:
+  {"quote": "DOSŁOWNY fragment zeznania, max 200 znaków", "scope": "czyn" albo "element", "label": "fraza nominalna"}
+  scope "czyn"    — sam atak na ofiarę: „uderzyłem go", „chwyciłem statuetkę i… to było jedno uderzenie",
+                    „to ja go zabiłem", „pchnąłem ją".
+  scope "element" — element poboczny: zacieranie śladów, zabranie rzeczy, upozorowanie, obecność na miejscu
+                    („zabrałem laptopa, żeby wyglądało na włamanie").
+  Gdy w odpowiedzi jest i czyn, i element — zwróć CZYN. Label np. "Uderzenie ofiary statuetką".
   Przyznanie się do czegoś innego (romans, kłótnia, wcześniejsze kłamstwo o godzinie) to NIE admission.
-  "admissionQuote" — DOSŁOWNY fragment zeznania z przyznaniem, max 150 znaków. Bez cytatu admission=false.
+
+POLE "motive" — POWÓD, który mówiący SAM podaje, albo null:
+  {"quote": "DOSŁOWNY fragment, max 200 znaków"} — gdy mówiący wyjaśnia, DLACZEGO doszło do konfliktu
+  z ofiarą albo do czynu (spór o pieniądze, udziały, sukcesję, spadek; zazdrość; upokorzenie,
+  wyśmianie; zdrada; groźby). Samo „pokłóciliśmy się" bez powodu to null.
+
+POLE "retraction" — ODWOŁANIE WŁASNEJ WCZEŚNIEJSZEJ WERSJI, albo null:
+  {"quote": "DOSŁOWNY fragment z przyznaniem", "earlierClaim": "co wcześniej twierdził, krótko"}
+  — gdy mówiący w TEJ odpowiedzi przyznaje fakt, któremu wcześniej zaprzeczał, albo mówi, że wcześniej
+  mówił nieprawdę (np. po okazaniu dowodu: „tak, wysłałem ten e-mail", „dobrze, łączył nas romans",
+  „skłamałem, byłem w biurze"). earlierClaim weź z pytania prokuratora, jeśli je przytacza.
 
 POLE "evasive" (dla całej odpowiedzi) — true, gdy prokurator pytał o KONKRET (kto, kiedy, gdzie, o czym,
   ile, jaką treść), a świadek odpowiedział ogólnikiem bez żadnego konkretu („rozmawialiśmy o różnych
@@ -187,7 +285,7 @@ ZASADY SPRZECZNOŚCI:
 
   const userContent = `PODEJRZANY: ${suspectId}\nZEZNANIE: ${answerText}`;
 
-  const parsed = await callLLMJson<any>(system, userContent, 0.25, 800, MODEL_REASONING, {
+  const parsed = await callLLMJson<any>(system, userContent, 0.25, 1000, MODEL_REASONING, {
     extractedEntities: [],
     extractedTimeRanges: [],
     extractedLocations: [],
@@ -211,28 +309,52 @@ export function normalizeParseResult(parsed: any, ctx: ParseContext): ParseResul
   const p = parsed && typeof parsed === 'object' ? parsed : {};
   const { answerText, suspectId, caseData, lastQuestion } = ctx;
 
-  const extractedEntities = (Array.isArray(p.extractedEntities) ? p.extractedEntities : [])
+  const rawEntities: any[] = (Array.isArray(p.extractedEntities) ? p.extractedEntities : []).slice(0, 4);
+
+  // Przyznanie się bez cytatu, który naprawdę padł w odpowiedzi, jest halucynacją — a to
+  // najmocniejszy materiał w sprawie, więc błąd kosztowałby najwięcej.
+  const scene = caseData ? crimeSceneEvidence(caseData) : undefined;
+  const placeHints = [scene?.label ?? '', scene?.address ?? '', scene?.description ?? ''].filter(Boolean);
+  const admissionCandidates = collectAdmissions(p, rawEntities, answerText, caseData?.victim?.fullName, placeHints);
+  const consumed = new Set(admissionCandidates.map((a) => a.entityIndex).filter((i): i is number => i !== undefined));
+  const admissions: AdmissionFinding[] = admissionCandidates.map(({ entityIndex: _i, ...a }) => a);
+
+  const extractedEntities = rawEntities
+    .filter((_e: any, i: number) => !consumed.has(i))
     .slice(0, 3)
-    .map((e: any) => {
-      const quote = typeof e?.admissionQuote === 'string' ? e.admissionQuote.trim() : '';
-      // Przyznanie się bez cytatu, który naprawdę padł w odpowiedzi, jest halucynacją — a to
-      // najmocniejszy materiał w sprawie, więc błąd kosztowałby najwięcej.
-      const admission = e?.admission === true && quote.length > 0 && quoteAppearsInText(quote, answerText);
-      return {
-        label: String(e?.label ?? '').slice(0, 48),
-        type: (['event', 'person', 'location', 'evidence'] as const).includes(e?.type) ? e.type : ('evidence' as const),
-        ...(e?.time && CLOCK_RE.test(String(e.time)) ? { time: e.time } : {}),
-        suspectIds: Array.isArray(e?.suspectIds) ? e.suspectIds : [suspectId],
-        ...(Array.isArray(e?.subjectSuspectIds) && e.subjectSuspectIds.length > 0
-          ? { subjectSuspectIds: e.subjectSuspectIds }
-          : {}),
-        isContradiction: !!e?.isContradiction,
-        // Wartość spoza zbioru spada do 'neutral' — niepewność ma kosztować zero.
-        polarity: admission ? ('incriminating' as const) : normalizePolarity(e?.polarity),
-        ...(admission ? { admission: true, admissionQuote: quote.slice(0, 160) } : {}),
-        ...(e?.relatedNodeId ? { relatedNodeId: e.relatedNodeId } : {}),
-      };
-    });
+    .map((e: any) => ({
+      label: String(e?.label ?? '').slice(0, 48),
+      type: (['event', 'person', 'location', 'evidence'] as const).includes(e?.type) ? e.type : ('evidence' as const),
+      ...(e?.time && CLOCK_RE.test(String(e.time)) ? { time: e.time } : {}),
+      suspectIds: Array.isArray(e?.suspectIds) ? e.suspectIds : [suspectId],
+      ...(Array.isArray(e?.subjectSuspectIds) && e.subjectSuspectIds.length > 0 ? { subjectSuspectIds: e.subjectSuspectIds } : {}),
+      isContradiction: !!e?.isContradiction,
+      // Wartość spoza zbioru spada do 'neutral' — niepewność ma kosztować zero.
+      polarity: normalizePolarity(e?.polarity),
+      ...(e?.relatedNodeId ? { relatedNodeId: e.relatedNodeId } : {}),
+    }));
+
+  // Motyw w słowach samej osoby — cytat musi paść w odpowiedzi ORAZ nazywać powód. Zdanie
+  // o ukrywaniu czynu („Żeby nikt nie pomyślał, że to ja") wyjaśnia, po co upozorowano włamanie,
+  // a nie dlaczego doszło do zabójstwa — w raporcie stało jako uzasadnienie motywu „spór o
+  // sukcesję". Ta sama bramka treści co przy przyznaniach, tylko z drugiej strony.
+  const motiveQuote = quoteField(p.motive);
+  const motive =
+    motiveQuote && quoteAppearsInText(motiveQuote, answerText) && !mentionsConcealment(motiveQuote)
+      ? { quote: motiveQuote.slice(0, 220) }
+      : undefined;
+
+  // Odwołanie wcześniejszej wersji: od modelu (widzi pytanie z okazanym dowodem) z cytatem, który
+  // padł, albo — niezależnie od modelu — jawne „skłamałem", „nie mówiłam całej prawdy".
+  let retraction: RetractionFinding | undefined;
+  const retractionQuote = quoteField(p.retraction);
+  if (retractionQuote && quoteAppearsInText(retractionQuote, answerText)) {
+    const claim = typeof p.retraction?.earlierClaim === 'string' ? p.retraction.earlierClaim.trim() : '';
+    retraction = { quote: retractionQuote.slice(0, 220), ...(claim ? { earlierClaim: claim.slice(0, 200) } : {}) };
+  } else {
+    const explicit = detectRetraction(answerText);
+    if (explicit) retraction = { quote: explicit };
+  }
 
   const extractedTimeRanges: TimelineRange[] = (Array.isArray(p.extractedTimeRanges) ? p.extractedTimeRanges : [])
     .slice(0, 3)
@@ -281,5 +403,8 @@ export function normalizeParseResult(parsed: any, ctx: ParseContext): ParseResul
     detectedContradiction: p.detectedContradiction ?? null,
     contradictionPolarity: normalizePolarity(p.contradictionPolarity),
     evasive: acceptEvasive(lastQuestion, answerText, p.evasive === true),
+    ...(admissions.length > 0 ? { admissions } : {}),
+    ...(motive ? { motive } : {}),
+    ...(retraction ? { retraction } : {}),
   };
 }

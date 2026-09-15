@@ -15,6 +15,7 @@ export type FollowUpFocus =
   | { kind: 'motive'; ref: string }
   | { kind: 'missing_fact'; ref: string; fact: FactSpec }
   | { kind: 'evasive'; ref: string; question: string; answer: string }
+  | { kind: 'admission_gap'; ref: string }
   | { kind: 'vague_detail'; ref: string };
 
 export interface FollowUpInput {
@@ -142,6 +143,7 @@ export function resolveFocus(
       return contradiction ? { kind, ref, contradiction } : null;
     }
     case 'motive':
+    case 'admission_gap':
     case 'vague_detail':
       return { kind, ref };
     default:
@@ -189,6 +191,12 @@ Na pytanie: "${focus.question}"
 Ta odpowiedź nie zawiera żadnego konkretu — nazwiska, godziny, miejsca, kwoty ani treści rozmowy.
 Zadaj JEDNO pytanie, które wprost żąda tego konkretu (z kim dokładnie, o której godzinie, jakimi słowami,
 jaką kwotę). Uprzejmie, ale stanowczo. NIE sugeruj, że świadek kłamie — pytaj o fakty.`;
+    case 'admission_gap':
+      return `═══ PRZYZNANIE NIEPEŁNE ═══
+Ten świadek przyznał się już do elementu pobocznego (np. zabranie rzeczy, upozorowanie włamania,
+zacieranie śladów), ale NIE opisał samego zdarzenia.
+Zadaj JEDNO pytanie o PRZEBIEG: co dokładnie wydarzyło się w chwili zdarzenia i co je poprzedziło.
+Nie sugeruj odpowiedzi, nie przypisuj mu sprawstwa — pytaj o przebieg i o to, jak do tego doszło.`;
     case 'vague_detail':
     default:
       return `═══ NIEDOPOWIEDZIANY SZCZEGÓŁ ═══

@@ -51,7 +51,24 @@ function stripTemplateArtifacts(text: string): string {
 // sesję: pętla w App.tsx czeka na `await callLLM(...)` w nieskończoność, a re-entrancy guard
 // zwalnia się dopiero gdy ten await się rozstrzygnie. 45s to kompromis — dłużej niż normalna,
 // choćby wolna odpowiedź LLM, krócej niż cierpliwość użytkownika.
-const LLM_TIMEOUT_MS = 45_000;
+export const LLM_TIMEOUT_MS = 45_000;
+
+/** Górna granica czasu, jaką wolno zadeklarować pojedynczemu wywołaniu — serwer przycina do tej
+ *  samej wartości (server/app.py, MAX_TIMEOUT_SEC). */
+export const LLM_MAX_TIMEOUT_MS = 150_000;
+
+export interface LLMCallOptions {
+  /** Czas na odpowiedź. Domyślnie LLM_TIMEOUT_MS. Werdykt (duży prompt, długi JSON) potrzebuje
+   *  więcej: po przekroczeniu 45 s cała analiza przepadała i raport liczył się bez niej. */
+  timeoutMs?: number;
+}
+
+/** Czas dla wywołania: domyślny, gdy nie podano, i nigdy powyżej granicy serwera. */
+export function resolveTimeoutMs(options: LLMCallOptions = {}): number {
+  const t = options.timeoutMs;
+  if (typeof t !== 'number' || !Number.isFinite(t) || t <= 0) return LLM_TIMEOUT_MS;
+  return Math.min(t, LLM_MAX_TIMEOUT_MS);
+}
 
 /** `tier` to abstrakcyjny poziom modelu ('reasoning'/'fast', patrz MODEL_REASONING/MODEL_FAST)
  *  — dostawcę, klucz i konkretny model dobiera serwer w server/llmProxyPlugin.ts. */
@@ -60,18 +77,29 @@ export async function callLLM(
   userContent: string,
   temperature: number,
   maxTokens: number,
-  tier: string
+  tier: string,
+  options: LLMCallOptions = {}
 ): Promise<string> {
   let attempt = 0;
+  const timeoutMs = resolveTimeoutMs(options);
 
   while (true) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), LLM_TIMEOUT_MS);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const res = await fetch('/api/llm', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tier, systemPrompt, userContent, temperature, maxTokens }),
+        // Serwer musi czekać na dostawcę co najmniej tyle co przeglądarka na serwer — inaczej
+        // jego własny limit ucina odpowiedź, na którą klient jeszcze by poczekał.
+        body: JSON.stringify({
+          tier,
+          systemPrompt,
+          userContent,
+          temperature,
+          maxTokens,
+          timeoutSec: Math.ceil(timeoutMs / 1000),
+        }),
         signal: controller.signal,
       });
 
@@ -90,13 +118,13 @@ export async function callLLM(
     } catch (err: any) {
       if (err?.name === 'AbortError') {
         const timeoutErr: any = new Error(
-          `Serwer nie odpowiedział w ciągu ${LLM_TIMEOUT_MS / 1000}s. Spróbuj ponownie.`
+          `Serwer nie odpowiedział w ciągu ${timeoutMs / 1000}s. Spróbuj ponownie.`
         );
         // 504, nie 429 — inaczej wpadłby w pętlę retry rate-limitu poniżej zamiast rzucić od razu.
         timeoutErr.status = 504;
         timeoutErr.error = { message: timeoutErr.message };
         timeoutErr.headers = {};
-        console.error(`[LLM] (${tier}) timeout po ${LLM_TIMEOUT_MS}ms`);
+        console.error(`[LLM] (${tier}) timeout po ${timeoutMs}ms`);
         throw timeoutErr;
       }
       const isRateLimit = err?.status === 429;
@@ -368,9 +396,10 @@ export async function callLLMJson<T>(
   temperature: number,
   maxTokens: number,
   model: string,
-  fallback: T
+  fallback: T,
+  options: LLMCallOptions = {}
 ): Promise<T> {
-  const raw1 = await callLLM(systemPrompt, userContent, temperature, maxTokens, model);
+  const raw1 = await callLLM(systemPrompt, userContent, temperature, maxTokens, model, options);
   const parsed1 = tryParseJSON<T>(raw1);
   if (parsed1 !== undefined) return parsed1;
   console.warn(`[LLM] ${model}: niepoprawny JSON, retry z korektą`);
@@ -379,7 +408,8 @@ export async function callLLMJson<T>(
     userContent,
     Math.max(temperature - 0.15, 0),
     maxTokens,
-    model
+    model,
+    options
   );
   const parsed2 = tryParseJSON<T>(raw2);
   if (parsed2 !== undefined) return parsed2;

@@ -3,7 +3,9 @@ import type { CaseData, CharacterBrief, CrossWitnessContradiction, Message, Susp
 import {
   MAX_FOLLOW_UPS_PER_SUSPECT,
   alreadyConfrontedEvidence,
+  countAnswersFrom,
   countProsecutorQuestionsTo,
+  isLawfulRefusal,
   effectiveConfrontationSequence,
   lastProsecutorTargetId,
   openThreads,
@@ -183,12 +185,59 @@ describe('pickProsecutorAction — konfrontacja i przeplatanie weryfikacją', ()
     const action = pickProsecutorAction(messages, caseData);
     expect(action.phase).toBe('werdykt');
   });
+
+  it('dowód z adresatem spoza sprawy nie przepada — dostaje adresata zastępczego', () => {
+    // Wcześniej faza 4 po cichu spadała niżej i taki dowód nie był okazany NIKOMU.
+    const caseData = baseCaseData({
+      keyEvidence: [
+        {
+          id: 'ev-1',
+          label: 'Dowód',
+          type: 'evidence',
+          description: '',
+          suspectIds: [],
+          confrontation: { targetSuspectId: 'S9' as SuspectId, text: 'proszę się do tego odnieść' },
+        },
+      ],
+    });
+    const action = pickProsecutorAction(phase123Messages(['S1', 'S2']), caseData);
+    expect(action.phase).toBe('konfrontacja');
+    expect(action.citedEvidenceId).toBe('ev-1');
+  });
 });
 
 describe('effectiveConfrontationSequence', () => {
-  it('skryptowa sekwencja ma pierwszeństwo, gdy jest zdefiniowana', () => {
-    const caseData = baseCaseData({ confrontationSequence: ['ev-x', 'ev-y'] });
-    expect(effectiveConfrontationSequence(caseData)).toEqual(['ev-x', 'ev-y']);
+  const ev = (id: string, suspectIds: SuspectId[] = ['S1']) => ({
+    id,
+    label: id,
+    type: 'evidence' as const,
+    description: '',
+    suspectIds,
+  });
+
+  it('skryptowa sekwencja ustala KOLEJNOŚĆ dowodów, które w aktach istnieją', () => {
+    const caseData = baseCaseData({ keyEvidence: [ev('ev-x'), ev('ev-y')], confrontationSequence: ['ev-y', 'ev-x'] });
+    expect(effectiveConfrontationSequence(caseData)).toEqual(['ev-y', 'ev-x']);
+  });
+
+  it('dowód pominięty w skrypcie trafia na koniec kolejki — skrypt ustala kolejność, nie zakres', () => {
+    // Bez tego dowód, którego autor nie wpisał do sekwencji, nie miał JAK zostać okazany: wypadał
+    // z konfrontacji i zostawał najwyżej wątkiem, z twardym limitem doprecyzowań na osobę.
+    const caseData = baseCaseData({
+      keyEvidence: [ev('ev-w-skrypcie'), ev('ev-pominiety')],
+      confrontationSequence: ['ev-w-skrypcie'],
+    });
+    expect(effectiveConfrontationSequence(caseData)).toEqual(['ev-w-skrypcie', 'ev-pominiety']);
+  });
+
+  it('id ze skryptu bez dowodu wypada — wcześniej BLOKOWAŁO całą dalszą konfrontację', () => {
+    // Faza 4 wybierała takie id w kółko, nie znajdowała dowodu, spadała niżej i nigdy nie
+    // oznaczała go jako zużyte — więc żaden następny dowód z sekwencji nie dochodził do głosu.
+    const caseData = baseCaseData({
+      keyEvidence: [ev('ev-realny')],
+      confrontationSequence: ['ev-literowka', 'ev-realny'],
+    });
+    expect(effectiveConfrontationSequence(caseData)).toEqual(['ev-realny']);
   });
 
   it('bez skryptu: dowody "szerokie" (wielu podejrzanych) idą przed "wąskimi" (jeden podejrzany)', () => {
@@ -202,7 +251,7 @@ describe('effectiveConfrontationSequence', () => {
     expect(effectiveConfrontationSequence(caseData)).toEqual(['ev-broad-1', 'ev-narrow-1', 'ev-narrow-2']);
   });
 
-  it('wyklucza wyłącznie dowód zadeklarowany jako miejsce ujawnienia ofiary', () => {
+  it('wyklucza wyłącznie dowód zadeklarowany jako miejsce znalezienia ciała', () => {
     const caseData = baseCaseData({
       keyEvidence: [
         { id: 'ev-scene', label: 'Biuro przy Mokotowskiej', kind: 'scene', type: 'event', description: '', suspectIds: ['S1'] },
@@ -241,6 +290,35 @@ describe('effectiveConfrontationSequence', () => {
       ],
     });
     expect(effectiveConfrontationSequence(caseData)).toEqual(['ev-szeroki', 'ev-waski', 'ev-niczyj']);
+  });
+});
+
+describe('openThreads — dopytanie po niepełnym przyznaniu', () => {
+  it('przyznanie tylko do elementu otwiera wątek o przebieg zdarzenia, z najwyższym priorytetem', () => {
+    const messages = phase123Messages(['S1', 'S2']);
+    const admissions = [{ suspectId: 'S1', scope: 'element' as const }];
+    expect(openThreads(messages, baseCaseData(), [], admissions)[0]).toEqual({
+      suspectId: 'S1',
+      kind: 'admission_gap',
+      ref: 'S1',
+    });
+    const action = pickProsecutorAction(messages, baseCaseData(), [], admissions);
+    expect(action.focusKind).toBe('admission_gap');
+    expect(action.targetSuspectId).toBe('S1');
+  });
+
+  it('przyznanie do czynu nie otwiera tego wątku — przebieg jest już opisany', () => {
+    const threads = openThreads(phase123Messages(['S1', 'S2']), baseCaseData(), [], [{ suspectId: 'S1', scope: 'act' }]);
+    expect(threads.some((t) => t.kind === 'admission_gap')).toBe(false);
+  });
+
+  it('wątek zamyka się, gdy prokurator już o przebieg zapytał', () => {
+    const messages = [
+      ...phase123Messages(['S1', 'S2']),
+      prosecutorMsg('S1', { focusKind: 'admission_gap', focusRef: 'S1' }),
+    ];
+    const threads = openThreads(messages, baseCaseData(), [], [{ suspectId: 'S1', scope: 'element' }]);
+    expect(threads.some((t) => t.kind === 'admission_gap')).toBe(false);
   });
 });
 
@@ -360,22 +438,36 @@ describe('openThreads i faza doprecyzowania', () => {
     expect(openThreads(phase123Messages(['S1', 'S2']), baseCaseData()).some((t) => t.kind === 'motive')).toBe(false);
   });
 
-  it('dowód omówiony w doprecyzowaniu jest oznaczony jako przedstawiony', () => {
-    // Skryptowa sekwencja pomija ev-2 — po konfrontacji zostaje on otwartym wątkiem.
-    const caseData = baseCaseData({
+  /** Sprawa, w której autor wpisał do skryptu tylko ev-1, a ev-2 leży w aktach pominięty. */
+  const skippedInScript = () =>
+    baseCaseData({
       confrontationSequence: ['ev-1'],
       keyEvidence: [
         { id: 'ev-1', label: 'Odcisk', type: 'evidence', description: '', suspectIds: ['S1'] },
         { id: 'ev-2', label: 'Laptop w bagażniku', type: 'evidence', description: '', suspectIds: ['S2'] },
       ],
     });
+
+  it('dowód pominięty w skrypcie trafia do KONFRONTACJI, a nie dopiero do doprecyzowania', () => {
+    // Reguła zmieniona świadomie: skryptowa sekwencja ustala kolejność, nie zakres. Wcześniej ev-2
+    // wypadał z konfrontacji i bywał nieokazany do końca sprawy — w doprecyzowaniu mógł go uciąć
+    // limit dwóch pytań na osobę, a wtedy obciążający dowód nie padał ani razu.
     const messages = phase123Messages(['S1', 'S2']);
     messages.push(prosecutorMsg('S1', { citedEvidenceId: 'ev-1' }));
-    const action = pickProsecutorAction(messages, caseData);
-    expect(action.phase).toBe('doprecyzowanie');
+    const action = pickProsecutorAction(messages, skippedInScript());
+    expect(action.phase).toBe('konfrontacja');
     expect(action.citedEvidenceId).toBe('ev-2');
-    expect(action.focusKind).toBe('evidence');
     expect(action.targetSuspectId).toBe('S2');
+  });
+
+  it('nieokazany dowód pozostaje otwartym wątkiem swojego adresata', () => {
+    // Siatka bezpieczeństwa `openThreads`: gdyby dowód mimo wszystko nie został okazany w fazie
+    // konfrontacji, nadal musi zostać domknięty przed werdyktem — i to u osoby, której dotyczy.
+    const messages = phase123Messages(['S1', 'S2']);
+    messages.push(prosecutorMsg('S1', { citedEvidenceId: 'ev-1' }));
+    expect(openThreads(messages, skippedInScript())).toEqual([
+      { suspectId: 'S2', kind: 'unconfronted_evidence', ref: 'ev-2' },
+    ]);
   });
 });
 
@@ -503,6 +595,51 @@ describe('countProsecutorQuestionsTo', () => {
     ];
     expect(countProsecutorQuestionsTo(messages, 'S1')).toBe(2);
     expect(countProsecutorQuestionsTo(messages, 'S2')).toBe(1);
+  });
+
+  it('komunikat zamykający przesłuchanie NIE jest pytaniem', () => {
+    // Był zapisywany jak zwykła wiadomość prokuratora do ostatnio przesłuchiwanej osoby, więc jej
+    // karta w każdej sprawie pokazywała o jedno pytanie więcej niż odpowiedzi („6 pytań, 5 odpowiedzi").
+    const messages = [prosecutorMsg('S1'), prosecutorMsg('S1', { phase: 'werdykt' })];
+    expect(countProsecutorQuestionsTo(messages, 'S1')).toBe(1);
+  });
+});
+
+describe('countAnswersFrom — wypowiedź, za którą padło napomnienie, nie jest odpowiedzią', () => {
+  const answer = (suspectId: SuspectId, text: string): Message => ({
+    id: `a-${suspectId}-${text}`,
+    sender: 'suspect',
+    text,
+    timestamp: new Date(),
+    suspectId,
+  });
+
+  it('pytanie → obelga → napomnienie → odpowiedź daje jedno pytanie i jedną odpowiedź', () => {
+    // Karta Ewy pokazywała „6 pytań, 7 odpowiedzi" — obelga i odpowiedź powtórzona liczyły się obie.
+    const messages = [
+      prosecutorMsg('S1'),
+      answer('S1', 'Odczep się.'),
+      prosecutorMsg('S1', { isAdmonition: true }),
+      answer('S1', 'Byłem w domu.'),
+    ];
+    expect(countProsecutorQuestionsTo(messages, 'S1')).toBe(1);
+    expect(countAnswersFrom(messages, 'S1')).toBe(1);
+  });
+
+  it('napomnienie skierowane do innej osoby nie odbiera odpowiedzi', () => {
+    const messages = [prosecutorMsg('S1'), answer('S1', 'Byłem w domu.'), prosecutorMsg('S2', { isAdmonition: true })];
+    expect(countAnswersFrom(messages, 'S1')).toBe(1);
+  });
+});
+
+describe('isLawfulRefusal — odmowa wyjaśnień nie jest napominana', () => {
+  it('rozpoznaje odmowę składania wyjaśnień', () => {
+    expect(isLawfulRefusal('Odmawiam składania wyjaśnień.')).toBe(true);
+    expect(isLawfulRefusal('Korzystam z prawa do odmowy odpowiedzi.')).toBe(true);
+  });
+
+  it('zwykła odpowiedź wymijająca nie jest odmową', () => {
+    expect(isLawfulRefusal('Nie pamiętam, co wtedy robiłem.')).toBe(false);
   });
 });
 

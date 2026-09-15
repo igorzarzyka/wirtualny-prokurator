@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { distanceKm, formatAddress, geocodeDetailed, normalizeAddress, pickBestResult, simplifyAddress } from './Geocoder';
+import {
+  distanceKm,
+  formatAddress,
+  geocodeDetailed,
+  geocodeMention,
+  normalizeAddress,
+  pickBestResult,
+  simplifyAddress,
+  viewboxAround,
+} from './Geocoder';
 
 describe('distanceKm', () => {
   it('zwraca 0 dla identycznych punktów', () => {
@@ -98,6 +107,43 @@ describe('geocodeDetailed — co naprawdę idzie do usługi i jak czytamy odpowi
     await geocodeDetailed('Testowa-Ponowienie 2, Warszawa');
     await geocodeDetailed('Testowa-Ponowienie 2, Warszawa');
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('geocodeMention — wolne nazwy z zeznań tylko w obszarze sprawy', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  const warszawa = { lat: 52.23, lng: 21.01 };
+  const result = (lat: string, lon: string) => [
+    { lat, lon, display_name: 'Trattoria', class: 'amenity', type: 'restaurant', importance: 0.2 },
+  ];
+
+  it('bez środka sprawy nie pyta usługi wcale', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await geocodeMention('Trattoria Testowa-Bez-Srodka', null)).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('pyta z bounded=1 i odrzuca wynik spoza obszaru (Kijów dla restauracji z Warszawy)', async () => {
+    const fetchMock = vi.fn(async (_url: string) => ({ ok: true, status: 200, json: async () => result('50.45', '30.52') }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await geocodeMention('Trattoria Testowa-Kijow', warszawa)).toBeNull();
+    expect(new URL(String(fetchMock.mock.calls[0][0])).searchParams.get('bounded')).toBe('1');
+  });
+
+  it('przyjmuje wynik w obszarze sprawy', async () => {
+    const fetchMock = vi.fn(async (_url: string) => ({ ok: true, status: 200, json: async () => result('52.21', '21.02') }));
+    vi.stubGlobal('fetch', fetchMock);
+    const loc = await geocodeMention('Trattoria Testowa-Warszawa', warszawa);
+    expect(loc?.lat).toBeCloseTo(52.21);
+  });
+
+  it('prostokąt wyszukiwania ma zadany promień w obie strony', () => {
+    const [west, north, east, south] = viewboxAround(warszawa, 40).split(',').map(Number);
+    expect(north - south).toBeCloseTo(80 / 111, 2);
+    expect(distanceKm({ lat: warszawa.lat, lng: west }, { lat: warszawa.lat, lng: east })).toBeCloseTo(80, 0);
   });
 });
 

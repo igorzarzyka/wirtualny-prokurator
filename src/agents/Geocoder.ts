@@ -141,9 +141,25 @@ export function formatAddress(r: Pick<NominatimResult, 'display_name' | 'address
     .join(', ');
 }
 
+export interface GeocodeOptions {
+  /** Szukaj WYŁĄCZNIE w prostokącie wokół `biasCenter` (Nominatim `bounded=1`). Dla wolnych
+   *  nazw z zeznań („Trattoria Nova", „dom") — bez tego trafiały do innych krajów. */
+  bounded?: boolean;
+  /** Promień prostokąta w km (domyślnie ok. 17 km — miękkie naprowadzenie). */
+  radiusKm?: number;
+}
+
+/** Prostokąt `viewbox` wokół punktu: stopnie długości skalowane szerokością geograficzną. */
+export function viewboxAround(center: { lat: number; lng: number }, radiusKm: number): string {
+  const dLat = radiusKm / 111;
+  const dLng = radiusKm / (111 * Math.max(0.2, Math.cos((center.lat * Math.PI) / 180)));
+  return `${center.lng - dLng},${center.lat + dLat},${center.lng + dLng},${center.lat - dLat}`;
+}
+
 async function nominatimSearch(
   query: string,
-  biasCenter?: { lat: number; lng: number }
+  biasCenter?: { lat: number; lng: number },
+  options: GeocodeOptions = {}
 ): Promise<GeoLocation | null> {
   const wait = Math.max(0, 1100 - (Date.now() - lastRequestAt));
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
@@ -151,9 +167,8 @@ async function nominatimSearch(
 
   const params = new URLSearchParams({ q: query, format: 'json', limit: '5', addressdetails: '1' });
   if (biasCenter) {
-    const d = 0.15; // ~15-20km w stopniach — miękkie naprowadzenie, nie ograniczenie
-    params.set('viewbox', `${biasCenter.lng - d},${biasCenter.lat + d},${biasCenter.lng + d},${biasCenter.lat - d}`);
-    params.set('bounded', '0');
+    params.set('viewbox', viewboxAround(biasCenter, options.radiusKm ?? 17));
+    params.set('bounded', options.bounded ? '1' : '0');
   }
   const res = await fetch(`https://nominatim.openstreetmap.org/search?${params}`);
   // Odpowiedź błędna (np. 429 przy przekroczonym limicie usługi) to AWARIA, a nie „nie
@@ -170,19 +185,22 @@ async function nominatimSearch(
  *  Zwraca pełny wynik, żeby wołający mógł odróżnić „nie znaleziono" od „znaleziono daleko". */
 export async function geocodeDetailed(
   query: string,
-  biasCenter?: { lat: number; lng: number }
+  biasCenter?: { lat: number; lng: number },
+  options: GeocodeOptions = {}
 ): Promise<GeocodeOutcome> {
   // Klucz pamięci podręcznej liczony z adresu po normalizacji — „ul. Mokotowska 12" i
-  // „Mokotowska 12" to ten sam adres i nie mogą iść do usługi dwa razy.
+  // „Mokotowska 12" to ten sam adres i nie mogą iść do usługi dwa razy. Wyszukiwanie zawężone
+  // do obszaru sprawy to inne pytanie niż swobodne, więc ma osobny klucz.
   const trimmed = normalizeAddress(query.trim());
-  const key = trimmed.toLowerCase();
-  if (!key) return { status: 'not_found' };
+  const plainKey = trimmed.toLowerCase();
+  if (!plainKey) return { status: 'not_found' };
+  const key = options.bounded && biasCenter ? `bounded:${options.radiusKm ?? 17}:${plainKey}` : plainKey;
   const cached = cache.get(key);
   if (cached) return cached;
   const pending = inflight.get(key);
   if (pending) return pending;
 
-  const request = resolveOutcome(trimmed, key, query, biasCenter);
+  const request = resolveOutcome(trimmed, key, query, biasCenter, options);
   inflight.set(key, request);
   try {
     return await request;
@@ -195,17 +213,18 @@ async function resolveOutcome(
   trimmed: string,
   key: string,
   query: string,
-  biasCenter?: { lat: number; lng: number }
+  biasCenter?: { lat: number; lng: number },
+  options: GeocodeOptions = {}
 ): Promise<GeocodeOutcome> {
   try {
-    let loc = await nominatimSearch(trimmed, biasCenter);
+    let loc = await nominatimSearch(trimmed, biasCenter, options);
 
     // Pełny adres (np. z numerem lokalu, kodem pocztowym) czasem nie daje wyniku —
     // druga próba na uproszczonej wersji, tylko gdy faktycznie się różni od oryginału.
     if (!loc) {
       const simplified = simplifyAddress(trimmed);
-      if (simplified && simplified.toLowerCase() !== key && simplified.length >= 4) {
-        loc = await nominatimSearch(simplified, biasCenter);
+      if (simplified && simplified.toLowerCase() !== trimmed.toLowerCase() && simplified.length >= 4) {
+        loc = await nominatimSearch(simplified, biasCenter, options);
       }
     }
 
@@ -229,6 +248,27 @@ async function resolveOutcome(
     // ten adres do końca sesji, a ponowna próba po powrocie sieci nic by nie dała.
     return { status: 'error', message };
   }
+}
+
+/** Obszar, w którym szukamy wolnych nazw miejsc z zeznań, i twarda granica odległości wyniku. */
+export const MENTION_RADIUS_KM = 40;
+export const MENTION_MAX_KM = 60;
+
+/** Geokodowanie nazwy miejsca wymienionej przez świadka — ZAWSZE w obrębie sprawy.
+ *
+ *  W odróżnieniu od adresu wpisanego przez autora (który może legalnie leżeć 300 km dalej — alibi),
+ *  wolna nazwa z zeznania nie niesie żadnej informacji o kraju ani mieście. Szukana po całym
+ *  świecie trafiała w przypadkowe miejsca o tej samej nazwie (Kijów, Słowacja, Bułgaria). Dlatego:
+ *  bez środka sprawy nie geokodujemy wcale, szukamy tylko w prostokącie wokół niego, a wynik
+ *  dalszy niż MENTION_MAX_KM odrzucamy. */
+export async function geocodeMention(
+  name: string,
+  centre: { lat: number; lng: number } | null
+): Promise<GeoLocation | null> {
+  if (!centre) return null;
+  const outcome = await geocodeDetailed(name, centre, { bounded: true, radiusKm: MENTION_RADIUS_KM });
+  if (outcome.status !== 'ok') return null;
+  return outcome.distanceKm !== null && outcome.distanceKm > MENTION_MAX_KM ? null : outcome.location;
 }
 
 /** Wygodny wariant dla wołających, którym wystarcza „są współrzędne albo ich nie ma".

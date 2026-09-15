@@ -2,7 +2,7 @@ import { CaseData } from '../types';
 
 type Evidence = CaseData['keyEvidence'][number];
 
-/** Dowód opisujący miejsce/okoliczności ujawnienia ofiary — kontekst sprawy, nie materiał
+/** Dowód opisujący miejsce/okoliczności znalezienia ciała — kontekst sprawy, nie materiał
  *  do konfrontacji. Rozpoznawany WYŁĄCZNIE po zadeklarowanym polu `kind`.
  *
  *  Dawniej rolę zgadywano z treści: `e.id === 'ev-ofiara' || e.label.includes('ofiar')`.

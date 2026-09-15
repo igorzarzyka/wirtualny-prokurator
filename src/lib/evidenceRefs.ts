@@ -7,6 +7,7 @@
  *  w polach technicznych (sourceEvidenceIds, evidenceId), gdzie służą do powiązań w UI. */
 
 import type { CaseData } from '../types';
+import { declineNamesInText, replaceIdsWithNames } from './nameCases';
 
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -43,14 +44,18 @@ export function humanizeRefs(text: string, caseData: CaseData): string {
   out = out.replace(/\s*[([]\s*ev-[\w-]+(?:\s*[,;/]\s*ev-[\w-]+)*\s*[)\]]/gi, '');
   out = out.replace(/(?<![\w-])ev-[\w-]+(?![\w-])/gi, '');
 
-  // 4. Identyfikatory osób → imię i nazwisko.
-  for (const s of caseData?.suspects ?? []) {
+  // 4. Identyfikatory osób → imię i nazwisko W PRZYPADKU, którego wymaga zdanie („Alibi S1" →
+  //    „Alibi Kamila Grabowskiego", nie „Alibi Kamil Grabowski").
+  const people = caseData?.suspects ?? [];
+  for (const s of people) {
     const id = escapeRe(s.id);
     out = out.replace(new RegExp(`\\s*[(\\[]\\s*${id}\\s*[)\\]]`, 'g'), (_m: string, offset: number, whole: string) =>
       alreadyNamed([s.fullName], whole, offset) ? '' : ` (${s.fullName})`
     );
-    out = out.replace(new RegExp(`(?<![\\w-])${id}(?![\\w-])`, 'g'), s.fullName);
   }
+  out = replaceIdsWithNames(out, people);
+  // 5. Nazwisko wpisane przez model w mianowniku po słowie wymagającym innego przypadku.
+  out = declineNamesInText(out, people);
 
   return out
     .replace(/[ \t]{2,}/g, ' ')

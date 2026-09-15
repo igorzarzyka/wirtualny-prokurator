@@ -25,6 +25,31 @@ function ev(partial: Record<string, unknown>): Record<string, unknown> {
   return { type: 'evidence', description: '', suspectIds: [], ...partial };
 }
 
+describe('migrateCase — płeć sprzeczna z imieniem i nazwiskiem', () => {
+  it('poprawia płeć wstawioną po cichu przez dawny formularz i zostawia notatkę', () => {
+    const result = migrateCase(saved({ suspects: [{ id: 'S3', fullName: 'Ewa Nowicka', gender: 'M' }] }))!;
+    expect(result.case.suspects[0].gender).toBe('F');
+    expect(result.notes.some((n) => n.includes('Ewa Nowicka') && n.includes('kobieta'))).toBe(true);
+  });
+
+  it('nie rusza płci potwierdzonej świadomie w edytorze', () => {
+    const result = migrateCase(
+      saved({ suspects: [{ id: 'S1', fullName: 'Ewa Nowicka', gender: 'M', genderConfirmed: true }] })
+    )!;
+    expect(result.case.suspects[0].gender).toBe('M');
+    expect(result.notes).toEqual([]);
+  });
+
+  it('nie zgaduje przy słabym sygnale i jest idempotentna', () => {
+    const weak = migrateCase(saved({ suspects: [{ id: 'S1', fullName: 'Noemi Nowak', gender: 'F' }] }))!;
+    expect(weak.case.suspects[0].gender).toBe('F');
+    const once = migrateCase(saved({ suspects: [{ id: 'S1', fullName: 'Ewa Nowicka', gender: 'M' }] }))!.case;
+    const twice = migrateCase(once)!;
+    expect(twice.case.suspects[0].gender).toBe('F');
+    expect(twice.notes).toEqual([]);
+  });
+});
+
 describe('migrateCase — pola scenariusza podejrzanego', () => {
   it('przenosi truthful/privateNotes na scenarioTruthful/scenarioNotes', () => {
     const result = migrateCase(

@@ -1,5 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
-import { repairTruncatedJSON, tryParseJSON } from './llmClient';
+import { LLM_MAX_TIMEOUT_MS, LLM_TIMEOUT_MS, repairTruncatedJSON, resolveTimeoutMs, tryParseJSON } from './llmClient';
+
+describe('resolveTimeoutMs — czas per wywołanie', () => {
+  it('bez opcji — domyślny limit', () => {
+    expect(resolveTimeoutMs()).toBe(LLM_TIMEOUT_MS);
+    expect(resolveTimeoutMs({ timeoutMs: 0 })).toBe(LLM_TIMEOUT_MS);
+    expect(resolveTimeoutMs({ timeoutMs: Number.NaN })).toBe(LLM_TIMEOUT_MS);
+  });
+
+  it('werdykt może dostać więcej, ale nie ponad granicę serwera', () => {
+    expect(resolveTimeoutMs({ timeoutMs: 120_000 })).toBe(120_000);
+    expect(resolveTimeoutMs({ timeoutMs: 10_000_000 })).toBe(LLM_MAX_TIMEOUT_MS);
+  });
+});
 
 // Testy są całkowicie offline — dotykają wyłącznie parsera odpowiedzi, nigdy fetcha.
 // Każdy przypadek to realny kształt uszkodzenia obserwowany na Llamie 3.3 70B przy

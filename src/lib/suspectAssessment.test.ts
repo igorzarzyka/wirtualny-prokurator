@@ -168,6 +168,13 @@ describe('assessSuspects — stanowisko przy nierozstrzygniętym werdykcie', () 
     expect(byId(result, 'S1').summary).toContain('Nie zadano żadnego pytania');
   });
 
+  it('wypowiedź, za którą padło napomnienie, nie jest odpowiedzią — karta nie ma więcej odpowiedzi niż pytań', () => {
+    const caseData = caseWith([suspect('S1')]);
+    const result = assess({ caseData, messages: [ask('S1'), answer('S1'), ask('S1', { isAdmonition: true }), answer('S1')] });
+    expect(byId(result, 'S1').questionsAsked).toBe(1);
+    expect(byId(result, 'S1').answersGiven).toBe(1);
+  });
+
   it('liczniki materiału są odmienione przez liczebnik (3 sprzeczności, nie "3 sprzeczność")', () => {
     const caseData = caseWith([suspect('S1')]);
     const nodes = ['n1', 'n2', 'n3'].map((id) => node({ id, status: 'contradiction', suspects: ['S1'] }));
@@ -358,9 +365,54 @@ describe('closingStatement', () => {
       crossWitnessConflicts: [],
       chargeLies: 0,
       evasiveAnswers: 0,
+      admissions: [],
+      actAdmitted: false,
+      exculpatory: [],
       ...overrides,
     };
   }
+
+  it('oskarżony z przyznaniem DO CZYNU — zdanie przytacza przyznanie', () => {
+    const reasoning = reasoningWith({ accusedId: 'S1', charge: 'Art. 148 §4 KK' });
+    const text = closingStatement(
+      assessmentFor('S1', { standing: 'accused', answersGiven: 2, admissions: ['Uderzyłem go statuetką'], actAdmitted: true }),
+      caseData,
+      reasoning
+    );
+    expect(text).toContain('wnosi o postawienie zarzutu');
+    expect(text).toContain('przyznał się do czynu: „Uderzyłem go statuetką"');
+  });
+
+  it('przyznanie tylko do ELEMENTU nie może być nazwane przyznaniem do czynu', () => {
+    // Sekcja „Przyznanie się" tagowała ten sam cytat jako [ELEMENT CZYNU], a wnioski wobec
+    // przesłuchiwanych pisały o nim „przyznał się do czynu" — jeden dokument mówił o tym samym
+    // zdaniu dwie różne rzeczy.
+    const reasoning = reasoningWith({ accusedId: 'S1', charge: 'Art. 148 §1 KK' });
+    const text = closingStatement(
+      assessmentFor('S1', { standing: 'accused', answersGiven: 2, admissions: ['Zabrałem laptopa'], actAdmitted: false }),
+      caseData,
+      reasoning
+    );
+    expect(text).toContain('przyznał się do elementu czynu: „Zabrałem laptopa"');
+    expect(text).not.toContain('przyznał się do czynu');
+  });
+
+  it('przed werdyktem przyznanie nie udaje wniosku prokuratora', () => {
+    const text = closingStatement(
+      assessmentFor('S1', { standing: 'accused', answersGiven: 1, admissions: ['Uderzyłem go'] }),
+      caseData,
+      null
+    );
+    expect(text).toContain('werdykt nie został jeszcze wydany');
+    expect(text).not.toContain('wnosi o postawienie zarzutu');
+  });
+
+  it('płeć sprzeczna z nazwiskiem nie daje hybrydy „Ewy Nowicki"', () => {
+    const data = caseWith([suspect('S1', { fullName: 'Ewa Nowicka', gender: 'M' })]);
+    const text = closingStatement(assessmentFor('S1', { standing: 'cleared', answersGiven: 1 }), data, null);
+    expect(text).not.toContain('Nowicki');
+    expect(text.startsWith('Ewa Nowicka:')).toBe(true);
+  });
 
   it('zdanie dla oskarżonego różni się od zdania dla oczyszczonego', () => {
     const reasoning = reasoningWith({ accusedId: 'S1', charge: 'zabójstwo (art. 148 § 1 k.k.)' });
@@ -445,6 +497,90 @@ describe('liczniki sprzeczności — jedno źródło dla nagłówka i kart', () 
     const total = incriminatingContradictions(nodes).length;
     for (const id of ['S1', 'S2']) expect(total).toBeGreaterThanOrEqual(contradictionsFor(nodes, id).length);
     expect(total).toBe(2);
+  });
+});
+
+describe('assessSuspects — przyznanie się i materiał oczyszczający', () => {
+  const admissionNode = (saidBy: SuspectId, quote: string) =>
+    node({ id: `admission-${saidBy}`, admission: true, quote, saidBy: [saidBy], polarity: 'incriminating', status: 'confirmed' });
+
+  it('przyznanie się nigdy nie daje „materiał niejednoznaczny" — nawet bez werdyktu', () => {
+    const caseData = caseWith([suspect('S1')]);
+    const nodes = [admissionNode('S1', 'Uderzyłem go statuetką'), node({ id: 'n1', status: 'contradiction', suspects: ['S1'] })];
+    const a = byId(assess({ caseData, messages: [answer('S1')], nodes }), 'S1');
+    expect(a.standing).toBe('accused');
+    expect(a.summary).toContain('Uderzyłem go statuetką');
+    expect(a.summary).not.toContain('niejednoznaczny');
+  });
+
+  it('przyznanie z werdyktu trafia na kartę osoby', () => {
+    const caseData = caseWith([suspect('S1'), suspect('S2')]);
+    const reasoning = reasoningWith({ accusedId: 'S1', admissions: [{ suspectId: 'S1', statement: 'To ja go uderzyłem' }] });
+    const result = assess({ caseData, messages: [answer('S1'), answer('S2')], reasoning });
+    expect(byId(result, 'S1').admissions).toEqual(['To ja go uderzyłem']);
+    expect(byId(result, 'S2').admissions).toEqual([]);
+  });
+
+  it('osoba z przyznaniem nie jest „oczyszczona", nawet gdy werdykt wskazał kogoś innego', () => {
+    const caseData = caseWith([suspect('S1'), suspect('S2')]);
+    const reasoning = reasoningWith({
+      accusedId: 'S2',
+      perSuspect: [{ suspectId: 'S1', standing: 'cleared', summary: 'Nic mu nie zarzucono.' }],
+    });
+    const a = byId(assess({ caseData, messages: [answer('S1')], nodes: [admissionNode('S1', 'Uderzyłem go')], reasoning }), 'S1');
+    expect(a.standing).toBe('unresolved');
+    expect(a.summary).toContain('wymaga weryfikacji');
+  });
+
+  it('alibi potwierdzone dowodem (węzeł oczyszczający) daje cleared bez świadka', () => {
+    const caseData = caseWith([suspect('S1')]);
+    const nodes = [node({ id: 'ev-bilet', label: 'Bilet z kina', polarity: 'exculpatory', status: 'confirmed', outcomeBy: ['S1'] })];
+    const a = byId(assess({ caseData, messages: [answer('S1')], nodes }), 'S1');
+    expect(a.standing).toBe('cleared');
+    expect(a.summary).toContain('Bilet z kina');
+  });
+
+  it('„unresolved" od modelu przy materiale wyłącznie oczyszczającym i innym sprawcy → cleared', () => {
+    const caseData = caseWith([suspect('S1'), suspect('S2')]);
+    const nodes = [node({ id: 'ev-portier', label: 'Zapis portiera', polarity: 'exculpatory', status: 'confirmed', outcomeBy: ['S2'] })];
+    const reasoning = reasoningWith({
+      accusedId: 'S1',
+      perSuspect: [{ suspectId: 'S2', standing: 'unresolved', summary: 'Materiał niejednoznaczny.' }],
+    });
+    // Rozbieżność ze wskazanym sprawcą nie obciąża świadka.
+    const crossWitness = [conflict('S1', 'S2')];
+    const a = byId(assess({ caseData, messages: [answer('S1'), answer('S2')], nodes, reasoning, crossWitness }), 'S2');
+    expect(a.standing).toBe('cleared');
+  });
+
+  it('zdanie o osobie oczyszczonej wymienia OBA nazwiska, bez „tej osoby"', () => {
+    const caseData = caseWith([
+      suspect('S1', { fullName: 'Kamil Grabowski', gender: 'M' }),
+      suspect('S2', { fullName: 'Ewa Nowicka', gender: 'F' }),
+    ]);
+    const nodes = [node({ id: 'ev-sms', polarity: 'exculpatory', status: 'confirmed', outcomeBy: ['S2'] })];
+    const reasoning = reasoningWith({
+      accusedId: 'S1',
+      accusedName: 'Kamil Grabowski',
+      perSuspect: [{ suspectId: 'S2', standing: 'unresolved', summary: 'Materiał niejednoznaczny.' }],
+    });
+    const a = byId(assess({ caseData, messages: [answer('S1'), answer('S2')], nodes, reasoning }), 'S2');
+    expect(a.summary).toContain('Kamil Grabowski');
+    expect(a.summary).toContain('Ewy Nowickiej');
+    expect(a.summary).not.toContain('tej osoby');
+  });
+
+  it('„unresolved" od modelu zostaje, gdy osoba ma obciążającą sprzeczność', () => {
+    const caseData = caseWith([suspect('S1'), suspect('S2')]);
+    const nodes = [
+      node({ id: 'ev-portier', polarity: 'exculpatory', status: 'confirmed', outcomeBy: ['S2'] }),
+      node({ id: 'n1', status: 'contradiction', outcomeBy: ['S2'] }),
+    ];
+    const reasoning = reasoningWith({
+      accusedId: 'S1',
+      perSuspect: [{ suspectId: 'S2', standing: 'unresolved', summary: 'Materiał niejednoznaczny.' }],
+    });
+    expect(byId(assess({ caseData, messages: [answer('S2')], nodes, reasoning }), 'S2').standing).toBe('unresolved');
   });
 });
 

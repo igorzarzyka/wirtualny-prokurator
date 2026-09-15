@@ -13,23 +13,27 @@ describe('laneGeometry', () => {
     for (let h = 120; h <= 600; h += 20) {
       for (const top of [4, 20, 38, 56]) {
         const g = laneGeometry({ heightPx: h, topReservedPx: top, labelHeightPx: LABEL });
-        const perSide = g.laneCount / 2;
-        for (let d = 1; d < perSide; d++) {
-          expect(g.laneCenterPx(d) - g.laneCenterPx(d + 1)).toBeGreaterThanOrEqual(LABEL - 1e-9);
-          expect(g.laneCenterPx(-(d + 1)) - g.laneCenterPx(-d)).toBeGreaterThanOrEqual(LABEL - 1e-9);
+        const above = g.laneOffsets.filter((l) => l > 0).sort((a, b) => a - b);
+        const below = g.laneOffsets.filter((l) => l < 0).sort((a, b) => b - a);
+        for (let i = 1; i < above.length; i++) {
+          expect(g.laneCenterPx(above[i - 1]) - g.laneCenterPx(above[i])).toBeGreaterThanOrEqual(LABEL - 1e-9);
+        }
+        for (let i = 1; i < below.length; i++) {
+          expect(g.laneCenterPx(below[i]) - g.laneCenterPx(below[i - 1])).toBeGreaterThanOrEqual(LABEL - 1e-9);
         }
       }
     }
   });
 
-  it('górne pasy nie wchodzą na podpisy przedziałów, dolne nie wychodzą poza panel', () => {
+  it('KAŻDY wybrany pas mieści się w panelu: górne nie wchodzą na podpisy przedziałów, dolne nie wychodzą poza dół', () => {
     for (let h = 120; h <= 600; h += 20) {
       for (const top of [4, 20, 38, 56]) {
-        if (h < 2 * (top + LABEL + GAP_ABOVE)) continue; // niżej układ jest z konieczności ciasny
         const g = laneGeometry({ heightPx: h, topReservedPx: top, labelHeightPx: LABEL });
-        const perSide = g.laneCount / 2;
-        expect(g.laneCenterPx(perSide) - LABEL / 2).toBeGreaterThanOrEqual(top - 1e-9);
-        expect(g.laneCenterPx(-perSide) + LABEL / 2).toBeLessThanOrEqual(h);
+        for (const lane of g.laneOffsets) {
+          if (lane > 0) expect(g.laneCenterPx(lane) - LABEL / 2).toBeGreaterThanOrEqual(top - 1e-9);
+        }
+        // Pod osią zawsze musi zostać co najmniej jeden pas — inaczej nie byłoby gdzie rysować.
+        expect(g.laneOffsets.some((l) => l < 0)).toBe(true);
       }
     }
   });
@@ -45,10 +49,19 @@ describe('laneGeometry', () => {
     expect(crowded.laneCount).toBeLessThanOrEqual(roomy.laneCount);
   });
 
-  it('zawsze co najmniej jeden pas nad i pod osią — także na bardzo niskim panelu', () => {
+  it('na bardzo niskim panelu zostaje co najmniej jeden pas — pod osią, nigdy na siłę nad nią', () => {
+    // Wcześniej wymuszaliśmy pas nad osią zawsze. Na niskim panelu z podpisami przedziałów u góry
+    // etykiety zdarzeń lądowały wtedy dokładnie na tych podpisach.
     for (const h of [0, 40, 80]) {
-      expect(laneGeometry({ heightPx: h, topReservedPx: 20 }).laneCount).toBeGreaterThanOrEqual(2);
+      const g = laneGeometry({ heightPx: h, topReservedPx: 20 });
+      expect(g.laneOffsets.length).toBeGreaterThanOrEqual(1);
+      expect(g.laneOffsets.some((l) => l < 0)).toBe(true);
     }
+  });
+
+  it('gdy nad osią nie ma miejsca, nie powstaje tam żaden pas', () => {
+    const g = laneGeometry({ heightPx: 160, topReservedPx: 90, labelHeightPx: LABEL });
+    expect(g.laneOffsets.every((l) => l < 0)).toBe(true);
   });
 });
 

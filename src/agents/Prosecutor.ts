@@ -10,6 +10,7 @@ import {
 import { callLLM, MODEL_PROSECUTOR } from './llmClient';
 import { judgeFactCoverage, FactJudgeResult } from './FactJudge';
 import { checkFormalRegister } from '../lib/politeness';
+import { sharesVerbatimRun } from '../lib/textLabels';
 import { buildCaseContextBlock } from './caseContext';
 import { FollowUpFocus, focusInstruction, pickFollowUpFocus, resolveFocus } from './followUpTargeting';
 
@@ -149,7 +150,7 @@ function otherSuspectSignificantPhrases(messages: Message[], targetId: string): 
 }
 
 interface ValidationFail {
-  reason: 'length' | 'no_addressing' | 'informal' | 'cross_evidence' | 'mixing' | 'loop' | 'garbled';
+  reason: 'length' | 'no_addressing' | 'informal' | 'cross_evidence' | 'mixing' | 'foreign_quote' | 'loop' | 'garbled';
   matchedPrev?: string;
   /** Konkretne słowa, które złamały rejestr — trafiają do ostrzeżenia przy ponowieniu. */
   hits?: string[];
@@ -203,6 +204,17 @@ function validateQuestion(
     for (const phrase of otherPhrases) {
       if (lowerTrimmed.includes(phrase)) return { ok: false, fail: { reason: 'mixing' } };
     }
+  }
+
+  // Dosłowny cytat z zeznań INNEJ osoby — bez względu na formę atrybucji. Pod zakładką
+  // przesłuchiwanego lądowały wtedy całe zdania kogoś innego, a model odpowiadający za świadka
+  // potrafił je kontynuować w pierwszej osobie. Streszczenie w trzeciej osobie przechodzi.
+  const foreignSpeaker = (ctx.messages ?? []).find(
+    (m) => m.sender === 'suspect' && m.suspectId !== ctx.target.id && sharesVerbatimRun(trimmed, m.text)
+  )?.suspectId;
+  if (foreignSpeaker) {
+    const name = ctx.caseData.suspects.find((s) => s.id === foreignSpeaker)?.fullName ?? foreignSpeaker;
+    return { ok: false, fail: { reason: 'foreign_quote', hits: [name] } };
   }
 
   // Odrzuć jeśli pytanie jest zbyt podobne do któregoś już zadanego tej osobie.
@@ -370,6 +382,12 @@ ZAKAZ słów: Ty, Ciebie, Tobie, Twój, Twoja, "powiedz", "wyjaśnij mi", "pami�
     return `═══ POPRZEDNIA PRÓBA PRZYPISAŁA ŚWIADKOWI CUDZE SŁOWA ═══
 Zdanie, które zacytowałeś, wypowiedziała INNA osoba. Nie przypisuj go ${buildAddressing(ctx.target)}.
 Zadaj pytanie o to, co powiedział TEN świadek, albo wyraźnie zaznacz, że cytujesz innego świadka z imienia i nazwiska.`;
+  }
+  if (fail.reason === 'foreign_quote') {
+    const who = fail.hits?.[0] ?? 'inna osoba';
+    return `═══ POPRZEDNIA PRÓBA PRZEPISAŁA DOSŁOWNIE ZEZNANIE INNEJ OSOBY (${who}) ═══
+NIE cytuj cudzych zeznań słowo w słowo. Streść je jednym zdaniem w trzeciej osobie („${who} zeznał(a), że…")
+i zapytaj ${buildAddressing(ctx.target)} o JEGO/JEJ własną wiedzę na ten temat.`;
   }
   if (fail.reason === 'cross_evidence') {
     return `═══ POPRZEDNIA PRÓBA POWOŁAŁA SIĘ NA NIEWŁAŚCIWY DOWÓD ═══

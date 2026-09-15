@@ -54,12 +54,29 @@ DIST_DIR = Path(__file__).resolve().parent.parent / "dist"
 app = Flask(__name__, static_folder=str(DIST_DIR), static_url_path="")
 
 
+# Czas oczekiwania na dostawcę. Klient deklaruje go per wywołanie (werdykt
+# potrzebuje dłużej niż zwykłe pytanie), serwer przycina do bezpiecznego
+# zakresu — wartość spoza niego albo nie-liczba daje domyślne 60 s.
+DEFAULT_TIMEOUT_SEC = 60
+MIN_TIMEOUT_SEC = 10
+MAX_TIMEOUT_SEC = 150
+
+
+def clamp_timeout(value) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return DEFAULT_TIMEOUT_SEC
+    if value != value:  # NaN
+        return DEFAULT_TIMEOUT_SEC
+    return float(min(max(value, MIN_TIMEOUT_SEC), MAX_TIMEOUT_SEC))
+
+
 def call_upstream(
     tier: str,
     system_prompt: str,
     user_content: str,
     temperature: float,
     max_tokens: int,
+    timeout_sec: float = DEFAULT_TIMEOUT_SEC,
 ):
     """Woła prawdziwy endpoint dostawcy z kluczem po stronie serwera, z
     fallbackiem modeli na 400/404 — dokładnie ta sama logika co dawniej
@@ -94,7 +111,7 @@ def call_upstream(
                     "<|end_header_id|>",
                 ],
             },
-            timeout=60,
+            timeout=timeout_sec,
         )
         is_model_not_found = response.status_code in (400, 404)
         if is_model_not_found and fallback_idx + 1 < len(fallback_chain):
@@ -133,6 +150,7 @@ def llm_proxy():
     user_content = payload.get("userContent")
     temperature = payload.get("temperature", 0.5)
     max_tokens = payload.get("maxTokens", 500)
+    timeout_sec = clamp_timeout(payload.get("timeoutSec", DEFAULT_TIMEOUT_SEC))
 
     valid_tier = tier in ("reasoning", "fast")
     valid_prompt = isinstance(system_prompt, str)
@@ -142,7 +160,12 @@ def llm_proxy():
 
     try:
         upstream = call_upstream(
-            tier, system_prompt, user_content, temperature, max_tokens
+            tier,
+            system_prompt,
+            user_content,
+            temperature,
+            max_tokens,
+            timeout_sec,
         )
     except requests.RequestException as e:
         return jsonify({"error": {"message": str(e)}}), 502

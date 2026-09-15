@@ -12,11 +12,16 @@
  *  Zasada nadrzędna: nic nie jest zgadywane z tekstu autora — ani z etykiety dowodu, ani
  *  z adresu, ani z tytułu. Sprawy są dowolne, pisane po polsku przez użytkownika, i migracja
  *  ma działać tak samo dla sprawy o czterech podejrzanych, jak dla sprawy o jednym.
+ *  Jedyny wyjątek to płeć sprzeczna z GRAMATYCZNĄ formą imienia lub nazwiska (krok 6): tam
+ *  forma przesądza („Nowicka" jest kobietą), a zapisana wartość pochodzi z cichej wartości
+ *  domyślnej dawnego formularza. Płci potwierdzonej przez autora migracja nie rusza nigdy,
+ *  a każdą poprawkę zgłasza w notatce.
  */
 
 import type { CaseData } from '../types';
 import { newCaseId } from './caseIdentity';
 import { countLabel } from './plural';
+import { genderSignal } from './polishNames';
 
 type Evidence = CaseData['keyEvidence'][number];
 
@@ -27,7 +32,7 @@ export interface CaseMigrationResult {
   notes: string[];
 }
 
-/** Identyfikator dowodu opisującego miejsce ujawnienia ofiary w dwóch sprawach wbudowanych.
+/** Identyfikator dowodu opisującego miejsce znalezienia ciała w dwóch sprawach wbudowanych.
  *
  *  JEDYNE miejsce w całym projekcie, w którym wolno spojrzeć na id dowodu — i tylko dlatego,
  *  że to jednorazowa naprawa REKORDÓW zapisanych, zanim istniało pole `kind` (sprawy wbudowane
@@ -161,5 +166,21 @@ export function migrateCase(raw: unknown): CaseMigrationResult | null {
     notes.push(`${countLabel(coordsStripped, 'dowód', 'dowody', 'dowodów')}: adres bez potwierdzonych współrzędnych.`);
   }
 
-  return { case: { ...base, id, keyEvidence }, notes };
+  const suspects = Array.isArray(base.suspects) ? base.suspects.map((s) => migrateGender(s, notes)) : base.suspects;
+
+  return { case: { ...base, id, keyEvidence, suspects }, notes };
+}
+
+/** Krok 6 — płeć sprzeczna z polską formą imienia lub nazwiska. Dawny formularz po cichu
+ *  wstawiał „mężczyzna" każdej nowej osobie, więc zapisy mają „Ewę Nowicką" jako mężczyznę:
+ *  raport pisał „Wobec Ewy Nowicki", prokurator mówił „Panie Nowicka", a symulacja odpowiadała
+ *  w rodzaju męskim. Poprawiamy wyłącznie płeć, której autor nie potwierdził świadomie w edytorze,
+ *  i zawsze zostawiamy notatkę. */
+function migrateGender(s: CaseData['suspects'][number], notes: string[]): CaseData['suspects'][number] {
+  if (!isPlainRecord(s) || s.genderConfirmed === true || typeof s.fullName !== 'string') return s;
+  const signal = genderSignal(s.fullName);
+  if (!signal || signal.strength !== 'strong' || signal.gender === s.gender) return s;
+  const label = signal.gender === 'F' ? 'kobieta' : 'mężczyzna';
+  notes.push(`${s.id} ${s.fullName}: płeć poprawiona na „${label}" — zapisana nie pasowała do imienia i nazwiska. Sprawdź w edytorze.`);
+  return { ...s, gender: signal.gender };
 }

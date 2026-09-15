@@ -34,6 +34,13 @@ describe('verdictHeadline', () => {
 
   it('awaria analizy nie udaje decyzji merytorycznej', () => {
     expect(verdictHeadline(null)).toContain('przyczyn technicznych');
+    expect(verdictHeadline(reasoning({ accusedId: null, decisionSource: 'technical' }))).toContain('przyczyn technicznych');
+  });
+
+  it('wskazanie z reguły przyznania mówi o swojej podstawie', () => {
+    const text = verdictHeadline(reasoning({ decisionSource: 'admission_rule' }));
+    expect(text).toContain('Kamil Grabowski');
+    expect(text).toContain('przyznanie się do czynu');
   });
 
   it('nie wkleja listy ustaleń — uzasadnienie ma w raporcie własną sekcję', () => {

@@ -48,17 +48,32 @@ const SUSPECT_HEX: Record<string, string> = {
 
 function colorFor(node: TestimonyNode, caseData: CaseData, role: NodeRole): string {
   if (role === 'victim') return '#dc2626';
-  if (role === 'admission') return '#b91c1c';
+  if (role === 'admission') return node.admissionScope === 'element' ? '#b45309' : '#b91c1c';
   if (role === 'contradiction') return '#ef4444';
   if (role === 'supporting') return '#22c55e';
   if (role === 'suspect') {
     const s = caseData.suspects.find((sus) => sus.id === node.id);
     return s ? SUSPECT_HEX[s.color] ?? '#94a3b8' : '#94a3b8';
   }
-  // parsed — kolor podmiotu (jeśli wskazany).
+  // parsed — kolor podmiotu (jeśli wskazany), przygaszony względem węzła samej osoby. Wcześniej był
+  // to 9-znakowy kod z kanałem alfa („#8b5cf6cc"), którego Cytoscape nie przyjmuje — każdy taki węzeł
+  // spadał do domyślnej szarości, więc fakty dotyczące osoby nie miały jej koloru.
   const subj = node.suspects[0];
   const subjSuspect = caseData.suspects.find((sus) => sus.id === subj);
-  return subjSuspect ? SUSPECT_HEX[subjSuspect.color] + 'cc' : '#64748b';
+  const hex = subjSuspect ? SUSPECT_HEX[subjSuspect.color] : undefined;
+  return hex ? mixHex(hex, GRAPH_BACKGROUND_HEX, 0.8) : '#64748b';
+}
+
+/** Tło płótna grafu — do przygaszania kolorów bez kanału alfa. */
+const GRAPH_BACKGROUND_HEX = '#020617';
+
+/** Kolor `hex` nałożony z kryciem `alpha` na tło `bg` — wynik jako poprawny 7-znakowy kod. */
+function mixHex(hex: string, bg: string, alpha: number): string {
+  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [a, b] = [rgb(hex), rgb(bg)];
+  return `#${a
+    .map((v, i) => Math.round(v * alpha + b[i] * (1 - alpha)).toString(16).padStart(2, '0'))
+    .join('')}`;
 }
 
 /** Layout preset — używamy własnych pozycji obliczanych w `computePresetPositions`. */
@@ -240,6 +255,17 @@ const stylesheet: StylesheetJson = [
     } as any,
   },
   {
+    // Przyznanie do SAMEGO czynu — największy element grafu. Przyznanie do zabrania laptopa nie
+    // może wyglądać ważniej niż przyznanie do zabicia.
+    selector: 'node[role = "admission"][scope = "act"]',
+    style: { width: 60, height: 60, 'border-width': 4, 'border-color': '#fde047', 'font-size': 14, 'z-index': 12 } as any,
+  },
+  {
+    // Przyznanie do elementu pobocznego (zacieranie śladów) — mniejsza, bursztynowa gwiazda.
+    selector: 'node[role = "admission"][scope = "element"]',
+    style: { width: 36, height: 36, 'border-width': 2, 'border-color': '#f59e0b', 'font-size': 12, color: '#fcd34d' } as any,
+  },
+  {
     selector: 'node[role = "victim"]',
     style: {
       width: 56,
@@ -382,6 +408,7 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
           id: n.id,
           label: n.label,
           role,
+          scope: n.admissionScope ?? '',
           type: n.type,
           bg: colorFor(n, caseData, role),
         },
@@ -609,10 +636,10 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
           <span className="w-2 h-2 rounded-full bg-amber-500" /> Podejrzany
         </span>
         <span className="flex items-center gap-1.5 text-amber-200">
-          <span className="text-[11px] leading-none text-red-600">★</span> Przyznanie się
+          <span className="text-[11px] leading-none text-red-600">★</span> Przyznanie się (duża — do czynu)
         </span>
         <span className="flex items-center gap-1.5 text-slate-300">
-          <span className="w-2 h-2 rotate-45 bg-rose-500" /> Sprzeczność / obciążenie
+          <span className="w-2 h-2 rotate-45 bg-rose-500" /> Sprzeczność / obalona wersja
         </span>
         <span className="flex items-center gap-1.5 text-slate-300">
           <span className="w-2 h-2 rotate-45 bg-green-500" /> Potwierdzenie / alibi
@@ -670,6 +697,11 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
         const relatedSuspects = activeNode.suspects
           .map((sid) => caseData.suspects.find((s) => s.id === sid))
           .filter((s): s is (typeof caseData.suspects)[number] => Boolean(s));
+        // Kto to zeznał — węzeł o jednej osobie wypowiedziany przez inną stoi na jej karcie
+        // i bez podpisu wyglądał jak jej własne słowa.
+        const speakers = (activeNode.saidBy ?? [])
+          .map((sid) => caseData.suspects.find((s) => s.id === sid))
+          .filter((s): s is (typeof caseData.suspects)[number] => Boolean(s));
 
         return (
           <div className="absolute top-14 right-4 z-20 max-w-sm bg-slate-900/95 border border-slate-700 rounded-lg px-3 py-2.5 shadow-xl pointer-events-none">
@@ -677,6 +709,19 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
               {roleLabel[role]} · {typeLabel[activeNode.type] ?? activeNode.type}
             </p>
             <p className="text-[13px] text-slate-100 font-bold leading-snug mb-1.5">{activeNode.label}</p>
+            {speakers.length > 0 && role !== 'suspect' && role !== 'victim' && (
+              <p className="text-[10px] text-slate-400 mb-0.5">
+                Źródło — zeznanie:{' '}
+                {speakers.map((s, i) => (
+                  <span key={s.id}>
+                    <span className="font-bold" style={{ color: SUSPECT_HEX[s.color] ?? '#94a3b8' }}>
+                      {s.fullName}
+                    </span>
+                    {i < speakers.length - 1 ? ', ' : ''}
+                  </span>
+                ))}
+              </p>
+            )}
             {role === 'parsed' && relatedSuspects.length > 0 && (
               <p className="text-[10px] text-slate-400 mb-0.5">
                 Wspomniane w zeznaniach:{' '}
@@ -695,10 +740,21 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
             )}
             {role === 'admission' && (
               <p className="text-[10px] text-amber-300 italic leading-snug">
-                {activeNode.quote ? `„${activeNode.quote}"` : 'Przyznanie się do czynu w zeznaniu.'}
+                <span className="not-italic font-bold">
+                  {activeNode.admissionScope === 'element' ? 'Przyznanie się do elementu czynu: ' : 'Przyznanie się do czynu: '}
+                </span>
+                {activeNode.quote ? `„${activeNode.quote}"` : '—'}
               </p>
             )}
-            {role === 'contradiction' && (
+            {(activeNode.refutesClaimOf ?? []).length > 0 && (
+              <p className="text-[10px] text-rose-300 leading-snug mb-0.5">
+                Obala wcześniejszą wersję:{' '}
+                {(activeNode.refutesClaimOf ?? [])
+                  .map((sid) => caseData.suspects.find((s) => s.id === sid)?.fullName ?? sid)
+                  .join(', ')}
+              </p>
+            )}
+            {role === 'contradiction' && !(activeNode.refutesClaimOf ?? []).length && (
               <p className="text-[10px] text-rose-400/90 font-mono">Fakt obciążający — wersja się nie spina</p>
             )}
             {role === 'supporting' && (
