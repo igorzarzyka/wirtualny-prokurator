@@ -8,6 +8,7 @@
 
 import type { CaseData, CharacterBrief, CrossWitnessContradiction, Message } from '../types';
 
+import { inQuotes } from './quoteParts';
 /** Litery z polskimi znakami — JS-owe `\b` zna tylko ASCII, więc „Łukasz" nie ma dla niego
  *  granicy słowa. */
 const PL_WORD_CHAR = 'a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ0-9';
@@ -47,7 +48,7 @@ export function suspectLink(
   const shared = (caseData.keyEvidence ?? []).find(
     (e) => e.suspectIds.includes(aId) && e.suspectIds.includes(bId)
   );
-  if (shared) return `obie osoby dotyczy dowód „${shared.label}"`;
+  if (shared) return `obie osoby dotyczy dowód ${inQuotes(shared.label)}`;
 
   const conflict = crossWitness.find((c) => {
     const pair: string[] = [c.statementA.suspectId, c.statementB.suspectId];

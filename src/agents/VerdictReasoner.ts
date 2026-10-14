@@ -1,21 +1,29 @@
-import { Message, CaseData, CrossWitnessContradiction, VerdictReasoning, SuspectId, AdmissionScope } from '../types';
-import { callLLMJson, MODEL_PROSECUTOR } from './llmClient';
+import { Message, CaseData, CrossWitnessContradiction, VerdictReasoning, SuspectId, AdmissionScope, ActCircumstance, MotiveKind } from '../types';
+import { inQuotes } from '../lib/quoteParts';
+import { restatesAct } from './Parser';
+import { speaksOfSelf } from '../lib/reportedSpeech';
+import { asReading, readsAsOwnAct, type AdmissionReader } from './AdmissionCheck';
+import { callLLMJson, LLMJsonError, MODEL_PROSECUTOR, type LLMFailure } from './llmClient';
 import { buildCaseContextBlock } from './caseContext';
-import { resolveSuspectRef, resolveSuspectRefs } from '../lib/suspectIds';
+import { resolveSuspectRef } from '../lib/suspectIds';
 import { humanizeRefs } from '../lib/evidenceRefs';
 import { allSuspectLinks } from '../lib/suspectLinks';
-import { quoteAppearsInText, sameQuote, sharedTokenCount, statementsMatch } from '../lib/textLabels';
+import { sameQuote, statementsMatch } from '../lib/textLabels';
 import {
-  detectActAdmission,
-  detectAffect,
-  hasNegation,
-  mentionsViolence,
-  relatesToAct,
-  sentencesOf,
-  stripAffectDenials,
-} from '../lib/confessionSignals';
-import { mentionsPerson } from '../lib/personMentions';
-import { crimeSceneEvidence } from '../lib/caseAccess';
+  caseClockTimes,
+  caseVocabulary,
+  FOREIGN_WORD_LIMIT,
+  foreignClockTimes,
+  foreignWords,
+  inventedEvidenceKinds,
+  PROSE_FOREIGN_LIMIT,
+} from '../lib/caseVocabulary';
+import { cleanQuote } from '../lib/quoteClean';
+import { anchorInAnswers, anchorQuote } from '../lib/quoteAnchor';
+import { toDetectedLies, toWitnessSupport, type Findings } from '../lib/findings';
+import { sentenceIndexOf, sentencesOf } from '../lib/sentences';
+import type { CaseRegistry, Fact } from '../lib/facts';
+import { establishedFactsFrom, logicalChainFrom, materialAgainst, summaryFor } from '../lib/reportFromFindings';
 import { accusativeOf, genitiveOf } from '../lib/polishNames';
 
 type Standing = VerdictReasoning['perSuspect'][number]['standing'];
@@ -30,9 +38,7 @@ const RATIONALE_LIMIT = 320;
 const JUSTIFICATION_LIMIT = 1400;
 const MOTIVE_LIMIT = 400;
 const SUMMARY_LIMIT = 240;
-const FACT_LIMIT = 200;
 const LIE_LIMIT = 200;
-const CHAIN_LIMIT = 240;
 const LEGAL_LIMIT = 100;
 const ADMISSION_LIMIT = 220;
 
@@ -48,8 +54,8 @@ const TECHNICAL_JUSTIFICATION =
   'Werdykt nierozstrzygnięty z przyczyn technicznych, nie merytorycznych.';
 
 /** Werdykt to największy prompt i najdłuższa odpowiedź w całej sesji (pełny transkrypt, katalog
- *  dowodów, JSON z 13 polami). Domyślne 45 s bywało za mało i wtedy przepadała CAŁA analiza —
- *  razem z przyznaniem się, które było w transkrypcie. */
+ *  dowodów, JSON z 13 polami). Domyślne 45 s bywa za mało, a wtedy przepada CAŁA analiza —
+ *  razem z przyznaniem się, które jest w transkrypcie. */
 const VERDICT_TIMEOUT_MS = 120_000;
 
 const DEFAULT_CHARGE = 'Brak rozstrzygnięcia — odpowiedź modelu była niekompletna.';
@@ -62,11 +68,15 @@ const ADMISSION_RATIONALE =
 export interface VerdictExtras {
   /** Przyznania się zarejestrowane w przesłuchaniu (Parser, z cytatem sprawdzonym w odpowiedzi). */
   admissions?: Array<{ suspectId: string; quote: string; scope?: AdmissionScope }>;
-  /** Powody podane przez same osoby — dosłowne cytaty sprawdzone w odpowiedzi. */
-  motives?: Array<{ suspectId: string; quote: string }>;
+  /** Powody podane przez same osoby — dosłowne cytaty sprawdzone w odpowiedzi, z kategorią. */
+  motives?: Array<{ suspectId: string; quote: string; kind?: MotiveKind }>;
+  /** Okoliczności czynu opisane przez same osoby (nagłe emocje, brak zamiaru, plan). */
+  circumstances?: Array<ActCircumstance & { suspectId: string }>;
+  /** Fakty z akt — źródło sekcji „ustalone fakty". */
+  evidenceFacts?: Fact[];
   /** Odwołane wcześniejsze wersje: osoba sama przyznała fakt, któremu zaprzeczała, albo zaprzeczyła
    *  temu, co pokazuje okazany dowód. `relevance` mówi, czy obalony dowód dotyczy SAMEGO czynu
-   *  (wtedy `charge`), czy sprawy ubocznej — bez niego każde takie kłamstwo było poboczne. */
+   *  (wtedy `charge`), czy sprawy ubocznej — bez niego każde takie kłamstwo byłoby poboczne. */
   retractions?: Array<{
     suspectId: string;
     quote: string;
@@ -74,11 +84,72 @@ export interface VerdictExtras {
     evidenceId?: string;
     relevance?: VerdictReasoning['detectedLies'][number]['relevance'];
   }>;
+  /** Ustalenia silnika faktów — JEDYNE źródło kłamstw i potwierdzeń między świadkami. */
+  findings?: Findings;
+  /** Czy fakty z akt były dostępne przy liczeniu ustaleń. */
+  relationAnalysis?: 'ok' | 'unavailable';
+  /** Fakty z zeznań — źródło podstawy motywu (ustalony konflikt z ofiarą). */
+  claims?: Fact[];
+  /** Rejestr sprawy — nazwa miejsca zdarzenia w toku rozumowania. */
+  registry?: CaseRegistry;
+  /** Drugie odczytanie (70B) do kontroli zamiaru przy werdykcie — podstawiane w testach. */
+  intentReader?: AdmissionReader;
 }
 
-/** Motyw zapisany jako domysł, choć osoba sama podała powód. */
-const HEDGED_MOTIVE =
-  /(można przypuszczać|prawdopodobnie|przypuszczalnie|być może|nie został[a-ząćęłńóśźż]* (?:wprost )?ustalon|nie ustalono|mógł działać|mogła działać|nie jest jasne|trudno ustalić|nie wiadomo)/i;
+/** Najwięcej odpowiedzi z przyznaniem czytanych przy werdykcie pod kątem zamiaru. */
+const INTENT_ANSWERS = 2;
+
+/** Kontrola zamiaru przy werdykcie — siatka bezpieczeństwa. Osoba przyznała się do ataku, a z tur
+ *  przesłuchania nie przyszła okoliczność „brak zamiaru": odczyt w turze mógł zawieść (długa odpowiedź,
+ *  model nazwał „chciałem go tylko odsunąć" emocją), a od zamiaru zależy, czy to w ogóle zabójstwo.
+ *  Dla każdej osoby z przyznaniem do czynu: jedno krótkie pytanie (70B) o każdą z jej odpowiedzi z faktem
+ *  ataku; przyjmowany jest wyłącznie fragment, który padł dosłownie. */
+export async function withIntentCheck(messages: Message[], caseData: CaseData, extras: VerdictExtras): Promise<VerdictExtras> {
+  const reader = extras.intentReader ?? readsAsOwnAct;
+  const circumstances = extras.circumstances ?? [];
+  const admitted = Array.from(new Set((extras.admissions ?? []).filter((a) => a.scope === 'act').map((a) => a.suspectId)));
+  const found: Array<ActCircumstance & { suspectId: string }> = [];
+  for (const suspectId of admitted) {
+    if (circumstances.some((c) => c.suspectId === suspectId && c.kind === 'no_intent')) continue;
+    const actAnswers = new Set(
+      (extras.claims ?? [])
+        .filter(
+          (f) =>
+            f.origin.kind === 'testimony' &&
+            f.origin.speakerId === suspectId &&
+            f.polarity === 'affirmed' &&
+            ((f.predicate === 'violence' && f.object === 'victim') || f.crimeLink === 'act')
+        )
+        .map((f) => (f.origin.kind === 'testimony' ? f.origin.messageId : ''))
+    );
+    const answers = messages.filter((m) => m.sender === 'suspect' && m.suspectId === suspectId && actAnswers.has(m.id)).slice(-INTENT_ANSWERS);
+    const speakerName = caseData.suspects.find((s) => s.id === suspectId)?.fullName ?? suspectId;
+    for (const m of answers) {
+      try {
+        const reading = asReading(
+          await reader({ sentence: '', question: '', speakerName, victimName: caseData.victim?.fullName ?? 'ofiara', claim: '', scope: 'intent', answer: m.text })
+        );
+        const quote = reading.noIntent ? anchorQuote(reading.noIntent, m.text)?.text.slice(0, 220) : undefined;
+        if (quote && !found.some((c) => c.quote === quote)) found.push({ suspectId, kind: 'no_intent', quote });
+      } catch (e) {
+        console.warn('[VerdictReasoner] kontrola zamiaru nieudana:', e);
+      }
+    }
+  }
+  return found.length > 0 ? { ...extras, circumstances: [...circumstances, ...found] } : extras;
+}
+
+/** Ta sama wypowiedź jako okoliczność dwa razy (z Parsera i od modelu werdyktu) — raz; gdy raz jest
+ *  „nagłymi emocjami", a raz „brakiem zamiaru", zostaje brak zamiaru (to on decyduje o kwalifikacji). */
+function uniqueCircumstances<T extends ActCircumstance & { suspectId: string }>(list: T[]): T[] {
+  const out: T[] = [];
+  for (const c of list) {
+    const i = out.findIndex((x) => x.suspectId === c.suspectId && sameQuote(x.quote, c.quote));
+    if (i < 0) out.push(c);
+    else if (c.kind === 'no_intent' && out[i].kind !== 'no_intent') out[i] = c;
+  }
+  return out;
+}
 
 /** Cytaty bez powtórzeń — ta sama wypowiedź w wersji uciętej i pełnej liczy się raz (pełna). */
 function uniqueQuotes(quotes: string[]): string[] {
@@ -125,7 +196,9 @@ export function buildEvidenceCatalog(caseData: CaseData, messages: Message[] = [
         : presented.has(e.id)
           ? 'przedstawiony w przesłuchaniu'
           : 'NIE przedstawiony w przesłuchaniu, ale jest w aktach i się liczy';
-    return `  ${e.id} (${e.label})${e.time ? ` [${e.time}]` : ''} — dotyczy: ${who}; status: ${status}.\n      ${e.description}`;
+    // „Powiązany w aktach" zamiast „dotyczy": przypisanie osoby do dowodu przez autora sprawy mówi,
+    // kogo dowód ma sprawdzić, a nie że ją obciąża — model czytał „dotyczy" jako materiał przeciwko.
+    return `  ${e.id} (${e.label})${e.time ? ` [${e.time}]` : ''} — powiązany w aktach z: ${who} (samo powiązanie nie obciąża); status: ${status}.\n      ${e.description}`;
   });
   return rows.length > 0 ? rows.join('\n') : '  (katalog pusty — brak dowodów rzeczowych)';
 }
@@ -155,6 +228,28 @@ function buildMotivesBlock(motives: VerdictExtras['motives'], caseData: CaseData
   return list.map((m) => `  • ${nameOf(caseData, m.suspectId)} [${m.suspectId}]: „${m.quote}"`).join('\n');
 }
 
+/** Kłamstwa ustalone przez silnik z faktów — model dostaje je jako materiał, a nie ustala sam. */
+function buildEngineLiesBlock(findings: Findings | undefined, caseData: CaseData): string {
+  const lies = toDetectedLies(findings, caseData);
+  if (lies.length === 0) return '  (brak)';
+  return lies
+    .map(
+      (l) =>
+        `  • ${nameOf(caseData, l.suspectId ?? '')} [${l.suspectId}] twierdził(a): „${l.statement}" — ${l.evidenceContradicting}` +
+        ` [${l.relevance === 'charge' ? 'dotyczy czynu' : 'sprawa uboczna'}]`
+    )
+    .join('\n');
+}
+
+/** Potwierdzenia wersji jednej osoby przez inną — ustalone przez silnik z faktów. */
+function buildWitnessSupportBlock(findings: Findings | undefined, caseData: CaseData): string {
+  const support = toWitnessSupport(findings, caseData);
+  if (support.length === 0) return '  (brak)';
+  return support
+    .map((c) => `  • ${c.fact} — potwierdza: ${c.confirmedBy.map((id) => nameOf(caseData, id)).join(', ')}`)
+    .join('\n');
+}
+
 function buildRetractionsBlock(retractions: VerdictExtras['retractions'], caseData: CaseData): string {
   const list = retractions ?? [];
   if (list.length === 0) return '  (brak)';
@@ -162,20 +257,23 @@ function buildRetractionsBlock(retractions: VerdictExtras['retractions'], caseDa
     .map((r) => {
       const ev = r.evidenceId ? caseData.keyEvidence.find((e) => e.id === r.evidenceId) : undefined;
       const before = r.earlierClaim ? `wcześniej: „${r.earlierClaim}"; ` : '';
-      return `  • ${nameOf(caseData, r.suspectId)} [${r.suspectId}] — ${before}${ev ? `po okazaniu „${ev.label}" ` : ''}przyznał(a): „${r.quote}"`;
+      const female = caseData.suspects.find((s) => s.id === r.suspectId)?.gender === 'F';
+      return `  • ${nameOf(caseData, r.suspectId)} [${r.suspectId}] — ${before}${ev ? `po okazaniu ${inQuotes(ev.label)} ` : ''}${female ? 'przyznała' : 'przyznał'}: „${r.quote}"`;
     })
     .join('\n');
 }
 
-/** Słowa osoby, która się przyznała, wskazujące na nagłe wzburzenie albo brak zamiaru. */
-function buildAffectBlock(admissions: VerdictExtras['admissions'], messages: Message[], caseData: CaseData): string {
-  const admitters = Array.from(new Set((admissions ?? []).map((a) => a.suspectId)));
-  const rows: string[] = [];
-  for (const id of admitters) {
-    const text = messages.filter((m) => m.sender === 'suspect' && m.suspectId === id).map((m) => m.text).join(' ');
-    for (const q of detectAffect(text)) rows.push(`  • ${nameOf(caseData, id)}: „${q}"`);
-  }
-  return rows.length > 0 ? rows.join('\n') : '  (brak)';
+/** Okoliczności czynu w słowach samych osób — kategorie nadane przez Parser, cytaty sprawdzone. */
+const CIRCUMSTANCE_LABEL: Record<ActCircumstance['kind'], string> = {
+  sudden_emotion: 'nagłe emocje',
+  no_intent: 'brak zamiaru skutku',
+  planned: 'działanie zaplanowane',
+};
+
+function buildCircumstancesBlock(circumstances: VerdictExtras['circumstances'], caseData: CaseData): string {
+  const list = circumstances ?? [];
+  if (list.length === 0) return '  (brak)';
+  return list.map((c) => `  • ${nameOf(caseData, c.suspectId)} — ${CIRCUMSTANCE_LABEL[c.kind]}: „${c.quote}"`).join('\n');
 }
 
 /** Odpowiedzi oznaczone jako wymijające — z pytaniem, na które padły. */
@@ -202,8 +300,7 @@ function buildLinksBlock(messages: Message[], caseData: CaseData, crossWitness: 
   return links.map((l) => `  • ${nameOf(caseData, l.aId)} ↔ ${nameOf(caseData, l.bId)}: ${l.reason}`).join('\n');
 }
 
-/** Kwalifikacja dobierana do ustaleń. Wcześniej szablon podsuwał gotowe „Art. 148 §1 KK" i model
- *  kopiował najcięższy wariant, także gdy sprawca sam opisał nagłą utratę kontroli. */
+/** Kwalifikacja dobierana do ustaleń, nie do najcięższego wariantu. */
 const QUALIFICATION_GUIDE = `═══ KWALIFIKACJA CZYNU — dobierz do tego, co ustalono, nie do najcięższego wariantu ═══
   • Art. 148 §1 KK — zabójstwo (umyślne pozbawienie życia).
   • Art. 148 §2 KK — zabójstwo kwalifikowane (m.in. ze szczególnym okrucieństwem, w związku z rozbojem,
@@ -217,6 +314,9 @@ Kryterium z przesłuchania: planowanie albo przygotowanie PRZED czynem → zamia
 Zacieranie śladów PO czynie (np. upozorowanie włamania) świadczy o świadomości winy, a nie o premedytacji.
 Gdy sprawca opisuje nagłą utratę kontroli w kłótni („nie planowałem", „wymknęło się spod kontroli"),
 rozważ art. 148 §4 albo 156 §3 i w chargeRationale napisz, dlaczego wybierasz ten, a nie inny przepis.
+Gdy sprawca opisuje, że NIE CHCIAŁ skutku (np. cios albo pchnięcie, po którym ofiara upadła i doznała urazu), a nic
+w materiale nie wskazuje zamiaru pozbawienia życia ani przygotowania — to NIE jest art. 148: wybierz art. 155 KK
+(nieumyślne spowodowanie śmierci) albo art. 156 §3 KK (gdy zamiar obejmował ciężkie obrażenia).
 Art. 9 §1 KK (umyślność) wpisuj do legalBasis tylko wtedy, gdy przyjmujesz zamiar.
 Uzasadniaj wybrany przepis POZYTYWNIE — tym, co ustalono. NIE pisz, że materiał czegoś nie opisuje
 („nie opisuje nagłego wzburzenia", „brak podstaw do art. 148 §4"): okoliczności łagodzące sprawdza
@@ -250,43 +350,24 @@ OCZEKIWANY JSON DLA PRZYKŁADU:
   "accusedId": "S2",
   "accusedName": "Piotr Mróz",
   "charge": "Art. 148 §1 KK — Zabójstwo",
-  "chargeRationale": "Sprawca wrócił do biura w oknie zgonu i przez całe przesłuchanie zaprzeczał obecności, a narzędzie zbrodni nosi jego odcisk — działanie świadome i ukierunkowane na skutek.",
+  "chargeRationale": "Piotr Mróz wrócił do biura o 22:14 i nie opisał żadnej kłótni ani nagłego zdarzenia — materiał nie wskazuje na wzburzenie.",
   "justification": "Na kluczu francuskim użytym jako narzędzie zbrodni ujawniono odcisk palca Piotra Mroza, choć zeznał on, że nigdy tego klucza nie dotykał. Log wejść do biura pokazuje otwarcie drzwi jego kartą o 22:14, wewnątrz okna zgonu, wbrew twierdzeniu, że po 18:00 nie zbliżał się do biura. Anna Zając niezależnie widziała jego samochód pod biurem koło 22:40. Alibi Piotra Mroza nie potwierdził nikt, a alibi Anny Zając potwierdzają siostra i bilety. Dwie niezależne poszlaki wskazują tę samą osobę i obalają jej wersję.",
   "motive": null,
-  "admissions": [],
-  "establishedFacts": [
-    { "fact": "Odcisk palca Piotra Mroza znajduje się na narzędziu zbrodni.", "sourceEvidenceIds": ["ev-1"] },
-    { "fact": "Karta Piotra Mroza otworzyła biuro o 22:14, w oknie zgonu.", "sourceEvidenceIds": ["ev-2"] },
-    { "fact": "Anna Zając była o 22:00 w kinie z siostrą.", "sourceEvidenceIds": [] }
-  ],
-  "detectedLies": [
-    { "suspectId": "S2", "statement": "Po 18:00 nie zbliżałem się do biura.", "evidenceContradicting": "Log wejść do biura: jego karta otwiera drzwi o 22:14.", "evidenceId": "ev-2", "relevance": "charge" },
-    { "suspectId": "S2", "statement": "Nigdy nie dotykałem klucza francuskiego.", "evidenceContradicting": "Odcisk jego palca na kluczu francuskim.", "evidenceId": "ev-1", "relevance": "charge" },
-    { "suspectId": "S1", "statement": "Piotra Mroza znam tylko z widzenia.", "evidenceContradicting": "Sama przyznała później, że spotykali się prywatnie.", "evidenceId": "", "relevance": "side" }
-  ],
-  "crossWitnessSupport": [
-    { "fact": "Samochód Piotra Mroza stał pod biurem koło 22:40.", "confirmedBy": ["S1"] }
-  ],
   "perSuspect": [
-    { "suspectId": "S1", "standing": "cleared", "summary": "Alibi potwierdzone przez siostrę i bilety; skłamała tylko w sprawie ubocznej — znajomości z Piotrem Mrozem." },
-    { "suspectId": "S2", "standing": "accused", "summary": "Dwa dowody wskazują na niego, dwa jego twierdzenia obalone, alibi bez potwierdzenia." }
-  ],
-  "logicalChain": [
-    "Ofiara zginęła między 22:00 a 23:00 w biurze.",
-    "Karta Piotra Mroza otworzyła biuro o 22:14, mimo jego zaprzeczenia.",
-    "Na narzędziu zbrodni jest jego odcisk palca, mimo jego zaprzeczenia.",
-    "Anna Zając ma potwierdzone alibi, Piotr Mróz nie ma żadnego."
+    { "suspectId": "S1", "standing": "cleared" },
+    { "suspectId": "S2", "standing": "accused" }
   ],
   "legalBasis": [
     "Art. 148 §1 KK — Zabójstwo",
     "Art. 9 §1 KK — Wina umyślna"
-  ]
+  ],
+  "actCircumstance": null
 }
 
 KONTRPRZYKŁAD 1: gdyby kierownik ochrony niezależnie zeznał, że o 22:14 Piotr Mróz był z nim w innym budynku, alibi S2
 byłoby potwierdzone i trzeci warunek testu NIE zostałby spełniony. Poprawną odpowiedzią byłoby wtedy accusedId: null.
 KONTRPRZYKŁAD 2: gdyby Piotr Mróz powiedział „pokłóciliśmy się, straciłem nad sobą panowanie i uderzyłem go", byłoby to
-przyznanie (trafia do admissions i uzasadnienia), a w chargeRationale trzeba by rozważyć art. 148 §4 albo 156 §3 zamiast §1.`;
+przyznanie (trafia do uzasadnienia), a w chargeRationale trzeba by rozważyć art. 148 §4 albo 156 §3 zamiast §1.`;
 
 export async function generateVerdictReasoning(
   messages: Message[],
@@ -312,11 +393,10 @@ export async function generateVerdictReasoning(
   const idUnion = caseData.suspects.map((s) => `"${s.id}"`).join(' | ');
   // Szablon JSON musi używać id, które w TEJ sprawie naprawdę istnieją.
   const templateId = caseData.suspects[0]?.id ?? 'S1';
-  const templateOtherId = caseData.suspects[1]?.id ?? templateId;
   // Szablon NIE podsuwa gotowego stanowiska — z "unresolved" przy każdej osobie model kopiował
   // „nierozstrzygnięte" także osobie z potwierdzonym alibi.
   const perSuspectTemplate = caseData.suspects
-    .map((s) => `    { "suspectId": "${s.id}", "standing": "accused albo cleared albo unresolved", "summary": "Jedno zdanie o tej osobie." }`)
+    .map((s) => `    { "suspectId": "${s.id}", "standing": "accused albo cleared albo unresolved" }`)
     .join(',\n');
 
   const system = `Jesteś prokuratorem, który po zakończonym przesłuchaniu decyduje, czy materiał daje podstawę do aktu oskarżenia.
@@ -339,17 +419,24 @@ z akt: liczysz go tak samo jak przedstawiony — tylko nie masz odpowiedzi osoby
 PRZYZNANIA ZAREJESTROWANE W PRZESŁUCHANIU (dosłowne cytaty, sprawdzone w transkrypcie):
 ${buildAdmissionsBlock(extras.admissions, caseData)}
 Przyznanie DO CZYNU (sam atak) jest ważniejsze niż przyznanie do elementu (zabranie rzeczy, zacieranie
-śladów) — to je cytujesz w admissions i w uzasadnieniu jako pierwsze.
+śladów) — to je cytujesz w uzasadnieniu jako pierwsze.
 
 MOTYWY W SŁOWACH PRZESŁUCHIWANYCH (dosłowne cytaty):
 ${buildMotivesBlock(extras.motives, caseData)}
 
-ODWOŁANE WERSJE — osoba SAMA przyznała fakt, któremu wcześniej zaprzeczała. Każda pozycja to KŁAMSTWO
-tej osoby i MUSI trafić do detectedLies — także gdy dotyczy sprawy ubocznej (relevance "side"):
+USTALONE KŁAMSTWA — wyprowadzone przez system z faktów: twierdzenie osoby przeczy faktowi z dowodu albo
+jej własnej późniejszej wersji. To JEDYNE obalone twierdzenia w tej sprawie. W uzasadnieniu nie nazywaj
+kłamstwem ani obaleniem niczego spoza tej listy:
+${buildEngineLiesBlock(extras.findings, caseData)}
+
+JAWNE ODWOŁANIA WERSJI (osoba sama powiedziała, że wcześniej mówiła nieprawdę):
 ${buildRetractionsBlock(extras.retractions, caseData)}
 
-OKOLICZNOŚCI CZYNU W SŁOWACH OSOBY, KTÓRA SIĘ PRZYZNAŁA (materiał do kwalifikacji):
-${buildAffectBlock(extras.admissions, messages, caseData)}
+POTWIERDZENIA MIĘDZY ŚWIADKAMI — ustalone przez system z faktów (wersja osoby potwierdzona przez INNEGO świadka):
+${buildWitnessSupportBlock(extras.findings, caseData)}
+
+OKOLICZNOŚCI CZYNU W SŁOWACH PRZESŁUCHIWANYCH (materiał do kwalifikacji):
+${buildCircumstancesBlock(extras.circumstances, caseData)}
 
 ODPOWIEDZI WYMIJAJĄCE NA PYTANIA O KONKRET (słaby sygnał — powód do nieufności, NIGDY sam w sobie podstawa zarzutu):
 ${buildEvasiveBlock(messages, caseData)}
@@ -365,12 +452,11 @@ ${crossBlock}
 KROK 1 — POLICZ OSOBNO DLA KAŻDEJ PRZESŁUCHIWANEJ OSOBY:
   (a) ile dowodów z katalogu OBCIĄŻA tę osobę (dotyczy jej, a treść działa przeciwko niej) i NIE
       zostało wyjaśnionych jej zeznaniem — dowód nieprzedstawiony też jest niewyjaśniony,
-  (b) ile jej twierdzeń zostało obalonych — przez dowód, przez zeznanie innego świadka ALBO przez nią
-      samą (najpierw zaprzeczyła, potem pod naciskiem przyznała),
-  (c) czy jej alibi zostało NIEZALEŻNIE potwierdzone: przez kogo i czym. Alibi oparte wyłącznie
-      na własnych słowach NIE jest potwierdzone,
+  (b) ile jej twierdzeń zostało obalonych — WYŁĄCZNIE pozycje tej osoby z bloku USTALONE KŁAMSTWA,
+  (c) czy jej alibi zostało NIEZALEŻNIE potwierdzone: dowodem albo pozycją z bloku POTWIERDZENIA MIĘDZY
+      ŚWIADKAMI. Alibi oparte wyłącznie na własnych słowach NIE jest potwierdzone,
   (d) czy przyznała się do czynu lub jego elementu (blok PRZYZNANIA). Dobrowolne przyznanie to
-      najmocniejszy materiał w sprawie — MUSI trafić do admissions, establishedFacts i uzasadnienia.
+      najmocniejszy materiał w sprawie — MUSI trafić do uzasadnienia.
 
 KROK 2 — TEST WYSTARCZALNOŚCI. Postaw zarzut, gdy spełnione są WSZYSTKIE TRZY warunki:
   1. dokładnie JEDNA osoba ma najwyższą sumę (a)+(b) — przy remisie warunek nie jest spełniony,
@@ -394,7 +480,8 @@ ${QUALIFICATION_GUIDE}
 ═══ POLA ODPOWIEDZI (opisy są TUTAJ; w samym JSON nie wolno pisać żadnych uwag ani nawiasów) ═══
 W KAŻDYM polu tekstowym używaj NAZW dowodów tak, jak brzmią w katalogu, i imion i nazwisk osób —
 NIGDY identyfikatorów dowodów ani id osób. Identyfikatory wolno wpisywać wyłącznie w pola
-accusedId, suspectId, confirmedBy, evidenceId i sourceEvidenceIds.
+accusedId i suspectId. Ustalone fakty, kłamstwa, potwierdzenia i tok rozumowania składa system
+z ustaleń powyżej — Ty oceniasz i uzasadniasz.
 1. accusedId — jedno id z listy PRZESŁUCHIWANI (${idUnion}) albo null.
 2. accusedName — imię i nazwisko wskazanej osoby dokładnie jak na liście; "" gdy accusedId = null.
 3. charge — kwalifikacja z artykułem KK dobrana wg sekcji KWALIFIKACJA; gdy accusedId = null: zdanie o braku podstaw.
@@ -408,18 +495,14 @@ accusedId, suspectId, confirmedBy, evidenceId i sourceEvidenceIds.
    Gdy wątków jest kilka, wymień każdy. null, gdy materiał motywu nie ujawnił. NIE wymyślaj motywu.
    Gdy wskazana osoba SAMA podała powód (blok MOTYWY) — to motyw USTALONY: opisz go konkretnie, jej
    słowami (np. spór o udziały i sukcesję, wyśmianie przez ofiarę), BEZ „można przypuszczać" i „prawdopodobnie".
-7. admissions — przyznania się do czynu: suspectId + dosłowny cytat z przesłuchania; [] gdy nikt się nie przyznał.
-8. establishedFacts — 3-6 faktów potwierdzonych materiałem; sourceEvidenceIds to id z katalogu
-   (pusta lista, gdy fakt pochodzi z zeznań, a nie z dowodu rzeczowego).
-9. detectedLies — 0-8 obalonych twierdzeń, dla KAŻDEJ osoby, także oczyszczonej. suspectId = kto to powiedział;
-   evidenceId = id dowodu obalającego albo "" gdy osoba sama odwołała twierdzenie; evidenceContradicting = co je obala;
-   relevance = "charge" gdy kłamstwo dotyczy czynu, alibi lub obecności na miejscu, "side" gdy spraw ubocznych.
-10. crossWitnessSupport — 0-3 fakty potwierdzone przez innego świadka; confirmedBy to id świadków.
-11. perSuspect — DOKŁADNIE JEDEN wpis na każdą osobę z listy PRZESŁUCHIWANI, nikogo nie pomijaj.
+7. perSuspect — DOKŁADNIE JEDEN wpis na każdą osobę z listy PRZESŁUCHIWANI, nikogo nie pomijaj.
     standing: "accused" (osoba wskazana), "cleared" (alibi potwierdzone lub nic jej nie obciąża),
-    "unresolved" (materiał jej nie rozstrzyga). summary — jedno zdanie o TEJ osobie, nie o sprawie.
-12. logicalChain — 4-6 kroków od materiału do wniosku, chronologicznie.
-13. legalBasis — 2-4 autentyczne przepisy KK/KPK, spójne z kwalifikacją.
+    "unresolved" (materiał jej nie rozstrzyga).
+8. legalBasis — 2-4 autentyczne przepisy KK/KPK, spójne z kwalifikacją.
+9. actCircumstance — stan wskazanej osoby W CHWILI SAMEGO ATAKU, tylko gdy sama go opisała:
+   {"kind": "sudden_emotion" (nagłe wzburzenie) | "no_intent" (nie chciała skutku) | "planned" (zaplanowała),
+    "quote": "DOSŁOWNY fragment jej wypowiedzi o chwili ataku"} albo null. Emocje przy czynnościach
+   PO zdarzeniu (ucieczka, zacieranie śladów, wiadomości) to NIE jest actCircumstance.
 
 DŁUGOŚĆ: każde pole tekstowe poza justification — jedno zwięzłe zdanie. justification — 3-6 zdań.
 
@@ -431,29 +514,14 @@ SZABLON ODPOWIEDZI (dokładnie ta kolejność pól, wartości podmień na własn
   "chargeRationale": "Jedno zdanie, dlaczego ten przepis.",
   "justification": "Trzy do sześciu zdań uzasadnienia z nazwami konkretnych dowodów.",
   "motive": "Motyw ustalony z materiału albo null",
-  "admissions": [],
-  "establishedFacts": [
-    { "fact": "Ustalony fakt.", "sourceEvidenceIds": ["id-dowodu"] }
-  ],
-  "detectedLies": [
-    { "suspectId": "${templateOtherId}", "statement": "Co powiedział.", "evidenceContradicting": "Co to obala.", "evidenceId": "id-dowodu", "relevance": "side" }
-  ],
-  "crossWitnessSupport": [
-    { "fact": "Fakt potwierdzony przez innego świadka.", "confirmedBy": ["${templateOtherId}"] }
-  ],
   "perSuspect": [
 ${perSuspectTemplate}
-  ],
-  "logicalChain": [
-    "Krok pierwszy.",
-    "Krok drugi.",
-    "Krok trzeci.",
-    "Krok czwarty."
   ],
   "legalBasis": [
     "Przepis pierwszy",
     "Przepis drugi"
-  ]
+  ],
+  "actCircumstance": null
 }
 
 ${WORKED_EXAMPLE}
@@ -462,11 +530,16 @@ ZASADY:
 - Używaj WYŁĄCZNIE faktów z kontekstu sprawy, przesłuchania i katalogu dowodów. NIE wymyślaj osób,
   dowodów ani zdarzeń. Mówiąc o ofierze używaj imienia i nazwiska "${caseData.victim.fullName}".
 - Przykład powyżej jest fikcyjny — nie przenoś z niego nazwisk, dowodów ani wyniku.
+- chargeRationale NIE może przeczyć justification. Gdy wskazana osoba opisała kłótnię, nagłe wzburzenie albo to, że
+  nie chciała skutku — napisz to i podaj actCircumstance; nie pisz wtedy o działaniu „ukierunkowanym na skutek".
+- Alibi, któremu przeczy dowód, nazywaj „obalonym", a nie „niepotwierdzonym".
+- Wersje, które osoba sama odwołała, NIE są zdarzeniami — nie opisuj ich jako faktów (np. „wrócił", gdy wcześniejszej
+  wizyty nie było).
 - NIE pisz, że zeznanie świadka obala czyjeś alibi, jeśli ten świadek nie mówi o CZASIE ani MIEJSCU
   zdarzenia. Zeznanie o wcześniejszej godzinie opisuj jako fakt neutralny, nie jako dowód obalający.
 - Imiona i nazwiska ODMIENIAJ przez przypadki — formy podano przy liście PRZESŁUCHIWANI
   („alibi Piotra Mroza", „widziała Annę Zając"), nigdy „alibi Piotr Mróz".
-- Zwróć dokładnie te 13 pól, w kolejności z szablonu, bez żadnych dodatkowych.
+- Zwróć dokładnie te 9 pól, w kolejności z szablonu, bez żadnych dodatkowych.
 - Odpowiadaj WYŁĄCZNIE surowym JSON: bez markdown, bez \`\`\`, bez komentarzy wewnątrz JSON,
   bez tekstu przed i po.`;
 
@@ -486,35 +559,68 @@ ZASADY:
     legalBasis: [],
   };
 
-  try {
-    const parsed = await callLLMJson<VerdictReasoning>(
-      system,
+  const ask = (systemPrompt: string, timeoutMs: number) =>
+    callLLMJson<VerdictReasoning>(
+      systemPrompt,
       'Wykonaj KROK 1 i KROK 2, a następnie zwróć JSON.',
       0.3,
       4096,
       MODEL_PROSECUTOR,
       fallback,
-      { timeoutMs: VERDICT_TIMEOUT_MS }
+      { timeoutMs }
     );
+
+  // Kontrola zamiaru (krótkie wywołania 70B) biegnie równolegle z modelem werdyktu.
+  const extrasReady = withIntentCheck(messages, caseData, extras).catch(() => extras);
+  let failure: LLMFailure = 'error';
+  try {
+    const parsed = await ask(system, VERDICT_TIMEOUT_MS);
     const parseFailed = parsed === fallback;
-    if (parseFailed) console.warn('[VerdictReasoner] model nie zwrócił poprawnego JSON — werdykt techniczny');
-    return normalizeVerdictReasoning(parsed, caseData, { parseFailed, messages, ...extras });
+    if (!parseFailed) return normalizeVerdictReasoning(parsed, caseData, { parseFailed: false, messages, ...(await extrasReady) });
+    console.warn('[VerdictReasoner] model nie zwrócił poprawnego JSON — druga próba na krótszym promptcie');
+    failure = 'format';
   } catch (e) {
-    // Awaria sieci albo przekroczony czas NIE może skasować materiału zebranego deterministycznie:
-    // przez normalizację przechodzi pusty werdykt, więc reguła przyznania nadal działa.
-    console.warn('[VerdictReasoner] failed:', e);
-    return normalizeVerdictReasoning(fallback, caseData, { parseFailed: true, messages, ...extras });
+    failure = e instanceof LLMJsonError ? e.kind : 'error';
+    console.warn(`[VerdictReasoner] pierwsza próba nieudana (${failure}):`, e);
   }
+
+  // DRUGA PRÓBA NA KRÓTSZYM PROMPCIE. Prompt werdyktu jest największy w całej sesji — pełny
+  // transkrypt, katalog dowodów i obszerny przykład formatu — i to on, a nie złożoność sprawy,
+  // decyduje o czasie odpowiedzi. Zdjęcie przykładu skraca go o kilka tysięcy znaków, więc
+  // druga próba jest szybsza i rzadziej przekracza limit. Format zostaje opisany schematem JSON.
+  try {
+    const parsed = await ask(system.replace(WORKED_EXAMPLE, ''), Math.round(VERDICT_TIMEOUT_MS * 1.5));
+    if (parsed !== fallback) {
+      console.info('[VerdictReasoner] druga próba (krótszy prompt) powiodła się');
+      return normalizeVerdictReasoning(parsed, caseData, { parseFailed: false, messages, ...(await extrasReady) });
+    }
+    failure = 'format';
+  } catch (e) {
+    failure = e instanceof LLMJsonError ? e.kind : 'error';
+    console.warn(`[VerdictReasoner] druga próba nieudana (${failure}):`, e);
+  }
+
+  // Dopiero teraz siatka bezpieczeństwa — z NAZWĄ przyczyny, żeby raport nie musiał pisać
+  // ogólnikowo „przyczyny techniczne".
+  return normalizeVerdictReasoning(fallback, caseData, { parseFailed: true, failure, messages, ...(await extrasReady) });
 }
 
 export interface NormalizeOptions {
   parseFailed?: boolean;
+  /** Rodzaj awarii, gdy analiza nie powstała — trafia do raportu. */
+  failure?: LLMFailure;
   /** Transkrypt — do sprawdzenia, czy przyznanie zgłoszone przez model naprawdę padło. */
   messages?: Message[];
   /** Przyznania potwierdzone już przez Parser — dołączane zawsze. */
   admissions?: VerdictExtras['admissions'];
   motives?: VerdictExtras['motives'];
   retractions?: VerdictExtras['retractions'];
+  findings?: VerdictExtras['findings'];
+  relationAnalysis?: VerdictExtras['relationAnalysis'];
+  circumstances?: VerdictExtras['circumstances'];
+  evidenceFacts?: VerdictExtras['evidenceFacts'];
+  claims?: VerdictExtras['claims'];
+  registry?: VerdictExtras['registry'];
 }
 
 /** Doprowadza odpowiedź modelu do bezpiecznego kształtu. Eksportowane do testów. Każde pole prozy
@@ -536,73 +642,154 @@ export function normalizeVerdictReasoning(parsed: any, caseData: CaseData, optio
   const accusedName = accusedId
     ? caseData.suspects.find((s) => s.id === accusedId)?.fullName ?? String(p.accusedName ?? '').slice(0, 80)
     : NO_ACCUSED_NAME;
+  // Słownik sprawy: wszystkie słowa, które naprawdę padły — w aktach i w protokole. Zdanie zbudowane
+  // ze słów spoza tego zbioru jest wymyślone. Model potrafi przepisać treść przykładu z promptu, podstawiając
+  // nazwiska z prawdziwej sprawy („Samochód Jana Nowaka stał pod biurem koło 22:40") — blokada samych
+  // nazwisk z przykładu tego nie łapie.
+  const grounding: Grounding = {
+    vocabulary: caseVocabulary(caseData, options.messages ?? []),
+    times: caseClockTimes(caseData, options.messages ?? []),
+  };
+  // Proza modelu przepuszczona przez materiał sprawy. Tekst SILNIKA (uzasadnienie techniczne,
+  // dopiski o przyznaniu) dokładany jest później i przez tę bramkę nie przechodzi — jego słowa
+  // z definicji nie muszą padać w aktach.
+  const ground = (text: string) => groundedProse(text, grounding);
+  // Kwalifikacja i motyw to OCENA, nie relacja z materiału — ich język z definicji wykracza
+  // poza słowa akt. Obowiązuje je jednak ta sama zasada co resztę: godzina, której nikt nie
+  // podał, jest wymysłem.
+  const groundTimes = (text: string) => groundedTimes(text, grounding);
   // Kłamstwa PRZED faktami i łańcuchem: twierdzenie uznane za kłamstwo nie może jednocześnie stać
   // w raporcie jako ustalony fakt ani krok rozumowania.
-  const detectedLies = mergeRetractions(
-    normalizeLies(p.detectedLies, caseData).filter((l) => !mentionsExamplePerson(`${l.statement} ${l.evidenceContradicting}`, leaks)),
-    options.retractions,
-    caseData
-  );
-  const establishedFacts = consistentFacts(
-    normalizeFacts(p.establishedFacts, caseData).filter((f) => !mentionsExamplePerson(f.fact, leaks)),
-    detectedLies,
-    caseData
-  );
-  const crossWitnessSupport = normalizeCrossSupport(p.crossWitnessSupport, caseData).filter((c) => !mentionsExamplePerson(c.fact, leaks));
-  const logicalChain = pruneChain(
-    normalizeLines(p.logicalChain, CHAIN_LIMIT, 8)
-      .map(human)
-      .filter((step) => !mentionsExamplePerson(step, leaks)),
-    crossWitnessSupport
-  ).filter((step) => {
-    if (!restatesLie(step, detectedLies)) return true;
-    console.warn(`[VerdictReasoner] usunięto krok łańcucha powtarzający wykryte kłamstwo: ${describeRaw(step)}`);
-    return false;
+  // Kłamstwa to WYŁĄCZNIE ustalenia silnika faktów: twierdzenie osoby, któremu przeczy fakt z akt
+  // albo jej własna późniejsza wersja. Lista modelu nie jest źródłem — model dostaje ustalenia na
+  // wejściu i ma je przepisać; to, co dopisze ponad nie, trafia tylko do konsoli.
+  const detectedLies = mergeRetractions(toDetectedLies(options.findings, caseData), options.retractions, caseData);
+  reportIgnoredModelLies(p.detectedLies, detectedLies, caseData);
+  // Ustalone fakty, potwierdzenia i tok rozumowania to RZUT ustaleń silnika — model ich nie pisze,
+  // więc nie ma czego filtrować słowami: nie mogą przeczyć kłamstwom ani licznikom, bo liczą z tej
+  // samej listy.
+  const establishedFacts = establishedFactsFrom(options.findings, options.evidenceFacts ?? [], undefined, caseData.timelineConfig?.startHour, caseData);
+  const crossWitnessSupport = toWitnessSupport(options.findings, caseData);
+  const interrogated = Array.from(
+    new Set((options.messages ?? []).filter((m) => m.sender === 'suspect').map((m) => m.suspectId))
+  ).filter((id): id is SuspectId => caseData.suspects.some((s) => s.id === id));
+  const logicalChain = logicalChainFrom({
+    findings: options.findings,
+    admissions,
+    accusedId,
+    caseData,
+    registry: options.registry,
+    interrogated,
+    retractions: (options.retractions ?? []).map((r) => ({ suspectId: r.suspectId, quote: r.quote })).filter((r) => r.quote.trim()),
   });
   const modelCharge = human(String(p.charge ?? DEFAULT_CHARGE)).slice(0, CHARGE_LIMIT);
-  const modelRationale = accusedId ? clean(normalizeText(p.chargeRationale, RATIONALE_LIMIT, caseData)) : '';
+  const modelRationale = accusedId ? groundTimes(clean(normalizeText(p.chargeRationale, RATIONALE_LIMIT, caseData))) : '';
+  // Uzasadnienie wskazania: NAJPIERW podstawa z ustaleń silnika (albo jawne „nie ustalono materiału
+  // obciążającego"), potem ocena prokuratora — tylko zdania z pokryciem w materiale. Wskazanie nie
+  // może stać na samej prozie modelu.
+  // Proza modelu wchodzi W CAŁOŚCI albo wcale. Wycięcie pojedynczych zdań bez pokrycia zostawiłoby
+  // akapit urwany w pół wywodu („Ponadto, …"), a sens reszty zależałby od zdań, których nie ma.
+  const modelProse = typeof p.justification === 'string' ? wholeOrNothing(p.justification, (t) => ground(clean(t))) : '';
+  const basisLines = accusedId ? accusationBasisLines(accusedId, options, admissions, caseData) : [];
+  const basis = basisLines.length > 0 ? `Podstawa wskazania (ustalenia z protokołu): ${basisLines.join(' ')}` : '';
   const baseJustification = options.parseFailed
     ? TECHNICAL_JUSTIFICATION
-    : ensureJustification(
-        typeof p.justification === 'string' ? clean(p.justification) : p.justification,
-        logicalChain,
-        establishedFacts,
-        caseData
-      );
-  const charge = byRule ? admissionCharge(modelCharge) : modelCharge;
-  const rationale = byRule ? modelRationale || ADMISSION_RATIONALE : modelRationale;
+    : basis
+      ? [basis, modelProse ? `Ocena prokuratora: ${humanizeRefs(modelProse, caseData)}` : ''].filter(Boolean).join(' ')
+      : ensureJustification(
+          typeof p.justification === 'string' ? modelProse : p.justification,
+          logicalChain,
+          establishedFacts,
+          caseData
+        );
+  const proposedCharge = byRule ? admissionCharge(modelCharge) : modelCharge;
+  // Kwalifikacja bez opisu to sama etykieta przepisu. Gdy model opisu nie podał, raport mówi to
+  // wprost i podaje pierwsze ustalenie, na którym opiera się wskazanie (albo jego brak).
+  const rationale = byRule
+    ? modelRationale || ADMISSION_RATIONALE
+    : modelRationale || (accusedId && !options.parseFailed ? missingRationale(accusedId, options, admissions, caseData) : '');
 
-  // Uwaga o okolicznościach łagodzących liczona RAZ i używana w trzech miejscach: dopisek do
-  // kwalifikacji, oczyszczenie prozy ze zdań, które jej przeczą, i korekta podstawy prawnej.
-  const note = affectNote(accusedId, options.messages ?? [], charge, rationale);
-  // Gdy uwaga się odzywa, proza nie może w tym samym akapicie twierdzić, że wzburzenia nie było.
-  // Bez tego raport czytał: „materiał nie opisuje nagłego wzburzenia, więc przyjęto zamiar.
-  // Uwaga: w wyjaśnieniach padły okoliczności wskazujące na nagłe wzburzenie…".
-  const settled = (text: string) => (note ? stripAffectDenials(text) : text);
+  // Uwaga o okolicznościach czynu: wskazana osoba sama opisała nagłe emocje albo brak zamiaru
+  // (kategoria z Parsera), a przyjęto przepis zakładający zamiar. Gdy uwaga się odzywa, zastępuje
+  // uzasadnienie kwalifikacji modelu — zamiast wycinać z jego prozy zdania po słowach.
+  const fromModel = modelCircumstance(p.actCircumstance, accusedId, options.messages ?? [], admissions, options.claims ?? [], p.admissions);
+  // Okoliczność, której cytat jest samym opisem ataku (powtórzonym przyznaniem), nie mówi nic o zamiarze.
+  const admissionQuotes = admissions.filter((a) => a.scope !== 'element').map((a) => a.statement);
+  const circumstances = uniqueCircumstances(
+    [...(options.circumstances ?? []), ...(fromModel ? [fromModel] : [])].filter((c) => !admissionQuotes.some((q) => restatesAct(c.quote, q)))
+  );
+  // Brak zamiaru opisany przez samą wskazaną osobę, bez żadnego śladu planowania, wyklucza art. 148
+  // (zabójstwo wymaga zamiaru). Model potrafi mimo to wpisać §1 — nagłówek raportu przeczyłby wtedy
+  // jego własnemu opisowi czynu. Zmiana jest jawna: uzasadnienie podaje cytat, a sprawa idzie do przeglądu.
+  const intentless = withoutIntentCharge(proposedCharge, accusedId, circumstances, caseData);
+  const charge = intentless?.charge ?? proposedCharge;
+  const note = intentless ? '' : affectNote(accusedId, circumstances, charge);
   const motive = settleMotive(
-    normalizeMotive(typeof p.motive === 'string' ? clean(p.motive) : p.motive, caseData),
+    normalizeMotive(typeof p.motive === 'string' ? groundTimes(clean(p.motive)) : p.motive, caseData),
     accusedId,
-    options.motives,
-    caseData
+    motivesOfTheAct(options.motives ?? [], options.messages ?? [], options.claims ?? []),
+    caseData,
+    options.claims ?? []
   );
 
   return {
     accusedId,
     accusedName,
     charge,
-    chargeRationale: [settled(rationale), note].filter(Boolean).join(' '),
-    justification: settled(justificationWithAdmissions(baseJustification, decision, admissions, caseData, !!options.parseFailed)),
+    chargeRationale: intentless?.rationale ?? (note || [rationale, plannedNote(accusedId, circumstances, charge, caseData)].filter(Boolean).join(' ')),
+    justification: justificationWithAdmissions(baseJustification, decision, admissions, caseData, !!options.parseFailed),
+    ...(basisLines.length > 0 && !options.parseFailed && decision.source !== 'admission_rule'
+      ? {
+          justificationBasis: basisLines,
+          ...(modelProse ? { justificationAssessment: humanizeRefs(modelProse, caseData) } : {}),
+        }
+      : {}),
     motive: motive.motive,
     ...(motive.motiveSource ? { motiveSource: motive.motiveSource } : {}),
     admissions,
     establishedFacts,
     detectedLies,
     crossWitnessSupport,
-    perSuspect: normalizePerSuspect(p.perSuspect, caseData, accusedId).map((e) => ({ ...e, summary: clean(e.summary) })),
+    // Stanowisko od modelu, opis — z materiału tej osoby. Liczby w opisie pochodzą z tej samej listy
+    // co liczniki na karcie, więc nie mogą się z nimi rozjechać.
+    perSuspect: settleStandings(normalizePerSuspect(p.perSuspect, caseData, accusedId), accusedId, admissions, options.findings).map((e) => ({
+      ...e,
+      summary: summaryFor(
+        e.suspectId,
+        e.standing,
+        options.findings,
+        admissions,
+        caseData,
+        (options.retractions ?? []).filter((r) => r.quote.trim())
+      ),
+    })),
     logicalChain,
-    legalBasis: alignLegalBasis(normalizeLines(p.legalBasis, LEGAL_LIMIT, 5), note),
+    legalBasis: intentless
+      ? intentless.legalBasis(normalizeLines(p.legalBasis, LEGAL_LIMIT, 5))
+      : alignLegalBasis(normalizeLines(p.legalBasis, LEGAL_LIMIT, 5), note),
+    // Wykryta wątpliwość co do kwalifikacji nie może być samym dopiskiem pod niezmienioną
+    // decyzją. Silnik NIE wybiera przepisu za prokuratora — oznacza sprawę jako wymagającą
+    // przeglądu, więc wątpliwość ma skutek w wyniku, a nie tylko w prozie.
+    ...(note ? { chargeReview: note } : intentless ? { chargeReview: intentless.review } : {}),
     decisionSource: byRule ? 'admission_rule' : options.parseFailed ? 'technical' : 'model',
+    // Flaga awarii jest NIEZALEŻNA od źródła wskazania: reguła przyznania może rozstrzygnąć
+    // sprawę także wtedy, gdy analiza padła — i wtedy `decisionSource` mówi „admission_rule",
+    // a informacja o awarii nie miałaby jak dotrzeć do raportu.
+    ...(options.parseFailed ? { analysisFailed: true, analysisFailure: options.failure ?? 'error' } : {}),
+    ...(options.relationAnalysis ? { relationAnalysis: options.relationAnalysis } : {}),
   };
+}
+
+/** Kłamstwa, które model wypisał ponad ustalenia silnika — tylko do konsoli. Nie trafiają do
+ *  raportu: silnik nie znalazł faktu, któremu dowód albo własna wersja osoby by przeczyły. */
+function reportIgnoredModelLies(raw: unknown, accepted: VerdictReasoning['detectedLies'], caseData: CaseData): void {
+  if (!Array.isArray(raw)) return;
+  for (const l of raw.slice(0, 8)) {
+    const statement = humanizeRefs(cleanQuote(String((l as any)?.statement ?? '')), caseData);
+    if (!statement) continue;
+    if (accepted.some((a) => sameQuote(a.statement, statement) || statementsMatch(a.statement, statement))) continue;
+    console.warn(`[VerdictReasoner] pominięto kłamstwo spoza ustaleń silnika: ${describeRaw(statement)}`);
+  }
 }
 
 export interface AccusedDecision {
@@ -612,12 +799,11 @@ export interface AccusedDecision {
   admitters: SuspectId[];
 }
 
-/** Twarda reguła, niezależna od modelu: gdy model nikogo nie wskazał, a do czynu przyznała się
- *  DOKŁADNIE JEDNA osoba (cytat sprawdzony w jej odpowiedziach), wskazaniem jest ta osoba.
- *  Wcześniej pełne przyznanie się ginęło, gdy 70B zwrócił `accusedId: null` albo gdy analiza
- *  nie przyszła na czas — i raport ogłaszał „materiał niejednoznaczny". Przyznania kilku osób
- *  wzajemnie się wykluczają, więc wtedy reguła NIE rozstrzyga. Wskazania modelu nie nadpisujemy:
- *  przyznanie może być fałszywe (osłanianie kogoś), a to rozważa model na podstawie dowodów. */
+/** Twarda reguła, niezależna od modelu: gdy model nikogo nie wskazał, a do czynu przyznała się DOKŁADNIE JEDNA osoba
+ *  (cytat sprawdzony w jej odpowiedziach), wskazaniem jest ta osoba — także gdy model zwrócił `accusedId: null`
+ *  albo analiza nie przyszła na czas. Przyznania kilku osób wzajemnie się wykluczają,
+ *  więc wtedy reguła NIE rozstrzyga. Wskazania modelu nie nadpisujemy: przyznanie może być fałszywe (osłanianie
+ *  kogoś), a to rozważa model na podstawie dowodów. */
 export function decideAccused(
   modelAccused: SuspectId | null,
   admissions: NonNullable<VerdictReasoning['admissions']>
@@ -697,9 +883,6 @@ function normalizeMotive(raw: unknown, caseData: CaseData): string | null {
   return humanizeRefs(trimmed, caseData).slice(0, MOTIVE_LIMIT);
 }
 
-/** Przyznania: te potwierdzone przez Parser zawsze, a te zgłoszone przez model tylko wtedy, gdy
- *  cytat naprawdę padł w odpowiedziach TEJ osoby. Wymyślone przyznanie byłoby najgroźniejszą
- *  możliwą halucynacją w całym raporcie. */
 function normalizeAdmissions(
   raw: unknown,
   caseData: CaseData,
@@ -707,103 +890,103 @@ function normalizeAdmissions(
   verified: NonNullable<VerdictExtras['admissions']>
 ): NonNullable<VerdictReasoning['admissions']> {
   const out: NonNullable<VerdictReasoning['admissions']> = [];
-  const victim = caseData.victim?.fullName;
-  const scene = crimeSceneEvidence(caseData);
-  const placeHints = [scene?.label ?? '', scene?.address ?? '', scene?.description ?? ''].filter(Boolean);
-  // Zakres „czyn" wymaga pokrycia w słowach — tak samo jak w Parserze.
-  const scopeOf = (text: string): AdmissionScope =>
-    detectActAdmission(text, victim) || mentionsViolence(text) ? 'act' : 'element';
   const push = (suspectId: SuspectId, statement: string, scope: AdmissionScope) => {
-    const text = statement.trim().slice(0, ADMISSION_LIMIT);
+    // Cytat do dokumentu formalnego bez didaskaliów i znaczników formatowania.
+    const text = cleanQuote(statement).slice(0, ADMISSION_LIMIT);
     if (!text) return;
-    // Ta sama bramka co w Parserze: przyznanie musi dotyczyć czynu albo jego elementu.
-    if (!relatesToAct(text, placeHints)) {
-      console.warn(`[VerdictReasoner] odrzucono „przyznanie" bez związku z czynem: ${describeRaw(text)}`);
-      return;
-    }
-    // Ta sama wypowiedź w wersji uciętej i pełnej (Parser i model zacytowały ją inaczej) to JEDNO
-    // przyznanie — zostaje pełniejsze brzmienie i mocniejszy zakres.
-    const dup = out.findIndex((a) => a.suspectId === suspectId && sameQuote(a.statement, text));
+    // Ta sama wypowiedź w wersji uciętej i pełnej to JEDNO przyznanie — zostaje pełniejsze
+    // brzmienie. Scalamy WYŁĄCZNIE w obrębie jednego zakresu.
+    const dup = out.findIndex((a) => a.suspectId === suspectId && a.scope === scope && sameQuote(a.statement, text));
     if (dup >= 0) {
       const cur = out[dup];
-      out[dup] = {
-        suspectId,
-        statement: text.length > cur.statement.length ? text : cur.statement,
-        scope: cur.scope === 'act' || scope === 'act' ? 'act' : 'element',
-      };
+      out[dup] = { suspectId, statement: text.length > cur.statement.length ? text : cur.statement, scope };
       return;
     }
     out.push({ suspectId, statement: text, scope });
   };
 
+  // Wypowiedzi tej osoby jako OSOBNE odpowiedzi — cytat wolno zakotwiczyć w jednej z nich,
+  // nigdy w kilku sklejonych.
+  const ownAnswersOf = (id: SuspectId) =>
+    messages.filter((m) => m.sender === 'suspect' && m.suspectId === id).map((m) => m.text);
+
+  // Przyznania pochodzą z FAKTÓW odpowiedzi (fakt twierdzący o sobie: przemoc wobec ofiary albo
+  // czynność będąca elementem czynu). Zakres niesie fakt — nie zgadujemy go ze słów cytatu.
   for (const v of verified) {
     const { id } = resolveSuspectRef(v.suspectId, caseData.suspects);
-    if (id) push(id, v.quote, v.scope === 'act' && !mentionsViolence(v.quote) ? scopeOf(v.quote) : v.scope ?? scopeOf(v.quote));
+    if (!id) continue;
+    const answers = ownAnswersOf(id);
+    const anchored = answers.length > 0 ? anchorInAnswers(v.quote, answers) : null;
+    if (answers.length > 0 && !anchored?.exact) {
+      console.warn(`[VerdictReasoner] odrzucono przyznanie bez dosłownego pokrycia w protokole: ${describeRaw(v.quote)}`);
+      continue;
+    }
+    push(id, anchored?.text ?? v.quote, v.scope ?? 'element');
   }
+  // Przyznania wypisane przez model ponad fakty — tylko do konsoli. Model potrafił czytać
+  // zaprzeczenie w wypowiedzi złożonej jako przyznanie; fakt z polaryzacją tego nie robi.
   if (Array.isArray(raw)) {
     for (const a of raw.slice(0, 6)) {
-      const { id } = resolveSuspectRef((a as any)?.suspectId, caseData.suspects);
-      const statement = humanizeRefs(String((a as any)?.statement ?? '').trim(), caseData);
-      if (!id || !statement) continue;
-      const said = messages
-        .filter((m) => m.sender === 'suspect' && m.suspectId === id)
-        .some((m) => quoteAppearsInText(statement, m.text));
-      if (!said) {
-        console.warn(`[VerdictReasoner] odrzucono przyznanie, którego nie ma w transkrypcie: ${describeRaw(statement)}`);
-        continue;
+      const statement = String((a as any)?.statement ?? '').trim();
+      if (statement && !out.some((x) => sameQuote(x.statement, statement))) {
+        console.warn(`[VerdictReasoner] pominięto przyznanie spoza faktów przesłuchania: ${describeRaw(statement)}`);
       }
-      push(id, statement, scopeOf(statement));
     }
   }
   // Przyznanie do czynu pierwsze — to ono jest cytowane jako główne, nie zabranie laptopa.
   return out.sort((a, b) => (a.scope === 'element' ? 1 : 0) - (b.scope === 'element' ? 1 : 0));
 }
 
-/** Słowa, które NAZYWAJĄ powód — im więcej trafień, tym mocniejszy cytat motywu. */
-const MOTIVE_WORDS =
-  /(udział|sukcesj|spadk|spadek|przetarg|pieniędz|pieniąc|dług|kredyt|firm|spółk|zysk|prowizj|zdrad|romans|kochank|upokorz|wyśmia|poniż|odrzuc|zwolni|wydziedzicz|testament|awans|konkurencj|rywal|szantaż|groźb|zazdro|zemst|odwet|oszuk|okrad|wyłudz|nienawi)/gi;
-
-function motiveStrength(quote: string): number {
-  return ((quote ?? '').match(MOTIVE_WORDS) ?? []).length;
-}
-
-/** Motyw: gdy wskazana osoba sama podała powód, a model zapisał domysł („można przypuszczać…")
- *  albo nic — w raporcie stoi powód jej słowami. Model pomijał dokładnie opisany spór o udziały
- *  i pisał o „konflikcie z pracodawcą". */
+/** Motyw. Gdy wskazana osoba SAMA podała powód (cytat z kategorią od Parsera: konflikt z ofiarą
+ *  albo powód czynu), raport podaje go jej słowami i nazywa „ustalonym". W przeciwnym razie proza
+ *  modelu jest wnioskiem z materiału i raport tak ją oznacza.
+ *
+ *  Kategorię nadaje model przy czytaniu odpowiedzi (nie lista słów), a tu działa jedna reguła: własne słowa
+ *  mają pierwszeństwo przed prozą. */
 function settleMotive(
   model: string | null,
   accusedId: SuspectId | null,
   motives: VerdictExtras['motives'],
-  caseData: CaseData
+  caseData: CaseData,
+  claims: Fact[] = []
 ): { motive: string | null; motiveSource?: 'own_words' | 'inferred' } {
-  // Motyw bez cytatu wskazanej osoby to wniosek z materiału — raport musi to powiedzieć, zamiast
-  // stawiać ogólnik („trudności finansowe i napięcie") pod nagłówkiem „Ustalony motyw".
-  const inferred = (text: string | null) => (text ? { motive: text, motiveSource: 'inferred' as const } : { motive: null });
-  if (!accusedId) return inferred(model);
-  // Cytaty uszeregowane po SILE, nie po kolejności: do raportu ma trafić ten, który naprawdę
-  // nazywa powód (udziały, sukcesja, upokorzenie), a nie pierwszy z brzegu („dokończyć rozmowę").
-  // Próg, nie sam ranking: cytat bez ANI JEDNEGO punktu nie wchodzi do raportu, choćby był
-  // jedynym kandydatem. Inaczej przy motywie „spór o sukcesję" stało „Żeby nikt nie pomyślał,
-  // że to ja" — zdanie o ukrywaniu czynu, nie o jego powodzie. Brak cytatu jest uczciwszy niż zły.
-  const ranked = uniqueQuotes((motives ?? []).filter((m) => m.suspectId === accusedId).map((m) => m.quote))
-    .map((quote) => ({ quote, score: motiveStrength(quote) + (model ? sharedTokenCount(quote, model) : 0) }))
-    .filter((r) => r.score > 0)
-    .sort((a, b) => b.score - a.score);
-  const own = ranked.slice(0, 2).map((r) => r.quote);
+  // Wniosek modelu o motywie jest dopuszczalny WYŁĄCZNIE wtedy, gdy protokół ustala konflikt
+  // wskazanej osoby z ofiarą (fakt relacji z kategorią konfliktu, z dowolnego zeznania) — i raport
+  // podaje ten fakt jako podstawę. Bez takiego faktu motyw był dopowiedzeniem modelu.
+  const inferred = (text: string | null) => {
+    if (!text || !accusedId) return { motive: null };
+    const conflict = claims.find(
+      (f) =>
+        f.origin.kind === 'testimony' &&
+        f.predicate === 'relation' &&
+        f.relationKind === 'conflict' &&
+        f.polarity === 'affirmed' &&
+        ((f.subject === accusedId && f.object === 'victim') || (f.subject === 'victim' && f.object === accusedId))
+    );
+    if (!conflict || conflict.origin.kind !== 'testimony') {
+      console.warn(`[VerdictReasoner] pominięto motyw bez podstawy w protokole: ${describeRaw(text)}`);
+      return { motive: null };
+    }
+    const who = nameOf(caseData, conflict.origin.speakerId);
+    return { motive: `${endWithDot(text)} Podstawa w protokole (${who}): „${cleanQuote(conflict.quote)}".`, motiveSource: 'inferred' as const };
+  };
+  if (!accusedId) return { motive: null };
+  // Powód czynu przed powodem konfliktu — to on odpowiada na pytanie „dlaczego".
+  const ranked = (motives ?? [])
+    .filter((m) => m.suspectId === accusedId)
+    .sort((a, b) => (a.kind === 'reason' ? 0 : 1) - (b.kind === 'reason' ? 0 : 1))
+    .map((m) => cleanQuote(m.quote));
+  const own = uniqueQuotes(ranked).slice(0, 2);
   if (own.length === 0) return inferred(model);
   const suspect = caseData.suspects.find((s) => s.id === accusedId);
   const f = suspect?.gender === 'F';
   const quoted = own.map((q) => `„${q}"`).join('; ');
-  if (!model || HEDGED_MOTIVE.test(model)) {
-    return { motive: `${suspect?.fullName ?? accusedId} ${f ? 'sama wskazała' : 'sam wskazał'} powód: ${quoted}.`, motiveSource: 'own_words' };
-  }
-  if (own.some((q) => quoteAppearsInText(q, model))) return { motive: model, motiveSource: 'own_words' };
-  return { motive: `${model} W słowach ${f ? 'podejrzanej' : 'podejrzanego'}: ${quoted}.`, motiveSource: 'own_words' };
+  return { motive: `${suspect?.fullName ?? accusedId} ${f ? 'sama wskazała' : 'sam wskazał'} powód: ${quoted}.`, motiveSource: 'own_words' };
 }
 
 /** Odwołane wersje jako kłamstwa — deterministycznie, gdy model ich nie wypisał. Wzorzec
  *  „zaprzeczył, po okazaniu dowodu sam przyznał" to kłamstwo niezależnie od tego, czy dotyczy
- *  zabójstwa, czy sprawy ubocznej; wcześniej liczył się wyłącznie u osoby oskarżonej. */
+ *  zabójstwa, czy sprawy ubocznej — i u każdej osoby, nie tylko u oskarżonej. */
 function mergeRetractions(
   lies: VerdictReasoning['detectedLies'],
   retractions: VerdictExtras['retractions'],
@@ -813,242 +996,173 @@ function mergeRetractions(
   for (const r of retractions ?? []) {
     const { id } = resolveSuspectRef(r.suspectId, caseData.suspects);
     if (!id) continue;
+    // Jawne „skłamałem" jest już ujęte, gdy silnik ustalił, CO było nieprawdą (sprzeczność z własną
+    // późniejszą wersją tej osoby) — wtedy wpis silnika ma treść, a ten miałby tylko ogólnik.
     const covered = out.some(
       (l) =>
         l.suspectId === id &&
         ((r.evidenceId && l.evidenceId === r.evidenceId) ||
-          (r.earlierClaim && statementsMatch(l.statement, r.earlierClaim)) ||
-          statementsMatch(l.statement, r.quote))
+          (!r.evidenceId && l.source === 'engine' && !l.evidenceId) ||
+          (r.earlierClaim && statementsMatch(l.statement, r.earlierClaim)))
     );
     if (covered) continue;
+    // Bez wcześniejszej wersji nie wiadomo, CO było nieprawdą — wpis miałby zaślepkę zamiast
+    // treści. Samo „skłamałem" trafia do podstawy wskazania jako akt mowy z cytatem.
+    if (!cleanQuote(r.earlierClaim ?? '')) continue;
     const f = caseData.suspects.find((s) => s.id === id)?.gender === 'F';
     const ev = r.evidenceId ? caseData.keyEvidence.find((e) => e.id === r.evidenceId) : undefined;
-    const quote = (r.quote ?? '').trim();
+    const quote = cleanQuote(r.quote ?? '');
     out.push({
       suspectId: id,
-      statement: humanizeRefs(r.earlierClaim?.trim() || 'Wcześniejsza wersja, odwołana w trakcie przesłuchania', caseData).slice(0, LIE_LIMIT),
+      statement: humanizeRefs(cleanQuote(r.earlierClaim ?? ''), caseData).slice(0, LIE_LIMIT),
       // Bez cytatu: twierdzenie upadło pod dowodem, choć osoba się nie przyznała.
       evidenceContradicting: !quote
         ? ev
-          ? `Dowód „${ev.label}" przeczy temu twierdzeniu`
+          ? `Dowód ${inQuotes(ev.label)} przeczy temu twierdzeniu`
           : 'Twierdzenie obalone materiałem sprawy'
         : ev
-          ? `Po okazaniu dowodu „${ev.label}" ${f ? 'przyznała' : 'przyznał'}: „${quote}"`
+          ? `Po okazaniu dowodu ${inQuotes(ev.label)} ${f ? 'przyznała' : 'przyznał'}: „${quote}"`
           : `${f ? 'Sama przyznała' : 'Sam przyznał'}: „${quote}"`,
       evidenceId: ev ? ev.id : '',
-      // Domyślnie poboczne: kłamstwo o romansie nie może obciążać w zarzucie zabójstwa. Istotność
-      // podnosi wyłącznie wołający, gdy obalony dowód dotyczy samego czynu.
+      // Samo „skłamałem" nie mówi, czego dotyczyło kłamstwo — bez faktu nie ma podstaw do „zarzutu".
       relevance: r.relevance ?? 'side',
+      source: 'engine' as const,
     });
   }
   return out.slice(0, 12);
 }
 
-/** Uwaga do kwalifikacji: wskazana osoba opisała nagłe wzburzenie albo brak zamiaru, a werdykt
- *  przyjął zabójstwo z zamiarem bez rozważenia łagodniejszej kwalifikacji. Nie zmieniamy przepisu
- *  za prokuratora — dopisujemy, że materiał wymaga jego rozważenia. */
-function affectNote(accusedId: SuspectId | null, messages: Message[], charge: string, rationale: string): string {
-  if (!accusedId) return '';
-  // Łagodniejszy przepis wycisza uwagę tylko wtedy, gdy został PRZYJĘTY. Zdanie modelu „brak
-  // podstaw do art. 148 §4" zamykało silnikowi usta dokładnie tam, gdzie miał się odezwać —
-  // dlatego prozę sprawdzamy po usunięciu członów, które temu przepisowi przeczą.
-  const lenient = /148\s*§\s*4|156\s*§\s*3|155\s*(?:KK|k\.k\.)/i;
-  if (lenient.test(charge) || lenient.test(stripAffectDenials(rationale))) return '';
-  const text = messages.filter((m) => m.sender === 'suspect' && m.suspectId === accusedId).map((m) => m.text).join(' ');
-  const found = detectAffect(text);
-  if (found.length === 0) return '';
-  return `Uwaga: w wyjaśnieniach padły okoliczności wskazujące na nagłe wzburzenie albo brak zamiaru (${found
-    .slice(0, 2)
-    .map((q) => `„${q}"`)
-    .join('; ')}) — przed przyjęciem art. 148 §1 KK należy rozważyć art. 148 §4 KK albo art. 156 §3 KK.`;
+/** Przygotowanie czynu opisane przez samą wskazaną osobę („planowałam to od tygodnia, wcześniej kupiłam…") to
+ *  okoliczność, która przesądza o zamiarze — uzasadnienie kwalifikacji z zamiarem podaje ją jej słowami, zamiast
+ *  polegać na tym, czy model o niej wspomniał. Pusty napis — nie ma czego dodać. */
+function plannedNote(accusedId: SuspectId | null, circumstances: NonNullable<VerdictExtras['circumstances']>, charge: string, caseData: CaseData): string {
+  if (!accusedId || !/148/.test(charge)) return '';
+  const planned = circumstances.find((c) => c.suspectId === accusedId && c.kind === 'planned');
+  if (!planned) return '';
+  const suspect = caseData.suspects.find((s) => s.id === accusedId);
+  const f = suspect?.gender === 'F';
+  return `${suspect?.fullName ?? accusedId} ${f ? 'sama opisała' : 'sam opisał'} przygotowanie czynu: „${cleanQuote(planned.quote)}" — to przesądza o zamiarze.`;
 }
 
-/** Id dowodu z katalogu: dokładne, bez wielkości liter albo rozpoznane po NAZWIE (model zamiast id
- *  wpisuje czasem etykietę). `null`, gdy takiego dowodu w aktach nie ma. */
-function resolveEvidenceId(raw: string, caseData: CaseData): string | null {
-  const value = raw.trim();
-  if (!value) return null;
-  const list = caseData.keyEvidence ?? [];
-  const exact = list.find((e) => e.id === value) ?? list.find((e) => e.id.toLowerCase() === value.toLowerCase());
-  if (exact) return exact.id;
-  const byLabel = list.find((e) => statementsMatch(e.label, value));
-  return byLabel ? byLabel.id : null;
-}
+const INTENTLESS_CHARGE = 'Art. 155 KK — Nieumyślne spowodowanie śmierci';
 
-/** Fakty z ustalonym źródłem. Źródło, którego nie ma w katalogu, WYPADA — raport pisał wtedy
- *  „(źródło: dowód spoza katalogu)" przy odcisku palca i logu kart, czyli przy prawdziwych
- *  dowodach z akt, bo model podał ich nazwy zamiast identyfikatorów. Fakt z samych zeznań po
- *  prostu nie ma dopisku o źródle. */
-function normalizeFacts(raw: unknown, caseData: CaseData): EstablishedFact[] {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .slice(0, 8)
-    .map((f: any) => {
-      const resolved: string[] = Array.isArray(f?.sourceEvidenceIds)
-        ? (f.sourceEvidenceIds as unknown[])
-            .map((id) => resolveEvidenceId(String(id ?? ''), caseData))
-            .filter((id): id is string => id !== null)
-        : [];
-      return {
-        fact: humanizeRefs(String(f?.fact ?? ''), caseData).slice(0, FACT_LIMIT),
-        sourceEvidenceIds: Array.from(new Set<string>(resolved)).slice(0, 5),
-      };
-    })
-    .filter((f) => f.fact.length > 0);
-}
-
-/** Zdanie, które twierdzenie RELACJONUJE albo obala, zamiast je przyjmować jako prawdę. */
-const REPORTS_CLAIM = /(twierdz|zezna|utrzymyw|według|deklarow|mówił|podawał|zaprzecz|obala|obalon|przeczy|wbrew|nieprawd|fałszyw|skłama|kłamstw|wersj)/i;
-
-/** Czy zdanie przyjmuje za prawdę twierdzenie uznane za kłamstwo.
- *
- *  Warunek polaryzacji jest konieczny: prawda „kontaktował się z Cezarym" dzieli słowa z kłamstwem
- *  „nie kontaktowałem się z Cezarym", ale go nie powtarza — prostuje je. Zdanie, które kłamstwo
- *  relacjonuje („twierdził, że…", „wbrew jego wersji"), też zostaje. */
-function restatesLie(text: string, lies: VerdictReasoning['detectedLies']): boolean {
-  if (!text || REPORTS_CLAIM.test(text)) return false;
-  return (lies ?? []).some(
-    (l) => !!l.statement && statementsMatch(text, l.statement) && hasNegation(text) === hasNegation(l.statement)
-  );
-}
-
-function clockMinutes(text: string): number[] {
-  return (text.match(/\b(?:[01]?\d|2[0-3]):[0-5]\d\b/g) ?? []).map((t) => {
-    const [h, m] = t.split(':').map(Number);
-    return h * 60 + m;
-  });
-}
-
-/** Godziny faktu i godziny dowodu uznajemy za zgodne w granicach kilku minut — zapis „ok. 21:30"
- *  i dowód „21:35" to ta sama chwila. */
-const SOURCE_TIME_TOLERANCE_MIN = 10;
-
-/** Czy dowód może być źródłem faktu, który podaje godzinę. Gdy obie strony mają godziny i żadna się
- *  nie zgadza, dowód nie popiera faktu — przeczy mu. */
-function sourceSupportsTimes(fact: string, evidence: CaseData['keyEvidence'][number]): boolean {
-  const factTimes = clockMinutes(fact);
-  if (factTimes.length === 0) return true;
-  const evidenceTimes = clockMinutes(`${evidence.time ?? ''} ${evidence.label ?? ''} ${evidence.description ?? ''}`);
-  if (evidenceTimes.length === 0) return true;
-  return factTimes.some((f) =>
-    evidenceTimes.some((e) => {
-      const d = Math.abs(f - e);
-      return Math.min(d, 1440 - d) <= SOURCE_TIME_TOLERANCE_MIN;
-    })
-  );
-}
-
-/** Ustalone fakty spójne z resztą werdyktu.
- *
- *  Powód istnienia: raport pokazał „Wiktor Sowa był w galerii o 20:00 (źródło: nagranie z kamery)",
- *  a nagranie ma godzinę 21:35 i właśnie tę wersję obala — to samo twierdzenie stało jednocześnie
- *  w „Wykrytych kłamstwach". Fakt powtarzający kłamstwo wypada; dowód, którego godzina przeczy
- *  faktowi, wypada ze źródeł, a fakt bez choć jednego prawdziwego źródła spośród podanych — w całości. */
-function consistentFacts(
-  facts: EstablishedFact[],
-  lies: VerdictReasoning['detectedLies'],
+/** Kwalifikacja bez zamiaru: wskazana osoba sama opisała, że nie chciała skutku (`no_intent`), w materiale
+ *  nie ma okoliczności „działanie zaplanowane", a przyjęto przepis o zabójstwie (art. 148 §1–§3). Wtedy
+ *  kwalifikacją jest art. 155 KK, z jawną adnotacją, że przy zamiarze ciężkich obrażeń właściwy byłby
+ *  art. 156 §3 KK. `null` — nic do zmiany. */
+function withoutIntentCharge(
+  charge: string,
+  accusedId: SuspectId | null,
+  circumstances: NonNullable<VerdictExtras['circumstances']>,
   caseData: CaseData
-): EstablishedFact[] {
-  return facts.flatMap((f) => {
-    if (restatesLie(f.fact, lies)) {
-      console.warn(`[VerdictReasoner] usunięto fakt powtarzający wykryte kłamstwo: ${describeRaw(f.fact)}`);
-      return [];
-    }
-    const sources = f.sourceEvidenceIds.filter((id) => {
-      const evidence = (caseData.keyEvidence ?? []).find((e) => e.id === id);
-      return !evidence || sourceSupportsTimes(f.fact, evidence);
-    });
-    if (f.sourceEvidenceIds.length > 0 && sources.length === 0) {
-      console.warn(`[VerdictReasoner] usunięto fakt, któremu przeczą jego własne źródła: ${describeRaw(f.fact)}`);
-      return [];
-    }
-    return [{ ...f, sourceEvidenceIds: sources }];
-  });
+): { charge: string; rationale: string; review: string; legalBasis: (basis: string[]) => string[] } | null {
+  if (!accusedId || !/148\s*§\s*[123]\b/.test(charge) || /148\s*§\s*4/.test(charge)) return null;
+  const own = circumstances.filter((c) => c.suspectId === accusedId);
+  if (own.some((c) => c.kind === 'planned')) return null;
+  const noIntent = own.find((c) => c.kind === 'no_intent');
+  if (!noIntent) return null;
+  const suspect = caseData.suspects.find((s) => s.id === accusedId);
+  const f = suspect?.gender === 'F';
+  const quote = cleanQuote(noIntent.quote);
+  return {
+    charge: INTENTLESS_CHARGE,
+    rationale: `${suspect?.fullName ?? accusedId} ${f ? 'zeznała' : 'zeznał'}, że nie ${f ? 'chciała' : 'chciał'} skutku: „${quote}". Materiał nie wskazuje zamiaru pozbawienia życia ani przygotowania czynu, więc przyjęto art. 155 KK; gdyby zamiar obejmował ciężkie obrażenia — właściwy byłby art. 156 §3 KK.`,
+    review: `Model zaproponował kwalifikację „${charge}" mimo opisu braku zamiaru („${quote}") — przyjęto art. 155 KK; kwalifikacja wymaga weryfikacji przez prokuratora (art. 155 KK albo art. 156 §3 KK).`,
+    legalBasis: (basis) => [
+      INTENTLESS_CHARGE,
+      ...basis.filter((b) => !/148\s*§|art\.?\s*9\s*§\s*1|155/i.test(b)),
+      'Art. 9 §2 KK — Wina nieumyślna',
+      'Art. 156 §3 KK — do rozważenia, gdy zamiar obejmował ciężkie obrażenia',
+    ].slice(0, 5),
+  };
 }
 
-/** Krok łańcucha powołujący się na zeznania innych osób. */
-const WITNESS_CLAIM = /(zezna|świad|relacj)[a-ząćęłńóśźż]*[^.]{0,80}?(potwierdz|wskaz|dowodz|mówi|widzia)/i;
+/** Uwaga do kwalifikacji: wskazana osoba sama opisała nagłe emocje albo brak zamiaru skutku
+ *  (kategoria nadana przez Parser, cytat sprawdzony), a przyjęty przepis zakłada zamiar. Silnik nie
+ *  zmienia przepisu za prokuratora — oznacza, że materiał wymaga rozważenia łagodniejszego.
+ *  Łagodniejszy przepis wycisza uwagę tylko wtedy, gdy został PRZYJĘTY w kwalifikacji. */
+function affectNote(accusedId: SuspectId | null, circumstances: NonNullable<VerdictExtras['circumstances']>, charge: string): string {
+  if (!accusedId) return '';
+  const lenient = /148\s*§\s*4|156\s*§\s*3|155\s*(?:KK|k\.k\.)/i;
+  if (lenient.test(charge)) return '';
+  const relevant = circumstances.filter((c) => c.suspectId === accusedId && (c.kind === 'sudden_emotion' || c.kind === 'no_intent'));
+  if (relevant.length === 0) return '';
+  const consider = relevant.some((c) => c.kind === 'no_intent')
+    ? 'art. 155 KK albo art. 156 §3 KK'
+    : 'art. 148 §4 KK albo art. 156 §3 KK';
+  return `Uwaga: w zeznaniach padły okoliczności wskazujące na nagłe wzburzenie albo brak zamiaru (${relevant
+    .slice(0, 2)
+    .map((c) => `„${cleanQuote(c.quote)}"`)
+    .join('; ')}) — przed przyjęciem art. 148 §1 KK należy rozważyć ${consider}.`;
+}
 
-/** Łańcuch rozumowania bez kroków, których materiał nie niesie.
+/** Słownik sprawy, próg obcych słów i godziny sprawy mieszkają w `lib/caseVocabulary` —
+ *  korzysta z nich także warstwa grafu, a reguła musi być jedna. */
+export { caseVocabulary };
+
+/** Materiał, do którego wolno się odwoływać: słowa i godziny, które w sprawie padły. */
+interface Grounding {
+  vocabulary: Set<string>;
+  times: Set<string>;
+}
+
+/** Dlaczego zdanie jest wymyślone — albo `null`, gdy ma pokrycie w materiale.
  *
- *  Powód istnienia: werdykt napisał „Zeznania innych osób wskazują na jego obecność w biurze
- *  w czasie zbrodni", choć żaden świadek tego nie zeznał — a raport brzmiał przez to mocniej, niż
- *  pozwalał materiał. Krok powołujący się na świadków zostaje tylko wtedy, gdy w werdykcie jest
- *  choć jedno potwierdzenie od innego świadka. Do tego znikają kroki powtarzające to samo. */
-function pruneChain(chain: string[], support: VerdictReasoning['crossWitnessSupport']): string[] {
-  const hasWitnessSupport = (support ?? []).some((c) => (c.confirmedBy ?? []).length > 0);
-  const out: string[] = [];
-  for (const step of chain) {
-    if (!hasWitnessSupport && WITNESS_CLAIM.test(step)) {
-      console.warn(`[VerdictReasoner] usunięto krok powołujący się na zeznania bez pokrycia: ${describeRaw(step)}`);
+ *  Warstwa prozy potrafi opisać dowód, którego nikt nie wprowadził, i przypisać mu godzinę oraz
+ *  treść zeznania, które nigdy nie padło — a licznik dowodów pozostaje przy tym poprawny, bo
+ *  halucynacja siedzi wyłącznie w tekście. Zdanie werdyktu wolno zbudować WYŁĄCZNIE ze słów
+ *  i godzin, które są w aktach albo w protokole. */
+function inventedContent(text: string, g: Grounding, limit = FOREIGN_WORD_LIMIT): string | null {
+  // Rodzaj dowodu spoza akt dyskwalifikuje zdanie NIEZALEŻNIE od progu obcych słów: „ślady
+  // krwi" to dwa krótkie wyrazy, których ogólna reguła w ogóle nie bada.
+  const kinds = inventedEvidenceKinds(text, g.vocabulary);
+  if (kinds.length > 0) return `rodzaj dowodu, którego w sprawie nie ma: ${kinds.join(', ')}`;
+  const words = foreignWords(text, g.vocabulary);
+  if (words.length >= limit) return `słowa spoza sprawy: ${words.join(', ')}`;
+  const times = foreignClockTimes(text, g.times);
+  if (times.length > 0) return `godziny, które w sprawie nie padły: ${times.join(', ')}`;
+  return null;
+}
+
+/** Godziny ograniczone do materiału — bramka dla tekstu, który OPISUJE ocenę (kwalifikacja,
+ *  motyw), a nie relacjonuje fakty. Taki tekst z natury używa słów spoza akt, ale godzina, której
+ *  nikt nie podał, jest wymysłem w każdym rodzaju prozy. */
+function groundedTimes(text: string, g: Grounding): string {
+  const kept: string[] = [];
+  for (const sentence of sentencesOf(text ?? '')) {
+    const times = foreignClockTimes(sentence, g.times);
+    if (times.length > 0) {
+      console.warn(
+        `[VerdictReasoner] usunięto zdanie z godziną, której w sprawie nie ma (${times.join(', ')}): ${describeRaw(sentence)}`
+      );
       continue;
     }
-    if (out.some((kept) => statementsMatch(kept, step))) continue;
-    out.push(step);
+    // Ocena wolno używa własnego języka, ale nie wolno jej powołać się na rodzaj dowodu,
+    // którego w sprawie nie ma.
+    const kinds = inventedEvidenceKinds(sentence, g.vocabulary);
+    if (kinds.length > 0) {
+      console.warn(
+        `[VerdictReasoner] usunięto zdanie o dowodzie spoza akt (${kinds.join(', ')}): ${describeRaw(sentence)}`
+      );
+      continue;
+    }
+    kept.push(sentence);
   }
-  return out;
+  return kept.join(' ').trim();
 }
 
-/** Atrybucja kłamstwa: najpierw to, co powiedział model, a gdy tego nie ma — dowód obalający,
- *  ale TYLKO gdy przypisano do niego dokładnie jedną osobę. */
-function attributeLie(raw: unknown, evidenceId: string, caseData: CaseData): SuspectId | undefined {
-  const { id, coerced, reason } = resolveSuspectRef(raw, caseData.suspects);
-  if (coerced) {
-    const outcome = id ? `rozpoznane jako ${id}` : 'NIEROZPOZNANE — atrybucja z dowodu';
-    console.warn(`[VerdictReasoner] detectedLies.suspectId ${describeRaw(raw)} ${outcome} (powód: ${reason})`);
+/** Proza ograniczona do materiału: zdanie bez pokrycia wypada, reszta akapitu zostaje. */
+function groundedProse(text: string, g: Grounding): string {
+  const kept: string[] = [];
+  for (const sentence of sentencesOf(text ?? '')) {
+    const problem = inventedContent(sentence, g, PROSE_FOREIGN_LIMIT);
+    if (problem) {
+      console.warn(`[VerdictReasoner] usunięto zdanie bez pokrycia w materiale (${problem}): ${describeRaw(sentence)}`);
+      continue;
+    }
+    kept.push(sentence);
   }
-  if (id) return id;
-  const evidence = (caseData.keyEvidence ?? []).find((e) => e.id === evidenceId);
-  const linked = resolveSuspectRefs(evidence?.suspectIds ?? [], caseData.suspects);
-  return linked.length === 1 ? linked[0] : undefined;
-}
-
-function normalizeLies(raw: unknown, caseData: CaseData): VerdictReasoning['detectedLies'] {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .slice(0, 8)
-    .map((l: any) => {
-      const evidenceId = String(l?.evidenceId ?? '').trim();
-      const suspectId = attributeLie(l?.suspectId, evidenceId, caseData);
-      const relevance = l?.relevance === 'charge' || l?.relevance === 'side' ? l.relevance : undefined;
-      return {
-        ...(suspectId ? { suspectId } : {}),
-        statement: humanizeRefs(String(l?.statement ?? ''), caseData).slice(0, LIE_LIMIT),
-        evidenceContradicting: humanizeRefs(String(l?.evidenceContradicting ?? ''), caseData).slice(0, LIE_LIMIT),
-        evidenceId,
-        ...(relevance ? { relevance } : {}),
-      };
-    })
-    .filter((l) => l.statement.length > 0);
-}
-
-function normalizeCrossSupport(raw: unknown, caseData: CaseData): VerdictReasoning['crossWitnessSupport'] {
-  if (!Array.isArray(raw)) return [];
-  const people = [...caseData.suspects, { fullName: caseData.victim?.fullName ?? '' }];
-  return raw
-    .slice(0, 4)
-    .map((c: any) => {
-      const resolved = resolveSuspectRefs(c?.confirmedBy, caseData.suspects);
-      const rawCount = Array.isArray(c?.confirmedBy) ? c.confirmedBy.length : c?.confirmedBy ? 1 : 0;
-      if (resolved.length < rawCount) {
-        console.warn(
-          `[VerdictReasoner] crossWitnessSupport.confirmedBy ${describeRaw(c?.confirmedBy)} → [${resolved.join(', ')}] (odrzucono nierozpoznane wskazania)`
-        );
-      }
-      const fact = humanizeRefs(String(c?.fact ?? ''), caseData).slice(0, FACT_LIMIT);
-      // Potwierdzający nie może być podmiotem potwierdzanego faktu. „Agnieszka Rams była w galerii
-      // o 19:45 (potwierdza: Agnieszka Rams)" to nie potwierdzenie przez innego świadka — a takie wpisy
-      // potrafiły zmienić status osoby na „oczyszczona" i podtrzymać kroki łańcucha o świadkach.
-      const confirmedBy = resolved.filter((id) => {
-        const who = caseData.suspects.find((s) => s.id === id);
-        const self = !!who && mentionsPerson(fact, who, people);
-        if (self) console.warn(`[VerdictReasoner] crossWitnessSupport: ${id} nie może potwierdzać faktu o sobie: ${describeRaw(fact)}`);
-        return !self;
-      });
-      return { fact, confirmedBy, selfOnly: resolved.length > 0 && confirmedBy.length === 0 };
-    })
-    .filter((c) => c.fact.length > 0 && !c.selfOnly)
-    .map(({ selfOnly: _selfOnly, ...c }) => c);
+  return kept.join(' ').trim();
 }
 
 function normalizeLines(raw: unknown, limit: number, max: number): string[] {
@@ -1073,13 +1187,34 @@ function normalizeStanding(raw: unknown): Standing | null {
   return STANDINGS.has(value) ? (value as Standing) : null;
 }
 
+/** Gdy wskazana osoba przyznała się DO CZYNU (ustalenie silnika), pozostali, wobec których protokół nie
+ *  ustalił niczego dotyczącego czynu — kłamstwa o czyn, przyznania, istotnej rozbieżności — nie są
+ *  „niejednoznaczni": brak podstaw do zarzutu. Kłamstwo w sprawie ubocznej (np. o wyjściu do sklepu)
+ *  zostaje w opisie osoby, ale nie zawiesza jej oceny wobec przyznanego czynu. */
+function settleStandings(
+  entries: VerdictReasoning['perSuspect'],
+  accusedId: SuspectId | null,
+  admissions: NonNullable<VerdictReasoning['admissions']>,
+  findings: Findings | undefined
+): VerdictReasoning['perSuspect'] {
+  if (!accusedId || !admissions.some((a) => a.suspectId === accusedId && a.scope !== 'element')) return entries;
+  const chargeMaterial = (id: string) =>
+    (findings?.lies ?? []).some((l) => l.suspectId === id && l.relevance === 'charge') ||
+    admissions.some((a) => a.suspectId === id) ||
+    (findings?.crossWitness ?? []).some(
+      (c) => c.severity === 'high' && (c.statementA.suspectId === id || c.statementB.suspectId === id)
+    );
+  return entries.map((e) =>
+    e.suspectId !== accusedId && e.standing === 'unresolved' && !chargeMaterial(e.suspectId) ? { ...e, standing: 'cleared' as Standing } : e
+  );
+}
+
 /** Oceny osób — WYŁĄCZNIE te, które model faktycznie wydał, uzgodnione z decyzją (protokół nie
  *  może oskarżać jednej osoby i jednocześnie opisywać jej jako „cleared").
  *
- *  Brak wpisu zostaje brakiem. Wcześniej dorabialiśmy osobie pominiętej przez model stanowisko
- *  „unresolved" — a ocena karty brała ten dorobiony wpis przed regułą „sprawcą wskazano kogoś
- *  innego → brak podstaw wobec tej osoby". Osoba z żelaznym alibi wychodziła przez to jako
- *  „materiał niejednoznaczny". Nieznane stanowisko („guilty", puste) też jest brakiem. */
+ *  Brak wpisu zostaje brakiem — dorobione stanowisko „unresolved" wyprzedziłoby regułę „sprawcą
+ *  wskazano kogoś innego → brak podstaw wobec tej osoby". Nieznane stanowisko („guilty", puste) też
+ *  jest brakiem. */
 function normalizePerSuspect(raw: unknown, caseData: CaseData, accusedId: SuspectId | null): VerdictReasoning['perSuspect'] {
   const byId = new Map<SuspectId, { suspectId: SuspectId; standing: Standing; summary: string }>();
 
@@ -1124,6 +1259,157 @@ function endWithDot(text: string): string {
   return /[.!?…]$/.test(text) ? text : `${text}.`;
 }
 
+/** Tekst po bramce, jeśli bramka niczego z niego nie wycięła — inaczej pusty. */
+function wholeOrNothing(raw: string, gate: (text: string) => string): string {
+  const original = raw.trim();
+  if (!original) return '';
+  const kept = gate(original);
+  return sentencesOf(kept).length === sentencesOf(original).length ? kept : '';
+}
+
+function missingRationale(
+  accusedId: SuspectId,
+  options: NormalizeOptions,
+  admissions: NonNullable<VerdictReasoning['admissions']>,
+  caseData: CaseData
+): string {
+  const material = materialAgainst({ suspectId: accusedId, findings: options.findings, admissions, caseData });
+  return material.length > 0
+    ? `Model nie opisał, dlaczego przyjęto tę kwalifikację. Pierwsze ustalenie, na którym opiera się wskazanie: ${material[0]}`
+    : 'Model nie opisał, dlaczego przyjęto tę kwalifikację, a w protokole nie ustalono przebiegu czynu, który by ją uzasadniał.';
+}
+
+/** Powody podane przez osoby, przefiltrowane strukturalnie: „powód" (`reason`) liczy się tylko
+ *  z odpowiedzi, w której ta osoba mówi o samym czynie (fakt ataku albo czynności związanej
+ *  z przestępstwem) albo o SPORZE z ofiarą (fakt relacji „konflikt" albo powód sporu z tej samej
+ *  odpowiedzi) — wtedy mówi, co w tym sporze traciła. Powód KŁAMSTWA („ze strachu", „bo tak było
+ *  bezpieczniej") pada w odpowiedziach o zmianie zeznań, bez czynu i bez sporu — i nie przechodzi.
+ *  Konflikt (`conflict`) to spór MÓWIĄCEGO z ofiarą: przyjęty, gdy odpowiedź opisuje własny czyn mówiącego, gdy
+ *  jej fakty stawiają mówiącego i ofiarę po dwóch stronach (relacja, kontakt, przemoc) albo gdy sam fragment mówi
+ *  w 1. osobie („kłóciliśmy się o firmę", „mnie pominął"). Opowieść o cudzym sporze („chciała odejść ze spółki
+ *  i zabrać projekt" — o kłótni ofiary ze wspólnikiem) motywem mówiącego nie jest. Odpowiedź bez faktów zostaje
+ *  bez zmian (nie da się tego sprawdzić). */
+function motivesOfTheAct(
+  motives: NonNullable<VerdictExtras['motives']>,
+  messages: Message[],
+  claims: Fact[]
+): NonNullable<VerdictExtras['motives']> {
+  const answerOf = (m: { suspectId: string; quote: string }) =>
+    messages.find((x) => x.sender === 'suspect' && x.suspectId === m.suspectId && sentenceIndexOf(m.quote, x.text) >= 0);
+  const factsOf = (answerId: string) =>
+    claims.filter((f) => f.origin.kind === 'testimony' && f.origin.messageId === answerId && f.polarity === 'affirmed');
+  const aboutAct = (answerId: string) =>
+    factsOf(answerId).some((f) => (f.predicate === 'violence' && f.object === 'victim') || f.crimeLink === 'act' || f.crimeLink === 'element');
+  const between = (f: Fact, who: string) => (f.subject === who && f.object === 'victim') || (f.subject === 'victim' && f.object === who);
+  const ownConflict = (m: { suspectId: string; quote: string }) => {
+    const answer = answerOf(m);
+    if (!answer || factsOf(answer.id).length === 0) return true;
+    if (aboutAct(answer.id) || speaksOfSelf(m.quote)) return true;
+    return factsOf(answer.id).some(
+      (f) => (f.predicate === 'relation' || f.predicate === 'contact' || f.predicate === 'violence') && between(f, m.suspectId)
+    );
+  };
+  // Osoba, która przyznała się do czynu, sama mówi wtedy, DLACZEGO to zrobiła. Powody (`reason`) z wcześniejszych
+  // odpowiedzi należą do porzuconej wersji (dlaczego skasowała ślad, dlaczego skłamała) — motywem czynu nie są.
+  // Spór z ofiarą (`conflict`) opisany wcześniej zostaje: to fakt, nie wyjaśnienie wersji.
+  const confessedIn = (who: string) =>
+    messages.findIndex(
+      (x) =>
+        x.sender === 'suspect' &&
+        x.suspectId === who &&
+        factsOf(x.id).some((f) => f.subject === who && ((f.predicate === 'violence' && f.object === 'victim') || (f.crimeLink === 'act' && f.predicate !== 'knowledge')))
+    );
+  return motives.filter((m) => {
+    const confession = confessedIn(m.suspectId);
+    const at = answerOf(m);
+    if (m.kind === 'reason' && confession >= 0 && at && messages.indexOf(at) < confession) return false;
+    if (m.kind !== 'reason') return m.kind !== 'conflict' || ownConflict(m);
+    const answer = answerOf(m);
+    if (!answer) return false;
+    const aboutConflict =
+      factsOf(answer.id).some((f) => f.predicate === 'relation' && f.relationKind === 'conflict' && between(f, m.suspectId)) ||
+      motives.some((x) => x !== m && x.kind === 'conflict' && x.suspectId === m.suspectId && answerOf(x)?.id === answer.id && ownConflict(x));
+    return aboutAct(answer.id) || aboutConflict;
+  });
+}
+
+/** Podstawa wskazania z ustaleń silnika (zdanie na ustalenie) — albo jedno zdanie, że materiału
+ *  obciążającego w protokole nie ustalono. */
+function accusationBasisLines(
+  accusedId: SuspectId,
+  options: NormalizeOptions,
+  admissions: NonNullable<VerdictReasoning['admissions']>,
+  caseData: CaseData
+): string[] {
+  const material = materialAgainst({
+    suspectId: accusedId,
+    findings: options.findings,
+    admissions,
+    retractions: (options.retractions ?? []).map((r) => ({ suspectId: r.suspectId, quote: r.quote })),
+    caseData,
+  });
+  if (material.length > 0) return material;
+  return [
+    'W protokole nie ustalono materiału obciążającego tę osobę — brak przyznania, brak twierdzenia obalonego dowodem, brak zmiany wersji i rozbieżności z innymi świadkami. Wskazanie opiera się wyłącznie na ocenie prokuratora i wymaga uzupełnienia materiału.',
+  ];
+}
+
+const ACT_CIRCUMSTANCE_KINDS: ReadonlyArray<ActCircumstance['kind']> = ['sudden_emotion', 'no_intent', 'planned'];
+
+/** Okoliczności czynu wskazane przez model werdyktu — przyjęte tylko wtedy, gdy cytat padł w
+ *  odpowiedziach WSKAZANEJ osoby i stoi przy jej przyznaniu do czynu (to samo albo sąsiednie
+ *  zdanie tej samej odpowiedzi). Parser mógł okoliczności nie zapisać, a model werdyktu opisywał
+ *  czyn „w afekcie" przy kwalifikacji z §1 — bez żadnej uwagi. Cytat o czynności po zdarzeniu
+ *  („w panice napisałem do niego") nie stoi przy przyznaniu do ataku i nie przechodzi. */
+function modelCircumstance(
+  raw: unknown,
+  accusedId: SuspectId | null,
+  messages: Message[],
+  admissions: NonNullable<VerdictReasoning['admissions']>,
+  claims: Fact[] = [],
+  modelAdmissions: unknown = []
+): (ActCircumstance & { suspectId: string }) | null {
+  if (!accusedId || !raw || typeof raw !== 'object') return null;
+  const kind = String((raw as any).kind ?? '') as ActCircumstance['kind'];
+  const quote = cleanQuote(String((raw as any).quote ?? ''));
+  if (!ACT_CIRCUMSTANCE_KINDS.includes(kind) || !quote) return null;
+  // Kotwice opisu ataku: przyznanie do czynu (silnik), fakt ataku tej osoby (zeznanie) albo przyznanie
+  // do czynu wskazane przez model, o ile padło dosłownie w jej odpowiedzi.
+  const anchors = [
+    ...admissions.filter((a) => a.suspectId === accusedId && a.scope !== 'element').map((a) => a.statement),
+    ...claims
+      .filter(
+        (f) =>
+          f.origin.kind === 'testimony' &&
+          f.origin.speakerId === accusedId &&
+          f.polarity === 'affirmed' &&
+          ((f.predicate === 'violence' && f.object === 'victim') || f.crimeLink === 'act')
+      )
+      .map((f) => f.quote),
+    ...(Array.isArray(modelAdmissions) ? modelAdmissions : [])
+      .filter((a: any) => String(a?.scope ?? '') !== 'element' && String(a?.suspectId ?? '') === accusedId)
+      .map((a: any) => String(a?.statement ?? ''))
+      .filter((t: string) => t.trim().length > 0),
+  ];
+  for (const m of messages.filter((x) => x.sender === 'suspect' && x.suspectId === accusedId)) {
+    const qi = sentenceIndexOf(quote, m.text);
+    if (qi < 0) continue;
+    const anchorsHere = anchors.map((text) => sentenceIndexOf(text, m.text)).filter((ai) => ai >= 0);
+    if (anchorsHere.length === 0) continue;
+    if (anchorsHere.some((ai) => Math.abs(ai - qi) <= 2)) return { suspectId: accusedId, kind, quote };
+    // Dalej w tej samej odpowiedzi, w której osoba opisała atak („…Nie chciałam go zabić") — o ile to
+    // zdanie nie niesie innej czynności tej odpowiedzi (wtedy opisuje tamtą czynność, nie chwilę ataku).
+    // Bez faktów tej odpowiedzi nie da się tego sprawdzić — wtedy dalekiego cytatu nie przyjmujemy.
+    const factsHere = claims.filter((f) => f.origin.kind === 'testimony' && f.origin.messageId === m.id);
+    if (factsHere.length === 0) continue;
+    const otherActIn = factsHere.some(
+      (f) => f.predicate !== 'violence' && f.crimeLink !== 'act' && sentenceIndexOf(f.quote, m.text) === qi
+    );
+    if (!otherActIn && !restatesAct(quote, anchors[0] ?? '')) return { suspectId: accusedId, kind, quote };
+  }
+  return null;
+}
+
 /** Puste uzasadnienie w raporcie czyta się jak „prokurator nie miał nic do powiedzenia", więc gdy
  *  model pominął to pole, odtwarzamy je z tego, co faktycznie zwrócił — i mówimy, że jest odtworzone. */
 function ensureJustification(raw: unknown, logicalChain: string[], facts: EstablishedFact[], caseData: CaseData): string {
@@ -1144,9 +1430,9 @@ const PL_LETTER = 'a-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ';
 /** Postaci z przykładów w promptcie werdyktu (`WORKED_EXAMPLE` i przykład odmiany nazwisk) — imię
  *  i nazwisko w dowolnym przypadku gramatycznym.
  *
- *  Powód istnienia: model wpisał do uzasadnienia prawdziwej sprawy „Anna Zając i Marek Duda mają
- *  potwierdzone alibi" — Anna Zając to postać z przykładu. Zdanie „nie przenoś nazwisk z przykładu"
- *  w promptcie nie wystarczało. Test pilnuje, żeby każda para „Imię Nazwisko" z przykładu była tutaj. */
+ *  Model potrafi przenieść postać z przykładu do uzasadnienia prawdziwej sprawy („Anna Zając i Marek
+ *  Duda mają potwierdzone alibi"), a samo zdanie „nie przenoś nazwisk z przykładu" w promptcie nie
+ *  wystarcza. Test pilnuje, żeby każda para „Imię Nazwisko" z przykładu była tutaj. */
 export const EXAMPLE_PEOPLE: Array<{ name: string; pattern: RegExp }> = [
   { name: 'Anna Zając', pattern: new RegExp(`(?<![${PL_LETTER}])Ann[${PL_LETTER}]*\\s+Zając[${PL_LETTER}]*`) },
   { name: 'Piotr Mróz', pattern: new RegExp(`(?<![${PL_LETTER}])Piotr[${PL_LETTER}]*\\s+Mr[óo]z[${PL_LETTER}]*`) },

@@ -1,4 +1,4 @@
-// Klucze API i wybór dostawcy żyją WYŁĄCZNIE po stronie serwera (server/llmProxyPlugin.ts) —
+// Klucze API i wybór dostawcy żyją WYŁĄCZNIE po stronie serwera (server/app.py) —
 // klient zna tylko abstrakcyjny poziom modelu ('reasoning'/'fast'), nigdy klucza ani
 // konkretnego dostawcy. Zapobiega to wyciekowi klucza do bundla przeglądarki.
 export const MODEL_REASONING = 'reasoning' as const;
@@ -59,7 +59,7 @@ export const LLM_MAX_TIMEOUT_MS = 150_000;
 
 export interface LLMCallOptions {
   /** Czas na odpowiedź. Domyślnie LLM_TIMEOUT_MS. Werdykt (duży prompt, długi JSON) potrzebuje
-   *  więcej: po przekroczeniu 45 s cała analiza przepadała i raport liczył się bez niej. */
+   *  więcej — po przekroczeniu limitu cała analiza przepada i raport liczy się bez niej. */
   timeoutMs?: number;
 }
 
@@ -71,7 +71,7 @@ export function resolveTimeoutMs(options: LLMCallOptions = {}): number {
 }
 
 /** `tier` to abstrakcyjny poziom modelu ('reasoning'/'fast', patrz MODEL_REASONING/MODEL_FAST)
- *  — dostawcę, klucz i konkretny model dobiera serwer w server/llmProxyPlugin.ts. */
+ *  — dostawcę, klucz i konkretny model dobiera serwer w server/app.py. */
 export async function callLLM(
   systemPrompt: string,
   userContent: string,
@@ -148,8 +148,8 @@ const BRACKET_PAIRS = [
 ] as const;
 
 /** Pary nawiasów obecne w tekście, w kolejności wystąpienia OTWIERAJĄCEGO znaku.
- *  Kolejność ma znaczenie: dla `[{"a":1}]` sztywne "najpierw klamra" brało wycinek
- *  od pierwszego '{' do ostatniego '}' i zwracało pojedynczy obiekt zamiast tablicy —
+ *  Kolejność ma znaczenie: dla `[{"a":1}]` sztywne "najpierw klamra" wzięłoby wycinek
+ *  od pierwszego '{' do ostatniego '}' i zwróciło pojedynczy obiekt zamiast tablicy —
  *  cicha utrata pozostałych elementów. Wartość najwyższego poziomu to ta, której
  *  nawias otwiera się pierwszy. */
 function orderedBracketStarts(cleaned: string) {
@@ -182,8 +182,8 @@ function firstBracketIndex(text: string): number {
 }
 
 /** Domyka JSON urwany w pół zdania limitem tokenów (na 70B przy dużym schemacie werdyktu
- *  to norma, nie wyjątek). Bez tego `tryParseJSON` zwracał undefined, wołający brał fallback
- *  z `accusedId: null` i AWARIA TECHNICZNA udawała rozważny werdykt „sprawa nierozstrzygnięta”.
+ *  to norma, nie wyjątek). Bez tego `tryParseJSON` zwróciłby undefined, wołający wziąłby fallback
+ *  z `accusedId: null` i AWARIA TECHNICZNA udawałaby rozważny werdykt „sprawa nierozstrzygnięta”.
  *
  *  Jedno przejście od pierwszego '{' lub '[' ze stosem nawiasów, świadome literałów
  *  napisowych i escape'ów — '{' wewnątrz stringa NIE odkłada się na stos, inaczej treść
@@ -312,8 +312,8 @@ export function repairTruncatedJSON(cleaned: string): string | undefined {
 }
 
 /** Usuwa przecinek wiszący przed nawiasem zamykającym (stały błąd Llamy). Świadomy stringów:
- *  naiwne `/,\s*([}\]])/g` trafiało też w ", ]" WEWNĄTRZ tekstu uzasadnienia i po cichu
- *  psuło treść werdyktu. */
+ *  naiwne `/,\s*([}\]])/g` trafiłoby też w ", ]" WEWNĄTRZ tekstu uzasadnienia i po cichu
+ *  zepsuło treść werdyktu. */
 function stripTrailingCommas(json: string): string {
   let out = '';
   let inString = false;
@@ -374,12 +374,19 @@ export function tryParseJSON<T>(raw: string): T | undefined {
     }
   }
 
-  // Bez tego logu porażka parsowania była niewidoczna: wołający dostawał fallback i szło dalej,
+  // Bez tego logu porażka parsowania byłaby niewidoczna: wołający dostaje fallback i idzie dalej,
   // jakby model faktycznie tak odpowiedział. 400 znaków wystarcza, by rozpoznać kształt awarii.
   console.warn(
     `[LLM] nie udało się sparsować JSON (także po naprawie obcięcia). Początek odpowiedzi: ${rawText.slice(0, 400)}`
   );
   return undefined;
+}
+
+/** Odpowiedź zapętlona: ten sam znak (poza odstępem) powtórzony kilkadziesiąt razy z rzędu („!!!!!!…").
+ *  Model potrafi tak zapełnić cały limit odpowiedzi, a naprawa urwanego JSON-a zrobiłaby z tego „poprawny"
+ *  obiekt bez treści — np. rejestr akt bez ani jednego faktu. Taka odpowiedź to awaria formatu. */
+export function degenerateOutput(raw: string): boolean {
+  return /(\S)\1{39,}/.test(raw ?? '');
 }
 
 const JSON_RETRY_NUDGE = `
@@ -388,8 +395,32 @@ const JSON_RETRY_NUDGE = `
 Zwróć WYŁĄCZNIE poprawny JSON zgodny ze schematem powyżej. Bez tekstu przed ani po,
 bez markdown, bez \`\`\`, bez komentarzy, bez przecinka po ostatnim elemencie.`;
 
-/** Wywołuje LLM oczekując JSON. Przy niepoprawnym JSON: jeden retry z korektą
- *  i niższą temperaturą; po drugiej porażce zwraca fallback. */
+/** Dlaczego wywołanie JSON się nie udało — potrzebne wołającemu, żeby raport mógł nazwać
+ *  przyczynę zamiast pisać ogólnikowe „przyczyny techniczne". */
+export type LLMFailure = 'timeout' | 'format' | 'error';
+
+export class LLMJsonError extends Error {
+  readonly kind: LLMFailure;
+  constructor(kind: LLMFailure, message: string) {
+    super(message);
+    this.kind = kind;
+    this.name = 'LLMJsonError';
+  }
+}
+
+/** Czy błąd transportu rokuje powodzenie przy ponowieniu: przekroczony czas i błędy serwera
+ *  dostawcy są przejściowe, odmowa uwierzytelnienia nie. */
+function worthRetrying(err: any): boolean {
+  const status = err?.status;
+  return status === 504 || status === 502 || status === 503 || status === 500 || status === 429;
+}
+
+/** Wywołuje LLM oczekując JSON.
+ *
+ *  KAŻDY rodzaj awarii ma jedno ponowienie: format — z korektą i niższą temperaturą, transport —
+ *  z dłuższym limitem czasu. Przekroczony czas albo chwilowy błąd dostawcy nie może od razu spychać
+ *  wołającego na siatkę bezpieczeństwa — prompt werdyktu jest największy w całej sesji niezależnie
+ *  od tego, jak prosty jest materiał. Po drugiej porażce wołający dostaje wyjątek z nazwą przyczyny. */
 export async function callLLMJson<T>(
   systemPrompt: string,
   userContent: string,
@@ -399,20 +430,43 @@ export async function callLLMJson<T>(
   fallback: T,
   options: LLMCallOptions = {}
 ): Promise<T> {
-  const raw1 = await callLLM(systemPrompt, userContent, temperature, maxTokens, model, options);
-  const parsed1 = tryParseJSON<T>(raw1);
-  if (parsed1 !== undefined) return parsed1;
-  console.warn(`[LLM] ${model}: niepoprawny JSON, retry z korektą`);
-  const raw2 = await callLLM(
-    systemPrompt + JSON_RETRY_NUDGE,
-    userContent,
-    Math.max(temperature - 0.15, 0),
-    maxTokens,
-    model,
-    options
-  );
-  const parsed2 = tryParseJSON<T>(raw2);
-  if (parsed2 !== undefined) return parsed2;
-  console.warn(`[LLM] ${model}: JSON nadal niepoprawny po retry — używam fallbacku`);
-  return fallback;
+  let transportError: any = null;
+  let looped = false;
+  try {
+    const raw1 = await callLLM(systemPrompt, userContent, temperature, maxTokens, model, options);
+    looped = degenerateOutput(raw1);
+    const parsed1 = looped ? undefined : tryParseJSON<T>(raw1);
+    if (parsed1 !== undefined) return parsed1;
+    console.warn(`[LLM] ${model}: ${looped ? 'odpowiedź zapętlona (powtarzany znak)' : 'niepoprawny JSON'}, retry z korektą`);
+  } catch (err: any) {
+    if (!worthRetrying(err)) {
+      console.error(`[LLM] ${model}: awaria bez szans na ponowienie:`, err?.message ?? err);
+      throw new LLMJsonError(err?.status === 504 ? 'timeout' : 'error', String(err?.message ?? err));
+    }
+    transportError = err;
+    console.warn(`[LLM] ${model}: ${err?.status === 504 ? 'przekroczony czas' : 'błąd usługi'}, ponawiam`);
+  }
+
+  try {
+    const raw2 = await callLLM(
+      transportError ? systemPrompt : systemPrompt + JSON_RETRY_NUDGE,
+      userContent,
+      // Zapętlenie przy temperaturze 0 powtarza się przy tej samej temperaturze — ponowienie idzie wyżej.
+      looped ? Math.min(temperature + 0.3, 1) : Math.max(temperature - 0.15, 0),
+      maxTokens,
+      model,
+      // Ponowienie po przekroczeniu czasu dostaje PÓŁTORA raza dłuższy limit: pierwsza próba
+      // bywa wolniejsza przez zimny start dostawcy, a druga zwykle mieści się w czasie.
+      transportError ? { ...options, timeoutMs: Math.round(resolveTimeoutMs(options) * 1.5) } : options
+    );
+    const parsed2 = degenerateOutput(raw2) ? undefined : tryParseJSON<T>(raw2);
+    if (parsed2 !== undefined) return parsed2;
+    console.warn(`[LLM] ${model}: JSON nadal niepoprawny po retry — używam fallbacku`);
+    if (transportError) throw new LLMJsonError('format', 'odpowiedź po ponowieniu nie była poprawnym JSON');
+    return fallback;
+  } catch (err: any) {
+    if (err instanceof LLMJsonError) throw err;
+    console.error(`[LLM] ${model}: awaria także przy ponowieniu:`, err?.message ?? err);
+    throw new LLMJsonError(err?.status === 504 ? 'timeout' : 'error', String(err?.message ?? err));
+  }
 }

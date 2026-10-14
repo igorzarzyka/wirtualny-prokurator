@@ -140,15 +140,3 @@ export function resolveSuspectRef(raw: unknown, suspects: CharacterBrief[]): Sus
   return { id: null, coerced: true, reason: 'unmatched' };
 }
 
-/** Lista id z pola, które powinno być tablicą (np. crossWitnessSupport.confirmedBy), ale bywa
- *  pojedynczą wartością. Nierozpoznane wpisy wypadają cicho — jeden zepsuty element nie może
- *  unieważnić pozostałych. Kolejność zachowana, duplikaty usunięte. */
-export function resolveSuspectRefs(raw: unknown, suspects: CharacterBrief[]): SuspectId[] {
-  const items = Array.isArray(raw) ? raw : [raw];
-  const out: SuspectId[] = [];
-  for (const item of items) {
-    const { id } = resolveSuspectRef(item, suspects);
-    if (id && !out.includes(id)) out.push(id);
-  }
-  return out;
-}

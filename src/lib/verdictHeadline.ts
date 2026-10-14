@@ -1,12 +1,12 @@
 /** Jednozdaniowe rozstrzygnięcie wyświetlane nad raportem — czysta funkcja wyniku werdyktu.
  *
- *  Powód istnienia: nagłówek raportu powstawał z dwóch źródeł, które mogły sobie przeczyć.
- *  Sprawy wbudowane miały napisany z góry werdykt z nazwiskiem sprawcy i to on trafiał na
- *  ekran, nawet gdy prokurator z materiału doszedł do innego wniosku. Sprawy z formularza
- *  dostawały w tym miejscu zlepek „ustalonych faktów". Teraz nagłówek jest wyłącznie funkcją
- *  analizy przesłuchania — a uzasadnienie ma w raporcie własną sekcję i się tu nie powtarza. */
+ *  Nagłówek jest wyłącznie funkcją analizy przesłuchania — także w sprawach wbudowanych, które mają
+ *  w danych werdykt napisany z góry: raport nie może ogłaszać skryptowego sprawcy, gdy prokurator
+ *  z materiału doszedł do innego wniosku. Uzasadnienie ma w raporcie własną sekcję i się tu nie
+ *  powtarza. */
 
 import type { VerdictReasoning } from '../types';
+import { CHARGE_UNSETTLED, namesLegalArticle } from './chargeText';
 
 export function verdictHeadline(reasoning: VerdictReasoning | null): string {
   if (!reasoning) {
@@ -20,9 +20,18 @@ export function verdictHeadline(reasoning: VerdictReasoning | null): string {
   }
   const charge = (reasoning.charge ?? '').trim();
   const name = (reasoning.accusedName ?? '').trim() || String(reasoning.accusedId);
+  // Kwalifikacja w nawiasie tylko wtedy, gdy NAZYWA przepis. Komunikat stanu („Brak
+  // rozstrzygnięcia…") wstawiony w nawias dawał zdanie połamane gramatycznie.
+  const settled = namesLegalArticle(charge);
   // Wskazanie z reguły przyznania mówi o swojej podstawie wprost — nie udaje pełnej analizy.
   const basis = reasoning.decisionSource === 'admission_rule' ? ' Podstawą wskazania jest przyznanie się do czynu.' : '';
-  return charge
-    ? `Po analizie zgromadzonego materiału dowodowego prokurator wnosi o postawienie zarzutu wobec: ${name} (${charge}).${basis}`
-    : `Po analizie zgromadzonego materiału dowodowego prokurator wnosi o postawienie zarzutu wobec: ${name}.${basis}`;
+  // Wskazanie z reguły silnika po awarii analizy nie może wyglądać jak wynik pełnej oceny
+  // materiału — regułę stać na wskazanie, ale nie na rozważenie dowodów.
+  const failed = reasoning.analysisFailed
+    ? ' Pełnej analizy materiału nie udało się przeprowadzić z przyczyn technicznych.'
+    : '';
+  const head = settled
+    ? `Po analizie zgromadzonego materiału dowodowego prokurator wnosi o postawienie zarzutu wobec: ${name} (${charge}).`
+    : `Po analizie zgromadzonego materiału dowodowego prokurator wnosi o postawienie zarzutu wobec: ${name}. ${CHARGE_UNSETTLED}`;
+  return `${head}${basis}${failed}`;
 }

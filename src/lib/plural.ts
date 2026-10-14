@@ -1,7 +1,7 @@
 /** Odmiana polskich rzeczowników przez liczebniki (bez zależności od Reacta/DOM/Intl).
- *  Aplikacja w kilkunastu miejscach doklejała na sztywno dopełniacz mnogi ("{n} dowodów",
- *  "{n} miejsc"), co jest poprawne tylko dla części liczb — przy 1 i przy 2–4 wychodziły
- *  potworki typu "1 miejsc" / "3 dowodów". Ten moduł jest jedynym źródłem prawdy o formie. */
+ *  Doklejony na sztywno dopełniacz mnogi ("{n} dowodów", "{n} miejsc") jest poprawny tylko dla
+ *  części liczb — przy 1 i przy 2–4 wychodzą potworki typu "1 miejsc" / "3 dowodów". Ten moduł
+ *  jest jedynym źródłem prawdy o formie. */
 
 /** Trzy formy gramatyczne polskiego rzeczownika po liczebniku:
  *  'one' = mianownik lp. ("1 miejsce"), 'few' = mianownik lm. ("3 miejsca"),

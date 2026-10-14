@@ -1,59 +1,38 @@
-import { describe, expect, it } from 'vitest';
-import { acceptEvasive, hasConcreteDetail, questionAsksForSpecifics } from './evasiveness';
+/** Odpowiedź wymijająca: reguła na kategoriach nadanych przez model, nie na liście ogólników. */
 
-const ASK = 'Pani Sońska, o czym dokładnie rozmawiała Pani z pokrzywdzonym tego wieczoru?';
+import { describe, expect, it } from 'vitest';
+import { acceptEvasive } from './evasiveness';
+
+const question = 'Pani Sońska, o czym dokładnie rozmawiała Pani z pokrzywdzonym?';
 
 describe('acceptEvasive', () => {
-  it('przyjmuje ogólnik w odpowiedzi na pytanie o treść', () => {
-    expect(acceptEvasive(ASK, 'Rozmawialiśmy o różnych sprawach firmowych, nic szczególnego.', true)).toBe(true);
+  it('pytanie o konkret i odpowiedź bez żadnego konkretu → wymijająca', () => {
+    expect(acceptEvasive({ question, answer: 'O różnych sprawach.', questionAsks: 'specifics', answerSpecifics: 'none' })).toBe(true);
   });
 
-  it('odrzuca flagę, gdy odpowiedź ma konkret — nazwisko, godzinę albo kwotę', () => {
-    expect(acceptEvasive(ASK, 'Rozmawialiśmy o umowie z firmą Delta i o terminie płatności.', true)).toBe(false);
-    expect(acceptEvasive(ASK, 'O przelewie na 40 tysięcy, który miał wyjść w poniedziałek.', true)).toBe(false);
+  it('odpowiedź z konkretem nie jest wymijająca — dowolnymi słowami', () => {
+    expect(acceptEvasive({ question, answer: 'O przelewie dla firmy Delta.', questionAsks: 'specifics', answerSpecifics: 'some' })).toBe(false);
   });
 
-  it('odrzuca flagę, gdy pytanie nie żądało konkretu', () => {
-    expect(acceptEvasive('Pani Sońska, czy rozumie Pani pouczenie?', 'Tak, rozumiem.', true)).toBe(false);
+  it('odmowa składania wyjaśnień to prawo świadka, nie wymijanie', () => {
+    expect(acceptEvasive({ question, answer: 'Nie będę na to odpowiadać.', questionAsks: 'specifics', answerSpecifics: 'refusal' })).toBe(false);
   });
 
-  it('bez flagi modelu i bez ogólnika odpowiedź nie jest wymijająca', () => {
-    expect(acceptEvasive(ASK, 'O jego zdrowiu i o tym, że chce sprzedać dom.', false)).toBe(false);
+  it('pytanie, które konkretu nie żądało, nie daje odpowiedzi wymijającej', () => {
+    expect(acceptEvasive({ question: 'Czy rozumie Pani pouczenie?', answer: 'Tak, rozumiem.', questionAsks: 'other', answerSpecifics: 'none' })).toBe(false);
   });
 
-  it('ogólnik na pytanie o konkret wystarcza także bez flagi modelu', () => {
-    expect(acceptEvasive(ASK, 'O różnych sprawach, nic szczególnego.', false)).toBe(true);
-    expect(acceptEvasive('Kiedy dokładnie wyszła Pani z biura?', 'Trudno powiedzieć, jakoś wieczorem.', false)).toBe(true);
-  });
-
-  it('ogólnik w każdej odmianie — „o terminach projektu", „o bieżących kwestiach"', () => {
-    expect(acceptEvasive(ASK, 'Rozmawialiśmy o terminach projektu i sprawach bieżących.', false)).toBe(true);
-    expect(acceptEvasive(ASK, 'O kwestiach organizacyjnych.', false)).toBe(true);
-  });
-
-  it('nazwy i liczby powtórzone z pytania nie są konkretem', () => {
-    const q = 'Pani Sońska, o czym rozmawiała Pani z Markiem Dudą w Trattorii Nova o 20:00?';
-    expect(acceptEvasive(q, 'Z Markiem Dudą w Trattorii Nova o 20:00 rozmawialiśmy o różnych sprawach.', false)).toBe(true);
-    // Nowa nazwa albo nowa godzina — to już konkret.
-    expect(acceptEvasive(q, 'Z Markiem Dudą rozmawialiśmy o firmie Delta.', true)).toBe(false);
-    expect(acceptEvasive(q, 'O różnych sprawach, wyszłam o 21:30.', true)).toBe(false);
+  it('kategoria spoza słownika, brak pytania albo pusta odpowiedź → nie wymijająca', () => {
+    expect(acceptEvasive({ question, answer: 'Różnie.', questionAsks: 'maybe', answerSpecifics: 'none' })).toBe(false);
+    expect(acceptEvasive({ question: '', answer: 'O różnych sprawach.', questionAsks: 'specifics', answerSpecifics: 'none' })).toBe(false);
+    expect(acceptEvasive({ question, answer: '', questionAsks: 'specifics', answerSpecifics: 'none' })).toBe(false);
   });
 });
 
-describe('hasConcreteDetail', () => {
-  it('forma grzecznościowa pisana wielką literą nie jest konkretem', () => {
-    expect(hasConcreteDetail('Jak już mówiłam, Panie prokuratorze, nic konkretnego.')).toBe(false);
-  });
-
-  it('pierwsze słowo zdania nie jest traktowane jak nazwa własna', () => {
-    expect(hasConcreteDetail('Różnie. Chyba o pracy.')).toBe(false);
-  });
-});
-
-describe('questionAsksForSpecifics', () => {
-  it('rozpoznaje pytania o osobę, czas, miejsce i treść', () => {
-    for (const q of ['Kto jeszcze tam był?', 'Kiedy wyszedł Pan z biura?', 'Gdzie Pan był o 21:00?', 'Jaka była treść rozmowy?']) {
-      expect(questionAsksForSpecifics(q)).toBe(true);
-    }
+describe('acceptEvasive — szczere „nie wiem"', () => {
+  it('odpowiedź, w której świadek mówi, że czegoś nie wie (kategoria unknown), nie jest wymijająca', () => {
+    expect(
+      acceptEvasive({ question: 'Kto jeszcze był wtedy w sali?', answer: 'Nie wiem, nie widziałam stamtąd sali.', questionAsks: 'specifics', answerSpecifics: 'unknown' })
+    ).toBe(false);
   });
 });

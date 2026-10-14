@@ -47,8 +47,8 @@ describe('assignLanes — etykiety przy krawędziach panelu', () => {
   });
 
   it('kotwica poszerzona o „+N zdarzeń" nie wychodzi poza panel', () => {
-    // Przy prawej krawędzi `rectOf` klamruje prostokąt PRZED zwinięciem, a `fold` dokładał do niego
-    // szerokość licznika — etykieta klastra wystawała wtedy poza obszar rysowania.
+    // Przy prawej krawędzi `rectOf` klamruje prostokąt PRZED zwinięciem, a `fold` dokłada do niego
+    // szerokość licznika — etykieta klastra nie może przez to wystawać poza obszar rysowania.
     const out = assignLanes(
       ['23:40', '23:45', '23:50'].map((t, i) => ({ id: `e${i}`, time: t, label: 'Etykieta zdarzenia', widthPx: 200 })),
       { startHour: 18, endHour: 24, widthPx: 600, laneCount: 1, clusterExtraPx: 86 }

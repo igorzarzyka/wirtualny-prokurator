@@ -1,10 +1,10 @@
 /** Czy wygenerowana odpowiedź świadka naprawdę jest JEGO odpowiedzią (czysta logika).
  *
- *  Powód istnienia: w trybie automatycznym pytanie prokuratora potrafiło przytoczyć słowa innej
- *  osoby, a model odpowiadający za świadka kontynuował je w pierwszej osobie — pod zakładką Ewy
- *  pojawiały się zdania Kamila („uderzyłem go"). Do tego zła płeć w danych sprawy dawała
- *  kobiecie męskie formy („byłem"), co czytało się jak wypowiedź kogoś innego. Ten moduł
- *  wychwytuje oba przypadki, żeby agent mógł ponowić generację z ostrzeżeniem. */
+ *  W trybie automatycznym pytanie prokuratora potrafi przytoczyć słowa innej osoby, a model
+ *  odpowiadający za świadka — kontynuować je w pierwszej osobie, tak że pod zakładką jednej osoby
+ *  pojawiają się zdania drugiej („uderzyłem go"). Zła płeć w danych sprawy daje z kolei kobiecie
+ *  męskie formy („byłem"), co czyta się jak wypowiedź kogoś innego. Ten moduł wychwytuje oba
+ *  przypadki, żeby agent mógł ponowić generację z ostrzeżeniem. */
 
 import type { Message } from '../types';
 import { sharesVerbatimRun } from './textLabels';

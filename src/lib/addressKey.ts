@@ -1,9 +1,9 @@
 /** Klucz adresu: ulica i numer budynku, bez przedrostka („ul.", „al.") i bez miasta.
  *
- *  Powód istnienia: adres porównywany jak zwykły tekst albo po samej odległości sklejał sąsiednie
- *  budynki. Kawiarnia pod numerem 46 uchodziła za miejsce zbrodni spod numeru 44 — w raporcie (wspólne
- *  rdzenie ulicy i miasta) i na mapie (34 m to mniej niż próg scalania pinezek). Jedna definicja dla
- *  obu miejsc, żeby raport i mapa nie mogły się co do tego rozjechać.
+ *  Adres porównywany jak zwykły tekst albo po samej odległości skleja sąsiednie budynki: kawiarnia
+ *  pod numerem 46 uchodziłaby za miejsce zbrodni spod numeru 44 — w raporcie (wspólne rdzenie ulicy
+ *  i miasta) i na mapie (34 m to mniej niż próg scalania pinezek). Jedna definicja dla obu miejsc,
+ *  żeby raport i mapa nie mogły się co do tego rozjechać.
  *
  *  Numer budynku jest warunkiem koniecznym — bez niego zwracamy `null`, czyli brak dopasowania.
  *  Ulicą jest ostatni człon przed numerem: „Belvedere, ul. Agrykola 1" to ulica Agrykola. Kod

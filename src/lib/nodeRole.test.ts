@@ -10,7 +10,7 @@ const caseData = {
 } as unknown as CaseData;
 
 function node(overrides: Partial<TestimonyNode>): TestimonyNode {
-  return { id: 'n1', label: 'fakt', type: 'evidence', suspects: [], status: 'unverified', ...overrides };
+  return { id: 'n1', label: 'fakt', type: 'event', suspects: [], status: 'unverified', ...overrides };
 }
 
 describe('nodeRole', () => {
@@ -27,9 +27,9 @@ describe('nodeRole', () => {
   });
 
   it('POTWIERDZONE ALIBI nie jest sprzecznością, choć ma status contradiction', () => {
-    // To jest sedno poprawki: `status` i `polarity` to dwie różne osie. Alibi potwierdzone
-    // przez innego świadka przeczy cudzej wersji (status), ale działa NA KORZYŚĆ tej osoby
-    // (polarity). Malowanie go na czerwono obciążało człowieka dowodem, który go oczyszcza.
+    // `status` i `polarity` to dwie różne osie. Alibi potwierdzone przez innego świadka przeczy
+    // cudzej wersji (status), ale działa NA KORZYŚĆ tej osoby (polarity). Malowanie go na czerwono
+    // obciążałoby człowieka dowodem, który go oczyszcza.
     expect(nodeRole(node({ status: 'contradiction', polarity: 'exculpatory' }), caseData)).toBe('supporting');
   });
 
@@ -41,8 +41,18 @@ describe('nodeRole', () => {
     expect(nodeRole(node({ status: 'unverified', polarity: 'incriminating' }), caseData)).toBe('parsed');
   });
 
-  it('domyślną rolą jest zwykła encja z zeznania', () => {
+  it('domyślną rolą jest zwykły fakt z zeznania', () => {
     expect(nodeRole(node({}), caseData)).toBe('parsed');
+  });
+
+  it('potwierdzony fakt (dowodem albo świadkiem) jest zielony, także gdy nie jest alibi', () => {
+    expect(nodeRole(node({ status: 'confirmed' }), caseData)).toBe('supporting');
+  });
+
+  it('dowód okazany bez rozstrzygnięcia ma własną rolę; obalający — czerwony; potwierdzający — zielony', () => {
+    expect(nodeRole(node({ type: 'evidence' }), caseData)).toBe('evidence');
+    expect(nodeRole(node({ type: 'evidence', status: 'contradiction', refutesClaimOf: ['S1'] }), caseData)).toBe('contradiction');
+    expect(nodeRole(node({ type: 'evidence', status: 'confirmed' }), caseData)).toBe('supporting');
   });
 
   it('PRZYZNANIE SIĘ ma własną rolę — nie ginie jako zwykła encja ani jako sprzeczność', () => {

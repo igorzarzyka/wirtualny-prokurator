@@ -63,16 +63,23 @@ describe('suggestCaseCode', () => {
     expect(code.startsWith(`WL/${new Date().getFullYear()}/`)).toBe(true);
   });
 
-  it('nigdy nie zwraca kodu obecnego na liście zajętych', () => {
-    const year = new Date().getFullYear();
-    const codes = blocklist(year, 20000);
-    const taken = new Set(codes);
-    for (let i = 0; i < 200; i++) {
-      const code = suggestCaseCode(codes);
-      expect(taken.has(code)).toBe(false);
-      expect(code).toMatch(CODE_SHAPE);
-    }
-  });
+  // 200 losowań przy 20 000 zajętych kodów to celowo duży wsad — i jedyny test w projekcie,
+  // który przy pełnym zrównolegleniu potrafił przekroczyć domyślny limit 5 s. Limit podany
+  // wprost zdejmuje zależność wyniku od obciążenia maszyny; asercje zostają bez zmian.
+  it(
+    'nigdy nie zwraca kodu obecnego na liście zajętych',
+    () => {
+      const year = new Date().getFullYear();
+      const codes = blocklist(year, 20000);
+      const taken = new Set(codes);
+      for (let i = 0; i < 200; i++) {
+        const code = suggestCaseCode(codes);
+        expect(taken.has(code)).toBe(false);
+        expect(code).toMatch(CODE_SHAPE);
+      }
+    },
+    20000
+  );
 
   it('zwraca unikat nawet gdy losowanie zawsze trafia w zajęty kod', () => {
     // Zamrożone Math.random = każdy kandydat identyczny; wynik musi się rozejść sufiksem,

@@ -1,7 +1,9 @@
 import { useMemo } from 'react';
 import { Printer, X } from 'lucide-react';
 import { getCrossWitnessCache } from '../../agents/pipeline';
-import { assessSuspects, closingStatement, incriminatingContradictions } from '../../lib/suspectAssessment';
+import { sessionFindings } from '../../agents/sessionFacts';
+import { assessSuspects, caseContradictions, closingStatement } from '../../lib/suspectAssessment';
+import { CHARGE_UNSETTLED, namesLegalArticle } from '../../lib/chargeText';
 import { computeEvidenceCoverage } from '../../lib/evidenceCoverage';
 import { evidenceLabel } from '../../lib/evidenceRefs';
 import { countLabel } from '../../lib/plural';
@@ -57,13 +59,12 @@ export function PrintableProtocol({
   }, [messages, caseData]);
 
   const contradictions = getCrossWitnessCache();
-  // Węzeł oczyszczający też nosi status `contradiction` (przeczy innej wersji) — do sekcji
-  // „wykryte sprzeczności" wolno wpisać wyłącznie materiał realnie obciążający.
-  const contradictionNodes = useMemo(() => incriminatingContradictions(nodes), [nodes]);
+  // Ta sama lista ustaleń co w oknie werdyktu: każdy wpis z treścią i podstawą.
+  const contradictionList = useMemo(() => caseContradictions(sessionFindings(), caseData), [caseData, verdictReasoning]);
 
   const coverage = useMemo(() => computeEvidenceCoverage(caseData, messages), [caseData, messages]);
   const assessments = useMemo(
-    () => assessSuspects({ caseData, messages, nodes, crossWitness: contradictions, reasoning: verdictReasoning }),
+    () => assessSuspects({ caseData, messages, nodes, crossWitness: contradictions, reasoning: verdictReasoning, findings: sessionFindings() }),
     [caseData, messages, nodes, contradictions, verdictReasoning]
   );
 
@@ -88,7 +89,9 @@ export function PrintableProtocol({
   );
 
   return (
-    <div className="fixed inset-0 z-[400] bg-white text-slate-900 overflow-y-auto">
+    // Na ekranie — nakładka z własnym przewijaniem; przy druku zwykły blok w treści strony. Nakładka `fixed`
+    // z przewijaniem drukuje się jako jedno okno, więc PDF miałby tylko pierwszą stronę protokołu.
+    <div className="fixed inset-0 z-[400] bg-white text-slate-900 overflow-y-auto print:static print:inset-auto print:z-auto print:overflow-visible print:h-auto">
       {/* Pasek narzędzi — ukryty przy druku via print:hidden */}
       <div className="print:hidden sticky top-0 z-10 bg-slate-900 text-white px-6 py-3 flex items-center justify-between shadow-md">
         <p className="text-xs font-bold uppercase tracking-widest">Podgląd protokołu przesłuchania</p>
@@ -128,7 +131,7 @@ export function PrintableProtocol({
               </dd>
             </div>
             <div>
-              <dt className="font-bold uppercase tracking-widest text-slate-500">Podejrzani</dt>
+              <dt className="font-bold uppercase tracking-widest text-slate-500">Przesłuchani</dt>
               <dd>{caseData.suspects.map((s) => `${s.fullName} (${s.role})`).join('; ')}</dd>
             </div>
             <div>
@@ -211,25 +214,21 @@ export function PrintableProtocol({
         )}
 
         {/* Wykryte sprzeczności */}
-        {(contradictions.length > 0 || contradictionNodes.length > 0) && (
+        {contradictionList.length > 0 && (
           <section className="mb-8 break-inside-avoid-page">
             <h2 className="text-sm font-bold uppercase tracking-widest border-b border-slate-300 pb-1 mb-3">
               Wykryte sprzeczności
             </h2>
             <ul className="space-y-2.5">
-              {contradictions.map((c) => (
+              {contradictionList.map((c) => (
                 <li key={c.id} className="text-xs">
-                  <span className="font-bold">{c.topic}</span> — {suspectName(c.statementA.suspectId)}: „
-                  {c.statementA.text}” vs. {suspectName(c.statementB.suspectId)}: „{c.statementB.text}”.{' '}
-                  <span className="italic text-slate-600">{c.reasoning}</span>
+                  <span className="font-bold">{c.label}</span> — {c.suspectIds.map(suspectName).join(', ')}: {c.said}.{' '}
+                  <span className="text-slate-600">{c.basis}</span>
+                  {(c.more ?? []).length > 0 && (
+                    <span className="text-slate-500"> Także: {(c.more ?? []).map((q) => `„${q}"`).join(', ')}.</span>
+                  )}
                 </li>
               ))}
-              {contradictions.length === 0 &&
-                contradictionNodes.map((n) => (
-                  <li key={n.id} className="text-xs">
-                    {n.label}
-                  </li>
-                ))}
             </ul>
           </section>
         )}
@@ -269,12 +268,22 @@ export function PrintableProtocol({
                   {verdictReasoning.accusedId === null ? 'Sprawa nierozstrzygnięta' : 'Akt oskarżenia'}
                 </span>
                 <br />
-                <span className="font-bold text-base">{verdictReasoning.accusedName}</span> — {verdictReasoning.charge}
+                <span className="font-bold text-base">{verdictReasoning.accusedName}</span>
+                {namesLegalArticle(verdictReasoning.charge) ? ` — ${verdictReasoning.charge}` : ` — ${CHARGE_UNSETTLED}`}
               </p>
+              {verdictReasoning.chargeReview && (
+                <p className="text-xs font-bold mb-1">[KWALIFIKACJA WYMAGA PRZEGLĄDU]</p>
+              )}
               {verdictReasoning.chargeRationale && (
                 <p className="text-slate-600 leading-relaxed">
                   <span className="font-bold">Kwalifikacja: </span>
                   {verdictReasoning.chargeRationale}
+                </p>
+              )}
+              {verdictReasoning.relationAnalysis === 'unavailable' && (
+                <p className="text-slate-600 leading-relaxed italic">
+                  Nie ustalono faktów z akt sprawy — zeznań nie porównano z dowodami, więc protokół nie zawiera
+                  kłamstw obalonych dowodami.
                 </p>
               )}
               {/* Uzasadnienie prozą i motyw — bez nich protokół zawierał wyłącznie listy
@@ -284,7 +293,24 @@ export function PrintableProtocol({
                   <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">
                     Uzasadnienie
                   </p>
-                  <p className="leading-relaxed whitespace-pre-wrap">{verdictReasoning.justification}</p>
+                  {verdictReasoning.justificationBasis && verdictReasoning.justificationBasis.length > 0 ? (
+                    <>
+                      <p className="text-[10px] text-slate-500 mb-0.5">Podstawa wskazania — ustalenia z protokołu:</p>
+                      <ul className="list-disc pl-5 space-y-0.5 mb-1.5">
+                        {verdictReasoning.justificationBasis.map((b, i) => (
+                          <li key={i} className="leading-relaxed">{b}</li>
+                        ))}
+                      </ul>
+                      {verdictReasoning.justificationAssessment && (
+                        <p className="leading-relaxed">
+                          <span className="text-[10px] text-slate-500">Ocena prokuratora: </span>
+                          {verdictReasoning.justificationAssessment}
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="leading-relaxed whitespace-pre-wrap">{verdictReasoning.justification}</p>
+                  )}
                 </div>
               )}
               <div>
@@ -298,7 +324,7 @@ export function PrintableProtocol({
                 </p>
                 {verdictReasoning.motive && verdictReasoning.motiveSource === 'inferred' && (
                   <p className="italic text-slate-500 mt-0.5">
-                    Powód nie padł wprost w wyjaśnieniach — to wniosek z zebranego materiału.
+                    Powód nie padł wprost w zeznaniach — to wniosek z zebranego materiału.
                   </p>
                 )}
               </div>
@@ -347,6 +373,7 @@ export function PrintableProtocol({
                           <span key={i} className="block pl-2 text-slate-700">
                             „{l.statement}” — obala: {l.evidenceContradicting}
                             {l.relevance === 'charge' ? ' (istotne dla zarzutu)' : l.relevance === 'side' ? ' (sprawa uboczna)' : ''}
+                            {l.source === 'engine' ? ' [reguła silnika]' : l.source === 'model' ? ' [analiza, zweryfikowane]' : ''}
                           </span>
                         ))}
                       </li>

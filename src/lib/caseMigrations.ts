@@ -90,8 +90,7 @@ function isCaseShaped(raw: unknown): raw is Record<string, unknown> {
 /** Krok 1 — zapisy sprzed przemianowania pól CharacterBrief: truthful/privateNotes →
  *  scenarioTruthful/scenarioNotes. Bez tego sprawy zapisane przed tą zmianą tracą scenariusz
  *  testowy i tryb Auto się blokuje, mimo że dane realnie tam są — tylko pod starą nazwą.
- *  Zachowanie przeniesione z App.tsx bez zmian; dołożona jest wyłącznie odporność na wpis,
- *  który nie jest obiektem (dawniej rzucał i zabierał ze sobą CAŁĄ sprawę). */
+ *  Wpis, który nie jest obiektem, jest pomijany, zamiast zabierać ze sobą CAŁĄ sprawę. */
 function migrateLegacySuspectFields(c: CaseData): CaseData {
   const suspects = (c.suspects ?? []).map((s: any) => {
     if (!s || typeof s !== 'object') return s;

@@ -1,10 +1,10 @@
 /** Imię i nazwisko w przypadku, którego wymaga zdanie — w KAŻDYM tekście generowanym przez
  *  system, a nie tylko w jednym szablonie („Wobec …").
  *
- *  Powód istnienia: werdykt pisał „Alibi Kamil Grabowski nie jest potwierdzone", „Odcisk palca
- *  Kamil Grabowski", „Ewa Nowicka widziała Kamil Grabowski". Źródła były dwa: (1) model wstawiał
- *  identyfikator osoby („Alibi S1"), a zamiana na nazwisko zawsze dawała mianownik; (2) model sam
- *  wpisywał nazwisko w mianowniku po słowie, które wymaga dopełniacza lub biernika.
+ *  Bez tego werdykt pisze „Alibi Kamil Grabowski nie jest potwierdzone", „Odcisk palca Kamil
+ *  Grabowski", „Ewa Nowicka widziała Kamil Grabowski". Źródła są dwa: (1) model wstawia
+ *  identyfikator osoby („Alibi S1"), a zamiana na nazwisko zawsze daje mianownik; (2) model sam
+ *  wpisuje nazwisko w mianowniku po słowie, które wymaga dopełniacza lub biernika.
  *
  *  Pełnej składni polskiej nie da się rozebrać bez parsera, więc moduł decyduje po najbliższym
  *  kontekście i jest konserwatywny: gdy przypadek nie jest pewny albo odmiana nazwiska jest
@@ -132,6 +132,33 @@ export function replaceIdsWithNames(text: string, people: NamedPerson[]): string
     previous = { nameCase, end: offset + id.length };
     return nameInCase(byId.get(id) as NamedPerson, nameCase);
   });
+}
+
+/** Imię i nazwisko w RÓŻNYCH przypadkach obok siebie („Jana Nowak", „Anny Kowalska") — wyrównane
+ *  do przypadku tej części, która jest odmieniona (mianownik to zwykle część, której model nie odmienił).
+ *  Działa na formach z modułu odmiany, dla każdego imienia i nazwiska — bez listy osób ani słów. */
+export function alignNameForms(text: string, people: NamedPerson[]): string {
+  if (!text) return text;
+  let out = text;
+  const cases: NameCase[] = ['nom', 'gen', 'acc'];
+  for (const person of people) {
+    const forms = cases.map((c) => nameInCase(person, c).trim().split(/\s+/));
+    const size = forms[0].length;
+    if (size < 2 || forms.some((f) => f.length !== size)) continue;
+    const first = (i: number) => forms[i].slice(0, -1).join(' ');
+    const last = (i: number) => forms[i][size - 1];
+    for (let fi = 0; fi < cases.length; fi++) {
+      for (let li = 0; li < cases.length; li++) {
+        if (fi === li) continue;
+        const wrong = `${first(fi)} ${last(li)}`;
+        const target = cases[fi] !== 'nom' ? fi : li;
+        const right = `${first(target)} ${last(target)}`;
+        if (wrong === right || forms.some((f) => f.join(' ') === wrong)) continue;
+        out = out.replace(new RegExp(`(?<![${LETTER}])${escapeRe(wrong)}(?![${LETTER}])`, 'g'), right);
+      }
+    }
+  }
+  return out;
 }
 
 /** Poprawia imię i nazwisko wpisane w mianowniku tam, gdzie zdanie jednoznacznie wymaga

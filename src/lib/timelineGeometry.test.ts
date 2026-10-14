@@ -50,8 +50,7 @@ describe('laneGeometry', () => {
   });
 
   it('na bardzo niskim panelu zostaje co najmniej jeden pas — pod osią, nigdy na siłę nad nią', () => {
-    // Wcześniej wymuszaliśmy pas nad osią zawsze. Na niskim panelu z podpisami przedziałów u góry
-    // etykiety zdarzeń lądowały wtedy dokładnie na tych podpisach.
+    // Pas wymuszony nad osią kładłby na niskim panelu etykiety zdarzeń na podpisach przedziałów u góry.
     for (const h of [0, 40, 80]) {
       const g = laneGeometry({ heightPx: h, topReservedPx: 20 });
       expect(g.laneOffsets.length).toBeGreaterThanOrEqual(1);

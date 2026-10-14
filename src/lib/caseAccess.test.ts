@@ -41,7 +41,6 @@ describe('crimeSceneEvidence', () => {
 
   it('BRAK deklaracji = brak miejsca zbrodni — żadnego zgadywania po pierwszym dowodzie', () => {
     // To jest reguła ogólna: sprawa z formularza nie ma pola `kind`, dopóki autor go nie ustawi.
-    // Wcześniej czerwona pinezka lądowała na pierwszym lepszym dowodzie z lokalizacją.
     const data = caseWith([
       evidence('ev-a', { location: { lat: 50, lng: 20, address: 'gdziekolwiek' } }),
       evidence('ev-b'),
@@ -66,7 +65,7 @@ describe('confrontableEvidence', () => {
   });
 
   it('zachowuje dowód, którego etykieta zawiera "ofiar" — to zwykły materiał', () => {
-    // Regresja na filtr `label.includes("ofiar")`, który wycinał „Telefon ofiary",
+    // Filtr po nazwie (`label.includes("ofiar")`) wyciąłby „Telefon ofiary",
     // „Rana ofiary" i każdą inną nazwę z tym rdzeniem, w KAŻDEJ sprawie.
     const data = caseWith([
       evidence('ev-1', { label: 'Telefon ofiary' }),

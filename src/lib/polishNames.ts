@@ -1,7 +1,7 @@
 /** Dopełniacz polskich imion i nazwisk — forma, której wymaga przyimek „wobec".
  *
- *  Powód istnienia: raport wklejał imię i nazwisko z formularza w mianowniku po przyimku
- *  („Wobec Alicja Sońska…"), co w formalnym dokumencie wygląda niedbale. Pełnej fleksji nie da
+ *  Imię i nazwisko z formularza w mianowniku po przyimku („Wobec Alicja Sońska…") wygląda
+ *  w formalnym dokumencie niedbale. Pełnej fleksji nie da
  *  się zrobić bez słownika (SGJP/Morfeusz to dziesiątki megabajtów), więc ten moduł stosuje
  *  reguły dla typowych polskich wzorców i UCZCIWIE zwraca `null`, gdy wzorzec jest niepewny
  *  (oboczności typu „Wróbel → Wróbla", „Mróz → Mroza", imiona obce). Wołający ma wtedy użyć
@@ -117,9 +117,9 @@ export function suggestGender(fullName: string): Gender | null {
   return genderSignal(fullName)?.gender ?? null;
 }
 
-/** Czy zapisana płeć przeczy polskiej formie imienia lub nazwiska. Dawny formularz po cichu
- *  wstawiał „mężczyzna", więc „Ewa Nowicka" potrafiła trafić do sprawy jako mężczyzna — i raport
- *  pisał „Wobec Ewy Nowicki", a symulacja odpowiadała jej głosem w rodzaju męskim. */
+/** Czy zapisana płeć przeczy polskiej formie imienia lub nazwiska. „Ewa Nowicka" zapisana jako
+ *  mężczyzna dałaby w raporcie „Wobec Ewy Nowicki", a symulacja odpowiadałaby jej głosem w rodzaju
+ *  męskim. */
 export function genderConflict(fullName: string, gender: string | undefined): boolean {
   const signal = genderSignal(fullName);
   return !!signal && signal.strength === 'strong' && signal.gender !== gender;

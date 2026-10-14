@@ -47,3 +47,19 @@ describe('verdictHeadline', () => {
     expect(verdictHeadline(reasoning())).not.toContain('FAKT-ZE-SRODKA');
   });
 });
+
+describe('kwalifikacja zastępcza nie łamie zdania', () => {
+  it('komunikat stanu nie trafia do nawiasu po nazwisku', () => {
+    // Nie: „…zarzutu wobec: X (Brak rozstrzygnięcia — odpowiedź modelu była niekompletna.)".
+    const text = verdictHeadline(
+      reasoning({ accusedId: 'S1', accusedName: 'Wiktor Sowa', charge: 'Brak rozstrzygnięcia — odpowiedź modelu była niekompletna.' })
+    );
+    expect(text).not.toContain('Brak rozstrzygnięcia');
+    expect(text).toContain('Kwalifikacja czynu pozostaje do ustalenia.');
+  });
+
+  it('prawdziwa kwalifikacja zostaje w nawiasie', () => {
+    const text = verdictHeadline(reasoning({ accusedId: 'S1', accusedName: 'Wiktor Sowa', charge: 'Art. 148 §1 KK' }));
+    expect(text).toContain('(Art. 148 §1 KK)');
+  });
+});

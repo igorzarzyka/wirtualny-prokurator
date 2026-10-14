@@ -67,7 +67,7 @@ describe('genitiveOf — mężczyźni', () => {
     ['Kuba Lis', 'Kuby Lisa'],
     ['Tomasz Nowicki', 'Tomasza Nowickiego'],
     ['Ryszard Bogucki', 'Ryszarda Boguckiego'],
-    ['Aleksander Mazur', 'Aleksandra Mazura'],
+    ['Aleksander Kowal', 'Aleksandra Kowala'],
     ['Antoni Kowalczyk', 'Antoniego Kowalczyka'],
     ['Wiktor Nowak', 'Wiktora Nowaka'],
   ])('%s → %s', (name, expected) => {
@@ -84,7 +84,7 @@ describe('genitiveOf — kobiety', () => {
     ['Olga Duda', 'Olgi Dudy'],
     ['Kasia Lis', 'Kasi Lis'],
     ['Maja Wolska', 'Mai Wolskiej'],
-    ['Urszula Mazur', 'Urszuli Mazur'],
+    ['Urszula Kowal', 'Urszuli Kowal'],
     ['Antonia Zawada', 'Antonii Zawady'],
     ['Monika Wiśniewska', 'Moniki Wiśniewskiej'],
   ])('%s → %s', (name, expected) => {

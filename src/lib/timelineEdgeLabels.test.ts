@@ -1,6 +1,5 @@
-/** Godziny krańców podświetlonych przedziałów na osi czasu nie mogą się zlewać — przy dowolnej liczbie
- *  przedziałów w dowolnie gęstym oknie. Wcześniej trzy przedziały jednej osoby w 15 minutach dawały
- *  nieczytelne „21:50 1:[?]22:05". */
+/** Godziny krańców podświetlonych przedziałów na osi czasu nie mogą się zlewać — przy dowolnej liczbie przedziałów w
+ *  dowolnie gęstym oknie. */
 
 import { describe, expect, it } from 'vitest';
 import { edgeLabelWidthPx, placeRangeEdgeLabels, type RangeEdgeInput } from './timelineLanes';

@@ -36,30 +36,24 @@ import {
   getCrossWitnessCache,
   resetCrossWitnessCache,
 } from './agents/pipeline';
-import { generateVerdictReasoning } from './agents/VerdictReasoner';
+import { generateVerdictReasoning, normalizeVerdictReasoning } from './agents/VerdictReasoner';
 import { generateSuspectAnswer } from './agents/Suspect';
-import { Message, TestimonyNode, TestimonyLink, LLMResponse, InterrogationPhase, NodePolarity, VerdictReasoning, TimelineRange, CaseData, SuspectId, LocationMention, AdmissionScope } from './types';
+import { Message, LLMResponse, InterrogationPhase, VerdictReasoning, CaseData, SuspectId, LocationMention, AdmissionScope, ActCircumstance, MotiveKind } from './types';
 import { VerdictSections } from './components/report/VerdictSections';
 import { evidenceTargets } from './lib/mapMarkers';
-import { applyVerdictNodeMarks, verdictNodeMarks, withVerdictLinks } from './lib/verdictGraphMarks';
+import { graphFromFacts } from './lib/graphFromFacts';
 
 // Typ mieszka w types.ts (potrzebują go czyste biblioteki); re-eksport dla starszych importów.
 export type { LocationMention };
 
-// Odczyt i zapis biblioteki spraw mieszkają w `lib/caseStorage` — wcześniej stały tutaj i miały
-// trzy ciche tryby utraty pracy: jeden uszkodzony wpis kasował całą listę, przepełniona pamięć
-// szła do konsoli zamiast do użytkownika, a sam dostęp do localStorage potrafi rzucić.
+// Odczyt i zapis biblioteki spraw mieszkają w `lib/caseStorage` (uszkodzony wpis, przepełniona pamięć
+// i niedostępny localStorage obsłużone tam).
 import { loadCustomCases, persistCustomCases } from './lib/caseStorage';
 import { computeEvidenceCoverage } from './lib/evidenceCoverage';
-import { assessSuspects, closingStatement, incriminatingContradictions, Standing } from './lib/suspectAssessment';
+import { assessSuspects, caseContradictions, closingStatement, contradictionTally, Standing } from './lib/suspectAssessment';
 import { countLabel, pluralize } from './lib/plural';
 import { verdictHeadline } from './lib/verdictHeadline';
 import { cn } from './lib/cn';
-
-/** Normalizuje etykietę do porównania (lowercase + tylko litery i cyfry). */
-function normalizeLabel(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9ąćęłńóśźż]/g, '').slice(0, 40);
-}
 
 /** Mapowanie 5 kolorów podejrzanych na klasy Tailwind — używane w tab barze, profilu i raporcie. */
 const SUSPECT_COLOR_MAPS: {
@@ -68,8 +62,7 @@ const SUSPECT_COLOR_MAPS: {
   accent: Record<string, string>;
   activeTab: Record<string, string>;
 } = {
-  // Aktywna zakładka w kolorze TEJ osoby. Wcześniej każda aktywna zakładka świeciła na cyjan, więc na
-  // zrzucie z karty dowolnej osoby wyglądało to tak, jakby miała kolor cyjanowy.
+  // Aktywna zakładka w kolorze TEJ osoby.
   activeTab: {
     amber: 'bg-amber-500 border-amber-400 text-white shadow-[0_0_15px_rgba(245,158,11,0.3)]',
     cyan: 'bg-cyan-500 border-cyan-400 text-white shadow-[0_0_15px_rgba(6,182,212,0.3)]',
@@ -109,29 +102,17 @@ const suspectAccent = (c: string) =>
 const suspectActiveTab = (c: string) =>
   SUSPECT_COLOR_MAPS.activeTab[c] ?? 'bg-slate-600 border-slate-500 text-white';
 
-import {
-  cap,
-  isWeakLabel,
-  isSimilarLabel,
-  quoteAppearsInText,
-  sameQuote,
-  semanticLabel,
-  sharedTokenCount,
-  sharesStem,
-  statementsMatch,
-} from './lib/textLabels';
-import { suspectColor, mergeTimelineEvent, mergeTimelineRange, isCoveredByRange, rangeWitnesses, timeToMinutes } from './lib/timelineMerge';
-import { refutation, type Refutation } from './lib/timelineCredibility';
-import { contextLabel, sentenceContaining, activityLabel, labelFromSentence, quoteAround } from './lib/timelineExtraction';
-import {
-  detectDeniedByEvidence,
-  detectDenialOfEvidence,
-  detectDenialThenAdmission,
-  findEarlierClaim,
-} from './lib/confessionSignals';
-import { evidenceRelevance, type EvidenceRelevance } from './lib/evidenceRelevance';
-import { isGroundedInAnswer } from './lib/entityGrounding';
-import { resolveSuspectRefs } from './lib/suspectIds';
+import { isSimilarLabel, quoteAppearsInText, sameQuote } from './lib/textLabels';
+import { quoteSpeaker, splitQuotes } from './lib/quoteParts';
+import { suspectColor, rangeWitnesses, timeToMinutes } from './lib/timelineMerge';
+import { mergeConfirmedMoments, refutationOf, timelineFromFacts, type Refutation } from './lib/timelineFromFacts';
+import { evidenceForPerson, isKeyNode, keyTimeline } from './lib/keyInfo';
+import { admissionsForVerdict } from './lib/findings';
+import { sentenceContaining, quoteAround } from './lib/timelineExtraction';
+import { CHARGE_UNSETTLED, namesLegalArticle } from './lib/chargeText';
+import { contradictionLabel } from './lib/contradictionLabel';
+import { ensureEvidenceFacts } from './agents/EvidenceFacts';
+import { recomputeFindings, sessionClaims, sessionEvidence, sessionFindings } from './agents/sessionFacts';
 
 /** Karta "oflagowanej" treści w czacie — dowód konfrontacji i wykryta sprzeczność to ta sama
  *  struktura (ikona + etykieta + treść), różny kolor niesie realną semantykę ważności, więc
@@ -197,7 +178,6 @@ export default function App() {
   const interrogationModeRef = useRef<'auto' | 'manual'>('auto');
   const autoDelayMsRef = useRef<number>(2000);
   const [activeView, setActiveView] = useState<'graph' | 'map'>('graph');
-  const [timelineRanges, setTimelineRanges] = useState<TimelineRange[]>([]);
   const [locationMentions, setLocationMentions] = useState<LocationMention[]>([]);
   // Własne / edytowane sprawy użytkownika — trwają w localStorage między sesjami.
   // Wczytanie zwraca też komunikat o awarii i uwagi z migracji; jedno i drugie MUSI trafić
@@ -216,19 +196,21 @@ export default function App() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [printView, setPrintView] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [nodes, setNodes] = useState<TestimonyNode[]>([]);
-  const [links, setLinks] = useState<TestimonyLink[]>([]);
   // Przyznania się zarejestrowane w tej sesji (z cytatem potwierdzonym przez Parser) — trafiają do
   // werdyktu wprost, żeby nie zależały od tego, czy model sam je wyłowi z długiego transkryptu.
   const admissionsRef = useRef<Array<{ suspectId: string; quote: string; scope?: AdmissionScope }>>([]);
   // Powody podane przez same osoby i odwołane przez nie wersje — do werdyktu wprost, deterministycznie.
-  const motivesRef = useRef<Array<{ suspectId: string; quote: string }>>([]);
+  const motivesRef = useRef<Array<{ suspectId: string; quote: string; kind?: MotiveKind }>>([]);
+  /** Okoliczności czynu opisane przez osoby (kategoria od Parsera) — materiał do kwalifikacji. */
+  const circumstancesRef = useRef<Array<ActCircumstance & { suspectId: string }>>([]);
   const retractionsRef = useRef<
-    Array<{ suspectId: string; quote: string; earlierClaim?: string; evidenceId?: string; relevance?: EvidenceRelevance }>
+    // Istotność („istotne dla zarzutu") NIE jest tu liczona: ustala ją reguła w silniku werdyktu
+    // z kryteriów czynu. Dwa miejsca liczące to samo rozjeżdżają się przy pierwszej zmianie.
+    Array<{ suspectId: string; quote: string; earlierClaim?: string; evidenceId?: string }>
   >([]);
   const [focusedNodeId, setFocusedNodeIdRaw] = useState<string | null>(null);
-  // Licznik żądań fokusu: bez niego ponowny klik w TEN SAM dowód nie zmieniał propa, więc
-  // efekt w grafie nie odpalał się i kliknięcie wyglądało na zignorowane.
+  // Licznik żądań fokusu: bez niego ponowny klik w TEN SAM dowód nie zmieniłby propa, więc
+  // efekt w grafie by się nie odpalił i kliknięcie wyglądałoby na zignorowane.
   const [focusSeq, setFocusSeq] = useState(0);
   const setFocusedNodeId = (id: string | null) => {
     setFocusedNodeIdRaw(id);
@@ -249,8 +231,8 @@ export default function App() {
 
   // Sprawy widoczne na splash: własne nadpisują wbudowane, nowe dopisane na końcu.
   // Złączenie idzie po `id`, nie po `caseCode`: kod jest etykietą, którą użytkownik może
-  // dowolnie zmienić i powielić, więc kluczowanie nim sprawiało, że edycja kodu wbudowanej
-  // sprawy gubiła kopię, a dwie sprawy o tym samym kodzie zlewały się w jedną.
+  // dowolnie zmienić i powielić — przy kluczowaniu nim edycja kodu wbudowanej sprawy gubiłaby
+  // kopię, a dwie sprawy o tym samym kodzie zlewałyby się w jedną.
   const allCases: CaseData[] = React.useMemo(() => {
     const customById = new Map(customCases.map((c) => [c.id, c]));
     const merged = AVAILABLE_CASES.map((c) => customById.get(c.id) ?? c);
@@ -287,11 +269,9 @@ export default function App() {
   // Ślad rozumowania prokuratora generowany przy werdykcie.
   const [verdictReasoning, setVerdictReasoning] = useState<VerdictReasoning | null>(null);
   const [isGeneratingReasoning, setIsGeneratingReasoning] = useState(false);
-  // LIVE timeline: completely empty at start. Events appear as Parser extracts times from
-  // suspect answers AND as the prosecutor cites evidence in confrontations.
-  const initialTimelineEvents: TimelineEvent[] = [];
-
-  const [timelineDisplayEvents, setTimelineDisplayEvents] = useState<TimelineEvent[]>(initialTimelineEvents);
+  // Godziny z akt: kropka dowodu pojawia się, gdy prokurator go okaże. Zeznania trafiają na oś
+  // wyłącznie przez fakty (`timelineFromFacts`) — nie przez wyłuskiwanie godzin z tekstu.
+  const [evidenceTimelineEvents, setEvidenceTimelineEvents] = useState<TimelineEvent[]>([]);
 
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const messagesRef = useRef<Message[]>([]);
@@ -300,7 +280,6 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentSpeaker, setCurrentSpeaker] = useState<'prosecutor' | 'suspect' | null>(null);
   const [profileExpanded, setProfileExpanded] = useState(false);
-  const [expandedSplashSuspect, setExpandedSplashSuspect] = useState<string | null>(null);
 
   // Pętla sesji wstrzymuje się na wpisanie odpowiedzi przez użytkownika.
   // Resolver pending promise trzymamy w answerResolverRef, a UI panel pokazuje się przez setAwaitingAnswer.
@@ -327,7 +306,7 @@ export default function App() {
     autoDelayMsRef.current = autoDelayMs;
   }, [autoDelayMs]);
 
-  // Auto-scroll chat
+  // Przewijanie czatu do najnowszej wiadomości.
   useEffect(() => {
     if (chatContainerRef.current) {
       const container = chatContainerRef.current;
@@ -338,334 +317,14 @@ export default function App() {
   }, [messages]);
 
   const initGraph = () => {
-    // Wszystko LIVE: sesja startuje z pustymi panelami. Węzły grafu, markery mapy
-    // i kropki osi pojawiają się dopiero w reakcji na wypowiedzi świadków i cytowanie dowodów.
-    setNodes([]);
-    setLinks([]);
-    setTimelineDisplayEvents([]);
+    // Wszystko LIVE: sesja startuje z pustymi panelami. Graf i oś czasu są rzutem faktów sesji,
+    // a markery mapy i kropki dowodów pojawiają się w reakcji na wypowiedzi i okazanie dowodów.
+    setEvidenceTimelineEvents([]);
   };
 
-  const fallbackAnchor = (
-    entity: LLMResponse['extractedEntities'][0],
-    currentNodes: TestimonyNode[]
-  ): string => {
-    // Time-based: link to existing node with closest time (within 60 min)
-    if (entity.time) {
-      const [eh, em] = entity.time.split(':').map(Number);
-      const entityMins = eh * 60 + em;
-      const timedNodes = currentNodes.filter((n) => n.time);
-      if (timedNodes.length > 0) {
-        timedNodes.sort((a, b) => {
-          const [ah, am] = a.time!.split(':').map(Number);
-          const [bh, bm] = b.time!.split(':').map(Number);
-          return Math.abs(ah * 60 + am - entityMins) - Math.abs(bh * 60 + bm - entityMins);
-        });
-        const closest = timedNodes[0];
-        const [ch, cm] = closest.time!.split(':').map(Number);
-        if (Math.abs(ch * 60 + cm - entityMins) < 60) return closest.id;
-      }
-    }
-    // Type-based
-    if (entity.type === 'person' || entity.type === 'location') return 'ev-ofiara';
-    // Domyślne dopasowanie po podejrzanym.
-    const evForSuspect = caseData.keyEvidence.find((e) =>
-      entity.suspectIds.some((sid) => e.suspectIds.includes(sid))
-    );
-    return evForSuspect?.id ?? caseData.keyEvidence[0]?.id ?? 'ev-ofiara';
-  };
-
-  /** Buduje deterministyczne ID węzła Parsera z etykiety. */
-  const parsedNodeId = (label: string) => `parsed-${normalizeLabel(label)}`;
-
-  const applyLLMEntities = (
-    response: LLMResponse,
-    currentNodes: TestimonyNode[],
-    lastSuspectId: string | null,
-    /** Odpowiedź, z której encje mają pochodzić, i pytanie, z którego pochodzić NIE mogą. */
-    grounding: { answer: string; question: string }
-  ) => {
-    const newNodes: TestimonyNode[] = [];
-    const newLinks: TestimonyLink[] = [];
-    const existingIds = new Set(currentNodes.map((n) => n.id));
-    // Istniejące węzły, o których mówiący właśnie zeznał — wołający dopisuje go do `saidBy`.
-    const speakerMarks: string[] = [];
-    const evidenceIds = new Set(caseData.keyEvidence.map((e) => e.id));
-
-    // Dedup: encje Parsera które są w rzeczywistości ofiarą lub podejrzanym → mapujemy na istniejący węzeł.
-    const normalizedVictim = normalizeLabel(caseData.victim.fullName);
-    const suspectAliases = new Map<string, string>();
-    const suspectAliasIds = new Set<string>(caseData.suspects.map((s) => s.id));
-    for (const s of caseData.suspects) {
-      suspectAliases.set(normalizeLabel(s.fullName), s.id);
-      const parts = s.fullName.split(/\s+/);
-      // Samo nazwisko / samo imię → też mapuje.
-      if (parts.length > 0) suspectAliases.set(normalizeLabel(parts[parts.length - 1]), s.id);
-      if (parts.length > 0) suspectAliases.set(normalizeLabel(parts[0]), s.id);
-    }
-
-    // Przyznania się — ZAWSZE własny węzeł mówiącego, jeden na zakres: CZYN i ELEMENT osobno.
-    // Doklejanie flagi do „podobnego" węzła stawiało gwiazdę na zwykłych faktach („Rozmowa z ojcem"),
-    // a jedno przyznanie na odpowiedź pozwalało zabraniu laptopa wyprzeć samo uderzenie.
-    if (lastSuspectId) {
-      for (const adm of response.admissions ?? []) {
-        const admissionId = `admission-${lastSuspectId}-${adm.scope}`;
-        if (existingIds.has(admissionId) || newNodes.some((n) => n.id === admissionId)) continue;
-        newNodes.push({
-          id: admissionId,
-          label: cap(adm.label),
-          type: 'event',
-          suspects: [lastSuspectId],
-          status: 'confirmed',
-          polarity: 'incriminating',
-          admission: true,
-          admissionScope: adm.scope,
-          quote: adm.quote,
-          saidBy: [lastSuspectId],
-        });
-        newLinks.push({ source: lastSuspectId, target: admissionId, type: 'relates' });
-        if (adm.relatedNodeId && existingIds.has(adm.relatedNodeId)) {
-          newLinks.push({ source: admissionId, target: adm.relatedNodeId, type: 'supports' });
-        }
-      }
-    }
-
-    for (const entity of response.extractedEntities) {
-      if (isWeakLabel(entity.label)) continue;
-      // Fakt trafia na kartę osoby tylko wtedy, gdy padł w JEJ odpowiedzi. Pytanie prokuratora
-      // cytuje dosłownie zeznania innych osób, a Parser dostaje je jako kontekst do rozwiązywania
-      // odniesień — bez tej bramki cudzy wątek stawał się węzłem przesłuchiwanego („Konflikt
-      // o przetarg", wątek jednego świadka, wylądował w grafie drugiego).
-      if (!isGroundedInAnswer(entity.label, grounding.answer, grounding.question)) {
-        console.warn(`[App] odrzucono encję bez pokrycia w odpowiedzi (treść z pytania): ${entity.label}`);
-        continue;
-      }
-      const entityN = normalizeLabel(entity.label);
-      // Redirect do istniejącej ofiary jeśli entity to jej imię/nazwisko.
-      if (
-        entityN === normalizedVictim ||
-        (entityN.length >= 4 && normalizedVictim.includes(entityN)) ||
-        entityN.includes(normalizedVictim)
-      ) {
-        if (existingIds.has('victim') && lastSuspectId) {
-          const already = newLinks.some((l) => l.source === lastSuspectId && l.target === 'victim');
-          if (!already) newLinks.push({ source: lastSuspectId, target: 'victim', type: 'relates' });
-        }
-        continue;
-      }
-      // Redirect do istniejącego podejrzanego jeśli entity to on sam.
-      const aliasHit = suspectAliases.get(entityN);
-      if (aliasHit && existingIds.has(aliasHit)) {
-        if (lastSuspectId && lastSuspectId !== aliasHit) {
-          const already = newLinks.some((l) => l.source === lastSuspectId && l.target === aliasHit);
-          if (!already) newLinks.push({ source: lastSuspectId, target: aliasHit, type: 'relates' });
-        }
-        continue;
-      }
-      const nodeId = parsedNodeId(entity.label);
-      if (existingIds.has(nodeId) || newNodes.some((n) => n.id === nodeId)) {
-        speakerMarks.push(nodeId);
-        // Węzeł już jest — dodajmy tylko krawędź od mówiącego, jeśli brak.
-        if (lastSuspectId) {
-          const linkExists =
-            newLinks.some((l) => l.source === lastSuspectId && l.target === nodeId) ||
-            false;
-          if (!linkExists) {
-            newLinks.push({ source: lastSuspectId, target: nodeId, type: 'relates' });
-          }
-        }
-        continue;
-      }
-      // Ten sam przedmiot opisany innymi słowami („Skradziony laptop ofiary" i „Zabranie laptopa
-      // i gotówki"): Parser wskazał powiązany dowód, a etykiety mają wspólny rdzeń słowa → zamiast
-      // bliźniaka krawędź od mówiącego do węzła dowodu. Przyznania obsłużono wyżej — mają własny węzeł.
-      const relatedEvidence = entity.relatedNodeId
-        ? currentNodes.find((n) => n.id === entity.relatedNodeId && caseData.keyEvidence.some((e) => e.id === n.id))
-        : undefined;
-      if (relatedEvidence && sharesStem(relatedEvidence.label, entity.label)) {
-        if (lastSuspectId && !newLinks.some((l) => l.source === lastSuspectId && l.target === relatedEvidence.id)) {
-          newLinks.push({ source: lastSuspectId, target: relatedEvidence.id, type: 'relates' });
-        }
-        continue;
-      }
-      // Dedup semantyczny: encja podobna do już istniejącego węzła (parsed/dowód/sprzeczność)
-      // → nie tworzymy bliźniaka, tylko krawędź od mówiącego do istniejącego.
-      // Ten sam fakt opisany innymi słowami („Ewa opuszcza biuro" i „Opuszczenie biura") — przy
-      // rdzeniu 5-literowym „biuro"/„biura" się rozjeżdżały, więc powstawały dwa węzły.
-      const sameFact = (a: string, b: string) => isSimilarLabel(a, b) || sharedTokenCount(a, b, 4) >= 2;
-      const similarExisting =
-        currentNodes.find((n) => n.id !== 'victim' && sameFact(n.label, entity.label)) ??
-        newNodes.find((n) => sameFact(n.label, entity.label));
-      if (similarExisting) {
-        speakerMarks.push(similarExisting.id);
-        if (lastSuspectId && lastSuspectId !== similarExisting.id) {
-          const linkExists = newLinks.some(
-            (l) => l.source === lastSuspectId && l.target === similarExisting.id
-          );
-          if (!linkExists) {
-            newLinks.push({ source: lastSuspectId, target: similarExisting.id, type: 'relates' });
-          }
-        }
-        continue;
-      }
-      const declaredSubjects = (entity as { subjectSuspectIds?: string[] }).subjectSuspectIds;
-      // Id od modelu przepuszczone przez rozpoznanie tolerancyjne: „S9" z innej sprawy albo śmieć
-      // nie może postawić węzła na karcie osoby, której w tej sprawie nie ma. Gdy nie zostaje nic —
-      // podmiotem jest mówiący.
-      const resolvedSubjects = resolveSuspectRefs(
-        declaredSubjects && declaredSubjects.length > 0 ? declaredSubjects : entity.suspectIds,
-        caseData.suspects
-      );
-      const subjectIds: string[] =
-        resolvedSubjects.length > 0 ? resolvedSubjects : lastSuspectId ? [lastSuspectId] : [];
-      newNodes.push({
-        id: nodeId,
-        label: cap(entity.label),
-        type: entity.type,
-        suspects: subjectIds,
-        // Fakt oczyszczający (potwierdzone alibi) jest ustalony, nie „niezweryfikowany" —
-        // bez tego graf nie umiał odróżnić dowodu na korzyść od zwykłej wzmianki.
-        status: entity.isContradiction ? 'contradiction' : entity.polarity === 'exculpatory' ? 'confirmed' : 'unverified',
-        polarity: entity.polarity ?? 'neutral',
-        // Kto wszedł w sprzeczność — licznik osoby liczy po tym polu, nie po `suspects`.
-        ...(entity.isContradiction && lastSuspectId ? { outcomeBy: [lastSuspectId] } : {}),
-        // Kto to zeznał — dymek podpisuje źródło, gdy węzeł stoi na karcie innej osoby.
-        ...(lastSuspectId ? { saidBy: [lastSuspectId] } : {}),
-      });
-      if (lastSuspectId) {
-        newLinks.push({ source: lastSuspectId, target: nodeId, type: 'relates' });
-      }
-      // Krawędź także do PODMIOTU zeznania (gdy inny niż mówiący) — bez niej węzeł
-      // "o Boguckim" zeznany przez Kolikowskiego wisi bez połączeń na karcie Boguckiego.
-      for (const subjectId of subjectIds) {
-        if (subjectId !== lastSuspectId && existingIds.has(subjectId)) {
-          newLinks.push({ source: subjectId, target: nodeId, type: 'relates' });
-        }
-      }
-      if (entity.relatedNodeId && existingIds.has(entity.relatedNodeId)) {
-        newLinks.push({ source: nodeId, target: entity.relatedNodeId, type: 'supports' });
-      }
-    }
-
-    // Dowody z akt i osoby nie są „zeznane" przez nikogo — podpis źródła dotyczy faktów z zeznań.
-    const markable = speakerMarks.filter((id) => !evidenceIds.has(id) && id !== 'victim' && !suspectAliasIds.has(id));
-    return { newNodes, newLinks, speakerMarks: markable };
-  };
-
-  /** Natychmiastowa post-processingowa ekstrakcja z tekstu zeznania (regex, bez LLM).
-   *  `answeredQuestion` = pytanie, na które świadek właśnie odpowiedział — używane do
-   *  rozwiązania odpowiedzi deiktycznych ("byłem tam" → miejsce/czynność z pytania). */
-  const applySuspectAnswerImmediate = (answerText: string, suspectId: string, answeredQuestion: string) => {
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    const validTime = (h: number, m: number) => h >= 0 && h <= 23 && m >= 0 && m <= 59;
-    const color = suspectColor([suspectId], caseData);
-
-    // a) Przedziały czasowe — z tolerancją przysłówków ("od około 17", "do prawie 22" itp.).
-    const rangeRegex = new RegExp(
-      [
-        '(?:od|między|pomiędzy)\\s+',
-        '(?:około|koło|prawie|circa|przed|~)?\\s*',
-        '(?:godziny\\s+|godz\\.\\s+)?',
-        '(\\d{1,2})(?::(\\d{2}))?(?:-(?:tej|giej|tą|mej|ej|cim|ciej))?',
-        '\\s+(?:do|a|aż\\s+do|—|–|-)\\s+',
-        '(?:około|koło|prawie|circa|przed|~)?\\s*',
-        '(?:godziny\\s+|godz\\.\\s+)?',
-        '(\\d{1,2})(?::(\\d{2}))?(?:-(?:tej|giej|tą|mej|ej|cim|ciej))?',
-      ].join(''),
-      'gi'
-    );
-
-    const foundRanges: { startTime: string; endTime: string; label: string; description: string }[] = [];
-    let m: RegExpExecArray | null;
-    while ((m = rangeRegex.exec(answerText)) !== null) {
-      const sh = parseInt(m[1]);
-      const sm = m[2] ? parseInt(m[2]) : 0;
-      const eh = parseInt(m[3]);
-      const em = m[4] ? parseInt(m[4]) : 0;
-      if (!validTime(sh, sm) || !validTime(eh, em)) continue;
-      const startTime = `${pad(sh)}:${pad(sm)}`;
-      const endTime = `${pad(eh)}:${pad(em)}`;
-      if (startTime === endTime) continue;
-      let label =
-        activityLabel(answerText, m.index, m.index + m[0].length, caseData.knownLocations ?? {}) ||
-        contextLabel(answerText, m.index, m.index + m[0].length, 26);
-      // Etykieta deiktyczna ("Byłem tam") lub pusta → wyciągamy sens z pytania prokuratora.
-      if (!label || isWeakLabel(label)) label = labelFromSentence(answeredQuestion, caseData.knownLocations ?? {});
-      if (!label) label = 'Obecność';
-      const description = sentenceContaining(answerText, m.index, m.index + m[0].length, 180);
-      foundRanges.push({ startTime, endTime, label, description });
-    }
-    if (foundRanges.length > 0) {
-      setTimelineRanges((prev) => {
-        let next = prev;
-        for (const r of foundRanges) {
-          next = mergeTimelineRange(next, {
-            id: `rx-range-${Date.now()}-${Math.random()}`,
-            startTime: r.startTime,
-            endTime: r.endTime,
-            label: cap(r.label),
-            color,
-            description: r.description,
-            suspectId: suspectId as any,
-          });
-        }
-        return next;
-      });
-    }
-
-    // b) Pojedyncze godziny — z etykietą z kontekstu zdania. Odrzucamy gdy brak sensownego kontekstu
-    //    ORAZ gdy godzina jest brzegiem już zebranego range (dedup — nie duplikujemy etykiety pasma).
-    const consumedByRanges = new Set<string>();
-    for (const r of foundRanges) {
-      consumedByRanges.add(r.startTime);
-      consumedByRanges.add(r.endTime);
-    }
-    const timeHits: { time: string; label: string; description: string }[] = [];
-    const seenTimes = new Set<string>();
-
-    const pushHit = (time: string, start: number, end: number) => {
-      if (consumedByRanges.has(time)) return;
-      if (seenTimes.has(time)) return;
-      let label = activityLabel(answerText, start, end, caseData.knownLocations ?? {}) || contextLabel(answerText, start, end, 26);
-      // Etykieta deiktyczna → sens z pytania prokuratora; nadal brak → szum, pomijamy.
-      if (!label || isWeakLabel(label)) label = labelFromSentence(answeredQuestion, caseData.knownLocations ?? {});
-      if (!label) return; // odrzucamy szum bez treści
-      const description = sentenceContaining(answerText, start, end, 180);
-      seenTimes.add(time);
-      timeHits.push({ time, label, description });
-    };
-
-    const hhmmRegex = /\b(\d{1,2}):(\d{2})\b/g;
-    let t: RegExpExecArray | null;
-    while ((t = hhmmRegex.exec(answerText)) !== null) {
-      const h = parseInt(t[1]);
-      const mm = parseInt(t[2]);
-      if (!validTime(h, mm)) continue;
-      pushHit(`${pad(h)}:${pad(mm)}`, t.index, t.index + t[0].length);
-    }
-    const hhRegex = /\b(?:o|koło|około|godzin[ay]?|godz\.?|po|przed)\s+(\d{1,2})\b(?!:)/gi;
-    let t2: RegExpExecArray | null;
-    while ((t2 = hhRegex.exec(answerText)) !== null) {
-      const h = parseInt(t2[1]);
-      if (h < 0 || h > 23) continue;
-      pushHit(`${pad(h)}:00`, t2.index, t2.index + t2[0].length);
-    }
-    if (timeHits.length > 0) {
-      setTimelineDisplayEvents((prev) => {
-        let next = prev;
-        for (const h of timeHits) {
-          next = mergeTimelineEvent(next, {
-            id: `rx-${suspectId}-${h.time}-${Date.now()}-${Math.random()}`,
-            time: h.time,
-            label: cap(h.label),
-            color,
-            description: h.description,
-            witnesses: [suspectId],
-          });
-        }
-        return next;
-      });
-    }
-
+  /** Natychmiastowe wzmianki o miejscach sprawy (nazwy z danych sprawy, bez modelu) — mapa reaguje
+   *  od razu. Godziny i pobyty trafiają na oś czasu wyłącznie przez fakty Parsera. */
+  const applySuspectAnswerImmediate = (answerText: string, suspectId: string) => {
     // c) Nazwy miejsc — fuzzy match do knownLocations + zbieranie cytatu z kontekstu.
     const known = caseData.knownLocations ?? {};
     const normLoc = (s: string) => s.toLowerCase().replace(/[^a-ząćęłńóśźż0-9]+/g, '');
@@ -724,73 +383,8 @@ export default function App() {
       }, 100);
     });
 
-  /** Oznacza sprzeczność na istniejącym węźle-kotwicy zamiast tworzyć duplikat.
-   *  `resolveAnchor` dostaje aktualne węzły i zwraca id kotwicy (null → nic nie robimy).
-   *  Gdy kotwica wskazuje dowód z kartoteki bez węzła — tworzy go od razu jako sprzeczność;
-   *  gdy id nie pasuje do niczego — powstaje jeden zwarty węzeł zbiorczy o tym id. */
-  /** Oznacza węzeł wynikiem konfrontacji: obciążającym, oczyszczającym lub obojętnym.
-   *
-   *  Wcześniej istniała tylko jedna ścieżka — „pomaluj na czerwono" — i wołało ją samo
-   *  zacytowanie dowodu w konfrontacji. W efekcie czerwony romb oznaczał „prokurator o tym
-   *  zapytał", a nie „to jest sprzeczne", więc potwierdzone alibi wyglądało w grafie identycznie
-   *  jak obalone. Teraz kolor niesie wynik: sprzeczność czerwona, potwierdzenie zielone,
-   *  a samo zapytanie nie zmienia niczego. */
-  const markNodeOutcome = (
-    resolveAnchor: (nodes: TestimonyNode[]) => string | null,
-    bySuspectId: string,
-    polarity: NodePolarity
-  ) => {
-    if (polarity === 'neutral') return;
-    const incriminating = polarity === 'incriminating';
-    const linkType: TestimonyLink['type'] = incriminating ? 'contradicts' : 'supports';
-    const status: TestimonyNode['status'] = incriminating ? 'contradiction' : 'confirmed';
-
-    setNodes((prev) => {
-      const anchorId = resolveAnchor(prev);
-      if (!anchorId) return prev;
-      setLinks((prevLinks) =>
-        prevLinks.some((l) => l.source === bySuspectId && l.target === anchorId && l.type === linkType)
-          ? prevLinks
-          : [...prevLinks, { source: bySuspectId, target: anchorId, type: linkType }]
-      );
-      const existing = prev.find((n) => n.id === anchorId);
-      if (existing) {
-        // Nigdy nie degradujemy ustalonej sprzeczności do potwierdzenia: raz obalone
-        // twierdzenie zostaje obalone, choćby późniejsza tura brzmiała pojednawczo.
-        if (existing.status === 'contradiction' && !incriminating) return prev;
-        const by = existing.outcomeBy ?? [];
-        if (existing.status === status && existing.polarity === polarity && by.includes(bySuspectId)) return prev;
-        // `outcomeBy` zapisuje, KTO wszedł w sprzeczność — dowód dotyczący dwóch osób, któremu
-        // przeczy jedna, nie może obciążać na karcie obu.
-        return prev.map((n) =>
-          n.id === anchorId ? { ...n, status, polarity, outcomeBy: by.includes(bySuspectId) ? by : [...by, bySuspectId] } : n
-        );
-      }
-      const ev = caseData.keyEvidence.find((e) => e.id === anchorId);
-      if (ev) {
-        return [
-          ...prev,
-          { id: ev.id, label: ev.label, type: ev.type, suspects: ev.suspectIds, status, polarity, outcomeBy: [bySuspectId] },
-        ];
-      }
-      return [
-        ...prev,
-        {
-          id: anchorId,
-          label: incriminating ? '⚠ sprzeczność w zeznaniu' : '✓ potwierdzenie w zeznaniu',
-          type: 'evidence' as const,
-          suspects: [bySuspectId],
-          status,
-          polarity,
-          outcomeBy: [bySuspectId],
-        },
-      ];
-    });
-  };
-
-  /** Applies a prosecutor pipeline response to graph/timeline/messages/state. Returns the new targetId.
-   * `lastAnswer` jest używane do walidacji Parser entities — fakty muszą literalnie pojawić się
-   * w ostatniej odpowiedzi podejrzanego, inaczej są odrzucane (anti-hallucination guard). */
+  /** Nanosi odpowiedź pipeline'u na rozmowę, mapę i materiał do werdyktu. Zwraca id następnej
+   *  przesłuchiwanej osoby. Graf i oś czasu NIE są tu budowane — to rzut faktów sesji (useMemo). */
   const applyProsecutorResponse = (
     response: LLMResponse,
     lastSuspectId: string | null,
@@ -798,296 +392,45 @@ export default function App() {
   ) => {
     setCurrentPhase(response.currentPhase);
 
-    // Węzeł cytowanego dowodu powstaje PRZED encjami z tej samej tury — dzięki temu
-    // dedup semantyczny w applyLLMEntities widzi go i nie tworzy szarego bliźniaka.
-    if (response.citedEvidenceId) {
-      const cited = caseData.keyEvidence.find((e) => e.id === response.citedEvidenceId);
-      if (cited) {
-        setNodes((prev) => {
-          if (prev.some((n) => n.id === cited.id || (n.id !== 'victim' && isSimilarLabel(n.label, cited.label)))) {
-            return prev;
-          }
-          // Krawędź do przesłuchiwanego, żeby dowód nie wisiał bez połączeń.
-          const confrontedId = response.targetSuspectId;
-          if (prev.some((n) => n.id === confrontedId)) {
-            setLinks((prevLinks) =>
-              prevLinks.some((l) => l.source === confrontedId && l.target === cited.id)
-                ? prevLinks
-                : [...prevLinks, { source: confrontedId, target: cited.id, type: 'relates' }]
-            );
-          }
-          return [
-            ...prev,
-            {
-              id: cited.id,
-              label: cited.label,
-              type: cited.type,
-              suspects: cited.suspectIds,
-              status: 'confirmed' as const,
-            },
-          ];
-        });
-      }
-    }
-
-    // Skeleton dla pierwszej wypowiedzi świadka: gdy zeznaje po raz pierwszy,
-    // graf dostaje węzeł ofiary (jeśli brak) + jego własny węzeł + krawędź victim→speaker.
-    // Dopiero potem Parser dokłada encje wyciągnięte z jego zeznania.
-    setNodes((currentNodes) => {
-      const additions: TestimonyNode[] = [];
-      const linkAdditions: TestimonyLink[] = [];
-      const has = (id: string) =>
-        currentNodes.some((n) => n.id === id) || additions.some((n) => n.id === id);
-
-      if (lastSuspectId) {
-        if (!has('victim')) {
-          additions.push({
-            id: 'victim',
-            label: caseData.victim.fullName,
-            type: 'person',
-            suspects: [],
-            status: 'confirmed',
-          });
-        }
-        if (!has(lastSuspectId)) {
-          const speaker = caseData.suspects.find((s) => s.id === lastSuspectId);
-          if (speaker) {
-            additions.push({
-              id: speaker.id,
-              label: speaker.fullName,
-              type: 'person',
-              suspects: [speaker.id],
-              status: 'unverified',
-            });
-            linkAdditions.push({ source: 'victim', target: speaker.id, type: 'relates' });
-          }
-        }
-      }
-
-      const withSkeleton = [...currentNodes, ...additions];
-      // Pytanie, na które właśnie odpowiedziano — nowe nie jest jeszcze w messagesRef. Służy do
-      // odróżnienia faktu z zeznania od treści przepisanej z samego pytania prokuratora.
-      const askedQuestion =
-        messagesRef.current.filter((m) => m.sender === 'prosecutor' && !m.isAdmonition).slice(-1)[0]?.text ?? '';
-      const { newNodes, newLinks, speakerMarks } = applyLLMEntities(response, withSkeleton, lastSuspectId, {
-        answer: lastAnswer?.text ?? '',
-        question: askedQuestion,
-      });
-
-      if (linkAdditions.length > 0 || newLinks.length > 0) {
-        setLinks((prev) => [...prev, ...linkAdditions, ...newLinks]);
-      }
-      const merged = [...withSkeleton, ...newNodes];
-      if (speakerMarks.length === 0 || !lastSuspectId) return merged;
-      // Fakt, który już był w grafie, a teraz zeznał o nim kolejny świadek — dopisujemy źródło.
-      return merged.map((n) =>
-        speakerMarks.includes(n.id) && !(n.saidBy ?? []).includes(lastSuspectId)
-          ? { ...n, saidBy: [...(n.saidBy ?? []), lastSuspectId] }
-          : n
-      );
-    });
-
     // Przyznania się i powody z tej odpowiedzi — do werdyktu wprost, z cytatem potwierdzonym przez
     // Parser. Ta sama wypowiedź w wersji uciętej i pełnej to jeden wpis (zostaje pełniejsza).
     if (lastSuspectId) {
       const speaker = lastSuspectId;
       for (const adm of response.admissions ?? []) {
-        const i = admissionsRef.current.findIndex((a) => a.suspectId === speaker && sameQuote(a.quote, adm.quote));
-        if (i < 0) admissionsRef.current.push({ suspectId: speaker, quote: adm.quote, scope: adm.scope });
-        else if (adm.quote.length > admissionsRef.current[i].quote.length) admissionsRef.current[i] = { suspectId: speaker, quote: adm.quote, scope: adm.scope };
-      }
-      const motive = response.motive?.quote;
-      if (motive && !motivesRef.current.some((m) => m.suspectId === speaker && sameQuote(m.quote, motive))) {
-        motivesRef.current.push({ suspectId: speaker, quote: motive });
-      }
-    }
-
-    // Dowód cytowany w pytaniu, na które świadek właśnie odpowiedział — nowe pytanie
-    // nie jest jeszcze dopisane do messagesRef, więc ostatni wpis prokuratora to ono.
-    const answeredCitedId = messagesRef.current
-      .filter((m) => m.sender === 'prosecutor' && !m.isAdmonition)
-      .slice(-1)[0]?.citedEvidenceId;
-
-    // Odwołanie własnej wcześniejszej wersji („tak, wysłałem ten e-mail" po okazaniu dowodu).
-    // To kłamstwo tej osoby — także w sprawie ubocznej — więc: (1) trafia do werdyktu jako materiał
-    // do detectedLies, (2) okazany dowód i węzeł z odwołanym twierdzeniem stają się w grafie
-    // sprzecznością tej osoby. Wcześniej ten wzorzec liczył się wyłącznie u oskarżonego.
-    // Sygnał bierzemy od Parsera, a gdy go nie zwrócił — z samego układu przesłuchania: wcześniejsze
-    // zaprzeczenie o tym samym przedmiocie, okazany dowód i potwierdzenie w odpowiedzi. Bez tej
-    // drugiej, deterministycznej ścieżki kłamstwa liczyły się w praktyce tylko osobie oskarżonej.
-    const citedEvidence = answeredCitedId ? caseData.keyEvidence.find((e) => e.id === answeredCitedId) : undefined;
-    const ownLastAnswer = lastSuspectId
-      ? messagesRef.current.filter((m) => m.sender === 'suspect' && m.suspectId === lastSuspectId).slice(-1)[0]?.text ?? ''
-      : '';
-    // Dowód, który po tej odpowiedzi POTWIERDZA wersję świadka (alibi), niczego nie obala. Bez tego
-    // warunku dorzucenie plakietki z kongresu wyglądało jak odwołanie wcześniejszej wersji i osoba
-    // z żelaznym alibi dostawała kłamstwo.
-    const citedClears =
-      !!answeredCitedId &&
-      response.extractedEntities.some((e) => e.relatedNodeId === answeredCitedId && e.polarity === 'exculpatory');
-    const retractionSignal = ((): { quote: string; earlierClaim?: string } | undefined => {
-      if (citedClears) return undefined;
-      if (response.retraction) return response.retraction;
-      if (!lastSuspectId || !citedEvidence || !ownLastAnswer) return undefined;
-      const input = {
-        messages: messagesRef.current,
-        suspectId: lastSuspectId,
-        answer: ownLastAnswer,
-        evidenceText: `${citedEvidence.label} ${citedEvidence.description}`,
-      };
-      const admitted = detectDenialThenAdmission(input);
-      if (admitted) return admitted;
-      // Twierdzenie obalone samym dowodem — osoba nie musi się przyznać, żeby jej wcześniejsze
-      // zaprzeczenie upadło. Bez tego prawdziwe kłamstwo zostawało niepoliczone, gdy świadek
-      // po okazaniu dowodu dalej tłumaczył.
-      const denied = detectDeniedByEvidence(input);
-      if (denied) return { quote: '', earlierClaim: denied.earlierClaim };
-      // Zaprzeczenie wypowiedziane DOPIERO w reakcji na okazany dowód. Obie reguły wyżej pomijają
-      // bieżącą odpowiedź, więc świadek, któremu okazano e-mail i który dopiero wtedy powiedział
-      // „nie pisałem", nie był dla silnika kłamcą: węzeł dowodu zostawał szarym kółkiem, a licznik
-      // kłamstw zerem — łapał to wyłącznie model, a gdy milczał, kłamstwo przepadało.
-      const denies = detectDenialOfEvidence({ answer: ownLastAnswer, evidenceText: input.evidenceText });
-      return denies ? { quote: '', earlierClaim: denies.claim } : undefined;
-    })();
-    if (retractionSignal && lastSuspectId) {
-      const speaker = lastSuspectId;
-      const cited = citedEvidence;
-      const lastQuestionText = messagesRef.current.filter((m) => m.sender === 'prosecutor' && !m.isAdmonition).slice(-1)[0]?.text ?? '';
-      const earlierClaim =
-        retractionSignal.earlierClaim?.trim() ||
-        findEarlierClaim(messagesRef.current, speaker, [cited?.label ?? '', cited?.description ?? '', lastQuestionText, retractionSignal.quote]) ||
-        undefined;
-      // Istotność bierze się z tego, CZEGO dotyczy obalony dowód: zaprzeczenie obecności na miejscu
-      // zdarzenia w oknie zgonu obciąża w zarzucie, zatajony romans czy kontakt handlowy — nie.
-      const retraction = {
-        suspectId: speaker,
-        quote: retractionSignal.quote,
-        earlierClaim,
-        evidenceId: cited?.id,
-        relevance: evidenceRelevance(cited, caseData),
-      };
-      // Wpis bez cytatu (twierdzenie obalone samym dowodem) rozpoznajemy po dowodzie i odwołanym
-      // twierdzeniu — porównanie cytatów nic by tu nie dało.
-      const alreadyNoted = retractionsRef.current.some(
-        (r) =>
-          r.suspectId === speaker &&
-          (retraction.quote ? sameQuote(r.quote, retraction.quote) : r.evidenceId === retraction.evidenceId && r.earlierClaim === earlierClaim)
-      );
-      if (!alreadyNoted) retractionsRef.current.push(retraction);
-      setNodes((prev) => {
-        const mark = (n: TestimonyNode): TestimonyNode => ({ ...n, refutesClaimOf: Array.from(new Set([...(n.refutesClaimOf ?? []), speaker])) });
-        const next = prev.map((n) => {
-          const isEvidence = !!cited && n.id === cited.id;
-          const isClaim = !!earlierClaim && !n.admission && (n.saidBy ?? []).includes(speaker) && statementsMatch(n.label, earlierClaim);
-          return isEvidence || isClaim ? mark(n) : n;
-        });
-        if (cited && !prev.some((n) => n.id === cited.id)) {
-          next.push({ id: cited.id, label: cited.label, type: cited.type, suspects: cited.suspectIds, status: 'unverified', refutesClaimOf: [speaker] });
-        }
-        return next;
-      });
-      if (cited) {
-        // Krawędź osoba → dowód ORAZ twierdzenie → dowód: para „Brak kontaktu ↔ E-mail" ma być
-        // w grafie widoczna jako sprzeczność, a nie jako dwa niepołączone, szare kółka.
-        const claimNode = earlierClaim
-          ? nodes.find((n) => !n.admission && (n.saidBy ?? []).includes(speaker) && statementsMatch(n.label, earlierClaim))
-          : undefined;
-        setLinks((prev) => {
-          const add: TestimonyLink[] = [];
-          if (!prev.some((l) => l.source === speaker && l.target === cited.id && l.type === 'contradicts')) {
-            add.push({ source: speaker, target: cited.id, type: 'contradicts' });
-          }
-          if (claimNode && !prev.some((l) => l.source === claimNode.id && l.target === cited.id && l.type === 'contradicts')) {
-            add.push({ source: claimNode.id, target: cited.id, type: 'contradicts' });
-          }
-          return add.length > 0 ? [...prev, ...add] : prev;
-        });
-      }
-    }
-
-    // Wynik konfrontacji, gdy odpowiedź NIE była sprzecznością. Dowód, który potwierdza wersję
-    // świadka (bilet, portier, materiały z konferencji), robi się zielony; przyznany fakt
-    // obciążający — czerwony. Wcześniej jedyną drogą do koloru była sprzeczność, więc dowód
-    // oczyszczający zostawał szary albo — zanim naprawiono konfrontację — malował się na czerwono.
-    // Powiązanie z dowodem jest deterministyczne (relatedNodeId encji), nie po tekście.
-    if (!response.detectedContradiction && lastSuspectId && answeredCitedId) {
-      const outcome = response.extractedEntities.find(
-        (e) => e.relatedNodeId === answeredCitedId && e.polarity && e.polarity !== 'neutral'
-      );
-      if (outcome?.polarity) {
-        const citedId = answeredCitedId;
-        markNodeOutcome(() => citedId, lastSuspectId, outcome.polarity);
-      }
-    }
-
-    // Sprzeczność wykryta przez Parser: oznaczamy istniejący węzeł-kotwicę (dowód/encję)
-    // zamiast tworzyć osobny węzeł ze zdaniem w labelu. Pełny tekst sprzeczności zostaje
-    // w nocie w czacie (contradictionNote) i na osi czasu.
-    if (response.detectedContradiction && lastSuspectId) {
-      const contradictedEntity = response.extractedEntities.find(
-        (e) => e.isContradiction && e.relatedNodeId
-      );
-      const semText = semanticLabel(response.detectedContradiction);
-
-      markNodeOutcome(
-        (nodes) => {
-          if (contradictedEntity?.relatedNodeId) {
-            const rid = contradictedEntity.relatedNodeId;
-            if (nodes.some((n) => n.id === rid) || caseData.keyEvidence.some((e) => e.id === rid)) return rid;
-          }
-          if (answeredCitedId) return answeredCitedId;
-          // Węzeł, którego label zawiera się w opisie sprzeczności (np. "Monitoring bramy 22:57").
-          const byContainment = nodes.find((n) => {
-            if (n.id === 'victim' || caseData.suspects.some((s) => s.id === n.id)) return false;
-            const nl = semanticLabel(n.label);
-            return nl.length >= 8 && semText.includes(nl);
-          });
-          if (byContainment) return byContainment.id;
-          // Deterministyczny fallback — maksymalnie jeden zbiorczy węzeł na podejrzanego.
-          return `contradiction-${lastSuspectId}`;
-        },
-        lastSuspectId,
-        // Parser mówi, w którą stronę rozbieżność działa. Brak oceny traktujemy jak obciążenie,
-        // bo `detectedContradiction` z definicji znaczy „wersja się nie spina".
-        response.contradictionPolarity ?? 'incriminating'
-      );
-    }
-
-    // Dodajemy do osi czasu wszystkie encje Parsera z formatem HH:MM — bez wymogu literalnej godziny w tekście
-    // (LLM czasem parafrazuje, np. "kwadrans po osiemnastej"). Parser już ma anti-halucynację w prompcie.
-    response.extractedEntities
-      .filter((e) => e.time && !isWeakLabel(e.label))
-      // Tylko poprawne godziny 00:00–23:59 — odrzuca artefakty typu "27:00" (data jako godzina).
-      .filter((e) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(e.time!))
-      .forEach((e) => {
-        const colorIds = (e as { subjectSuspectIds?: string[] }).subjectSuspectIds && (e as { subjectSuspectIds?: string[] }).subjectSuspectIds!.length > 0
-          ? (e as { subjectSuspectIds: string[] }).subjectSuspectIds
-          : e.suspectIds;
-        const color = suspectColor(colorIds, caseData);
-        setTimelineDisplayEvents((prev) =>
-          mergeTimelineEvent(prev, {
-            id: `llm-${Date.now()}-${Math.random()}`,
-            time: e.time!,
-            label: cap(e.label),
-            color,
-            description: e.label, // clean label only — no "Zeznanie X:" prefix
-            // Kto to zeznał — ten sam fakt od kilku świadków scala się w jedną kropkę z ich godzinami.
-            witnesses: lastSuspectId ? [lastSuspectId] : e.suspectIds,
-          })
+        // Przyznanie to FAKT odpowiedzi: twierdzący, o sobie, z polaryzacją ustaloną dla każdego
+        // członu osobno. Wypowiedź złożona („zabrałem laptopa, ale go nie uderzyłem") daje dwa fakty,
+        // a przyznaniem jest tylko pierwszy — zakres niesie fakt, nie słowa cytatu.
+        const scope = adm.scope;
+        // Deduplikacja WYŁĄCZNIE w obrębie tego samego zakresu: przyznanie do elementu i przyznanie do czynu to dwa
+        // różne ustalenia, a dłuższy cytat nie może pochłonąć krótszego i zabrać mu zakresu.
+        const i = admissionsRef.current.findIndex(
+          (x) => x.suspectId === speaker && x.scope === scope && sameQuote(x.quote, adm.quote)
         );
-      });
-
-    // Zaznaczamy przedziały czasowe wyciągnięte przez Parsera (np. "od 19:30 do 23:30").
-    if (response.extractedTimeRanges && response.extractedTimeRanges.length > 0) {
-      const suspectIdForColor = lastSuspectId ?? response.targetSuspectId;
-      const rangeColor = suspectColor([suspectIdForColor], caseData);
-      setTimelineRanges((prev) => {
-        let next = prev;
-        for (const r of response.extractedTimeRanges!) {
-          next = mergeTimelineRange(next, { ...r, label: cap(r.label), color: rangeColor, suspectId: suspectIdForColor as any });
+        if (i < 0) admissionsRef.current.push({ suspectId: speaker, quote: adm.quote, scope });
+        else if (adm.quote.length > admissionsRef.current[i].quote.length) {
+          admissionsRef.current[i] = { suspectId: speaker, quote: adm.quote, scope };
         }
-        return next;
-      });
+      }
+      for (const motive of response.motives ?? []) {
+        if (!motivesRef.current.some((m) => m.suspectId === speaker && sameQuote(m.quote, motive.quote))) {
+          motivesRef.current.push({ suspectId: speaker, quote: motive.quote, kind: motive.kind });
+        }
+      }
+      for (const circumstance of response.circumstances ?? []) {
+        const same = circumstancesRef.current.findIndex((c) => c.suspectId === speaker && sameQuote(c.quote, circumstance.quote));
+        if (same < 0) circumstancesRef.current.push({ ...circumstance, suspectId: speaker });
+        // Ten sam cytat raz jako emocja, raz jako brak zamiaru — brak zamiaru decyduje o kwalifikacji.
+        else if (circumstance.kind === 'no_intent') circumstancesRef.current[same] = { ...circumstance, suspectId: speaker };
+      }
+    }
+
+    // Jawne „skłamałem" — akt mowy; do werdyktu jako materiał odwołanej wersji.
+    if (response.retraction && lastSuspectId) {
+      const speaker = lastSuspectId;
+      const quote = response.retraction.quote;
+      if (!retractionsRef.current.some((r) => r.suspectId === speaker && sameQuote(r.quote, quote))) {
+        retractionsRef.current.push({ suspectId: speaker, quote });
+      }
     }
 
     // Fallback lokalizacji z Parsera (nazwy z listy knownLocations bez cytatu — cytat już zebrał regex).
@@ -1109,8 +452,8 @@ export default function App() {
       });
     }
 
-    // Prosecutor message → conversation.
-    // Anti-misrouting: contradictionNote pojawia się TYLKO gdy prokurator został przy tym samym
+    // Wiadomość prokuratora → rozmowa.
+    // contradictionNote pojawia się TYLKO gdy prokurator został przy tym samym
     // podejrzanym, który spowodował sprzeczność. Skok do innej osoby ⇒ notatka znika
     // (nie zaśmieca cudzego tabu).
     const targetId = response.targetSuspectId;
@@ -1136,10 +479,14 @@ export default function App() {
     // Odpowiedź, na którą reaguje ta tura, była wymijająca — oznaczamy JĄ (nie pytanie), żeby
     // kolejne tury mogły ją docisnąć, a raport policzyć na karcie tej osoby.
     let base = messagesRef.current;
-    if (response.evasiveAnswer && lastSuspectId) {
+    if ((response.evasiveAnswer || response.factsMissing) && lastSuspectId) {
       for (let i = base.length - 1; i >= 0; i--) {
         if (base[i].sender === 'suspect' && base[i].suspectId === lastSuspectId) {
-          base = base.map((m, j) => (j === i ? { ...m, isEvasive: true } : m));
+          base = base.map((m, j) =>
+            j === i
+              ? { ...m, ...(response.evasiveAnswer ? { isEvasive: true } : {}), ...(response.factsMissing ? { factsMissing: true } : {}) }
+              : m
+          );
           break;
         }
       }
@@ -1151,7 +498,7 @@ export default function App() {
     setActiveSuspectTarget(targetId);
     setActiveSuspectTab(targetId);
 
-    // Phase-independent: any prosecutor citation grows BOTH graph and timeline.
+    // Niezależnie od fazy: każdy dowód okazany przez prokuratora trafia i do grafu, i na oś czasu.
     // Węzeł grafu dla dowodu powstał już na początku tej funkcji (przed encjami) —
     // tu zostaje tylko kropka na osi czasu.
     if (response.citedEvidenceId) {
@@ -1159,40 +506,29 @@ export default function App() {
       if (cited) {
         // Jeśli dowód ma przypisaną godzinę, dorzucamy kropkę na oś czasu.
         if (cited.time) {
-          setTimelineDisplayEvents((prev) =>
-            mergeTimelineEvent(prev, {
-              id: cited.id,
-              time: cited.time!,
-              label: cited.label,
-              color: suspectColor(cited.suspectIds, caseData),
-              description: cited.description,
-              // Godzina z akt, nie twierdzenie świadka — chronologia podpisuje ją jako „akta".
-              source: 'evidence',
-            })
+          setEvidenceTimelineEvents((prev) =>
+            prev.some((e) => e.id === cited.id)
+              ? prev
+              : [
+                  ...prev,
+                  {
+                    id: cited.id,
+                    time: cited.time!,
+                    label: cited.label,
+                    color: suspectColor(cited.suspectIds, caseData),
+                    description: cited.description,
+                    // Kogo dowód dotyczy i komu go okazano — na karcie tej osoby kropka nie jest przygaszona.
+                    people: Array.from(new Set([...(cited.suspectIds ?? []), targetId])),
+                    // Godzina z akt, nie twierdzenie świadka — chronologia podpisuje ją jako „akta".
+                    source: 'evidence',
+                  },
+                ]
           );
         }
       }
     }
 
-    // Zacytowanie dowodu w konfrontacji NIE oznacza już węzła jako sprzecznego. Przedstawienie
-    // dowodu to pytanie, nie ustalenie — dopiero odpowiedź świadka (i ocena Parsera w kolejnej
-    // turze) decyduje, czy dowód wersję obala, czy potwierdza. Wcześniejsza wersja malowała
-    // na czerwono każdy przedstawiony dowód, więc w każdej sprawie graf pokazywał komplet
-    // sprzeczności, zanim ktokolwiek zdążył na cokolwiek odpowiedzieć.
-    // Krawędź "przedstawiono temu świadkowi" powstaje mimo to — to prawdziwy fakt proceduralny.
-    if (response.citedEvidenceId) {
-      const evidence = caseData.keyEvidence.find((e) => e.id === response.citedEvidenceId);
-      if (evidence) {
-        setLinks((prev) =>
-          prev.some((l) => l.source === targetId && l.target === evidence.id)
-            ? prev
-            : [...prev, { source: targetId, target: evidence.id, type: 'relates' }]
-        );
-      }
-    }
-
-    // NOTE: setVerdict is NOT called here anymore — runSession handles it after the accused's
-    // final reaction, so the modal appears after the cinematic closure beat.
+    // Werdykt ustawia runSession — po komunikacie zamykającym i dopiero po analizie materiału.
 
     return targetId;
   };
@@ -1208,7 +544,7 @@ export default function App() {
   const runSession = async () => {
     if (sessionRunningRef.current) return;
     // Twarda bramka na podstawienie sprawy. `caseData` schodzi na AVAILABLE_CASES[0], gdy nic
-    // nie jest wybrane — bez tego sprawdzenia przesłuchanie potrafiło ruszyć na CUDZEJ sprawie
+    // nie jest wybrane — bez tego sprawdzenia przesłuchanie mogłoby ruszyć na CUDZEJ sprawie
     // i wyglądać całkowicie poprawnie: pytania, dowody i werdykt dotyczyłyby innego zdarzenia
     // niż to, które użytkownik miał na ekranie.
     if (!selectedCase) {
@@ -1218,10 +554,13 @@ export default function App() {
     sessionRunningRef.current = true;
     cancelRef.current = false;
     setIsPlaying(true);
+    // Fakty z akt są potrzebne od pierwszej odpowiedzi — ustalamy je w tle od razu (albo czytamy
+    // z pamięci, gdy ta sama sprawa była już przesłuchiwana).
+    void ensureEvidenceFacts(caseData);
 
     let lastAnswer: { suspectId: string; text: string } | null = null;
     let lastSuspectId: string | null = null;
-    let questionIdx = 0; // index into DEMO_ANSWERS — incrementuje się po każdym pytaniu
+    let questionIdx = 0; // numer pytania w sesji — rośnie po każdym pytaniu
 
     try {
       while (!cancelRef.current) {
@@ -1253,22 +592,53 @@ export default function App() {
             setIsGeneratingReasoning(true);
             let reasoning: VerdictReasoning | null = null;
             try {
-              reasoning = await generateVerdictReasoning(messagesRef.current, getCrossWitnessCache(), caseData, {
-                admissions: admissionsRef.current,
+              // Kłamstwa, rozbieżności i potwierdzenia to USTALENIA silnika faktów, liczone od nowa
+              // z całej sesji. Gdy fakty z akt nie powstały na starcie (sieć), próbujemy jeszcze raz —
+              // a gdy i to zawiedzie, raport mówi wprost, że relacji dowód–zeznanie nie ustalono.
+              const evidence = await ensureEvidenceFacts(caseData);
+              const findings = recomputeFindings(caseData, evidence);
+              reasoning = await generateVerdictReasoning(messagesRef.current, findings.crossWitness, caseData, {
+                // Przyznania do raportu — wyłącznie ustalenia silnika (scalone, po wszystkich regułach).
+                admissions: admissionsForVerdict(findings),
                 motives: motivesRef.current,
+                circumstances: circumstancesRef.current,
                 retractions: retractionsRef.current,
+                findings,
+                evidenceFacts: evidence.facts,
+                relationAnalysis: evidence.status,
+                claims: sessionClaims(),
+                registry: evidence.registry,
               });
             } catch (e) {
               console.warn('[App] VerdictReasoner failed:', e);
+              // Awaria PRZED normalizacją nie może zostawić pustego werdyktu. Bez tego karty osób
+              // wróciłyby do stanowisk wyprowadzonych z materiału — z „brakiem materiału obciążającego"
+              // wynikającym wyłącznie z tego, że analizy nie było — i nic by tego nie sygnalizowało.
+              try {
+                reasoning = normalizeVerdictReasoning({ accusedId: null }, caseData, {
+                  parseFailed: true,
+                  messages: messagesRef.current,
+                  admissions: admissionsForVerdict(sessionFindings()),
+                  motives: motivesRef.current,
+                  circumstances: circumstancesRef.current,
+                  retractions: retractionsRef.current,
+                  findings: sessionFindings(),
+                  evidenceFacts: sessionEvidence().facts,
+                  relationAnalysis: sessionEvidence().status,
+                  claims: sessionClaims(),
+                  registry: sessionEvidence().registry,
+                });
+              } catch (inner) {
+                console.warn('[App] nie udało się zbudować werdyktu technicznego:', inner);
+              }
             } finally {
               setIsGeneratingReasoning(false);
             }
             if (!cancelRef.current) {
               setVerdictReasoning(reasoning);
-              // Nagłówek werdyktu jest WYŁĄCZNIE funkcją analizy przesłuchania — także w sprawach
-              // wbudowanych, które mają w danych werdykt napisany z góry. Wcześniej to on trafiał
-              // na ekran, więc raport ogłaszał skryptowego sprawcę niezależnie od tego, do czego
-              // doszedł prokurator. Awaria analizy też dostaje uczciwy komunikat, a nie placeholder.
+              // Nagłówek werdyktu jest WYŁĄCZNIE funkcją analizy przesłuchania — także w sprawach wbudowanych, które
+              // mają w danych werdykt napisany z góry. Awaria analizy też dostaje uczciwy komunikat, a nie
+              // placeholder.
               setVerdict(verdictHeadline(reasoning));
             }
           }
@@ -1299,7 +669,7 @@ export default function App() {
             answerText = await generateSuspectAnswer(target, response.nextQuestion, messagesRef.current, caseData);
           } catch (e) {
             console.warn('[Suspect] failed to generate answer, fallback empty:', e);
-            answerText = 'Odmawiam składania wyjaśnień.';
+            answerText = 'Odmawiam odpowiedzi na to pytanie.';
           }
           setIsSuspectThinking(false);
         } else {
@@ -1321,10 +691,8 @@ export default function App() {
         setMessages(updatedMsgs);
         messagesRef.current = updatedMsgs;
 
-        // Natychmiastowa ekstrakcja regex — oś czasu, mapa i przedziały reagują OD RAZU,
-        // bez czekania na Parser LLM w następnej turze pipeline'a.
-        // response.nextQuestion = pytanie, na które świadek właśnie odpowiedział.
-        applySuspectAnswerImmediate(answerText, targetId, response.nextQuestion);
+        // Wzmianki o miejscach sprawy — mapa reaguje od razu, bez czekania na Parser.
+        applySuspectAnswerImmediate(answerText, targetId);
 
         lastAnswer = { suspectId: targetId, text: answerText };
         lastSuspectId = targetId;
@@ -1359,33 +727,85 @@ export default function App() {
     setInputText('');
   };
 
-  // Punkty w pełni opowiedziane przez pasmo tego samego świadka znikają z osi (filtr w renderze,
-  // więc pasmo dodane PÓŹNIEJ niż punkt też go tłumi).
+  // Oś czasu z faktów sesji: pasma to pobyty (ta sama osoba + to samo miejsce + nakładający się czas),
+  // kropki to chwile. Liczona od nowa po każdej odpowiedzi — bez stanu scalanego przyrostowo.
+  const factTimeline = useMemo(
+    () => timelineFromFacts(sessionClaims(), caseData, sessionEvidence().registry, { findings: sessionFindings(), evidenceFacts: sessionEvidence().facts }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [messages, caseData, verdictReasoning]
+  );
+  const timelineRanges = factTimeline.ranges;
+  // Graf zeznań — ten sam rzut faktów i ustaleń silnika co oś czasu, karty osób i raport.
+  const { nodes, links } = useMemo(
+    () =>
+      graphFromFacts({
+        caseData,
+        claims: sessionClaims(),
+        findings: sessionFindings(),
+        registry: sessionEvidence().registry,
+        messages,
+      }),
+    // Ustalenia są przeliczane po każdej odpowiedzi i przy werdykcie.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [messages, caseData, verdictReasoning]
+  );
+  // Chwila z zeznania potwierdzona dowodem o tej samej porze to jedna kropka dowodu (z dopisanym
+  // zeznaniem), a nie dwie kropki tego samego.
   const visibleTimelineEvents = useMemo(
-    () => {
-      // Nazwy miejsc sprawy — punkt nazwany jak miejsce w paśmie tej samej osoby to ten sam pobyt.
-      const placeNames = [...Object.keys(caseData.knownLocations ?? {}), ...locationMentions.map((m) => m.name)];
-      return timelineDisplayEvents.filter((ev) => !isCoveredByRange(ev, timelineRanges, placeNames));
-    },
-    [timelineDisplayEvents, timelineRanges, locationMentions, caseData]
+    () => mergeConfirmedMoments(factTimeline.events, evidenceTimelineEvents, sessionFindings()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [factTimeline, evidenceTimelineEvents, verdictReasoning]
+  );
+
+  /** Rozbieżności między świadkami — ustalenia silnika faktów: fakty dwóch osób o tym samym
+   *  podmiocie, które się wykluczają. Liczone po każdej odpowiedzi, więc odświeżane z protokołem. */
+  const crossWitnessAll = useMemo(
+    () => getCrossWitnessCache(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [messages]
+  );
+
+  // Oś pokazuje WYŁĄCZNIE najważniejsze wpisy (z ustaleniem, z okna zgonu, z akt) — tak jak graf.
+  // Pełna lista faktów jest w protokole — na osi tylko by ją zaśmiecała.
+  const timelineView = useMemo(
+    () => keyTimeline(timelineRanges, visibleTimelineEvents, sessionFindings(), caseData),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [timelineRanges, visibleTimelineEvents, verdictReasoning, caseData]
   );
 
   // Twierdzenia świadków na osi czasu zestawione z tym, co ustalono o ich wiarygodności —
   // chronologia nie może stawiać obalonego alibi obok faktu bez żadnego oznaczenia.
   const timelineRefutations = useMemo(() => {
-    const inputs = { lies: verdictReasoning?.detectedLies ?? [], nodes, crossWitness: getCrossWitnessCache() };
+    const findings = sessionFindings();
     const out: Record<string, Refutation> = {};
-    for (const r of timelineRanges) {
-      const description = [r.description, ...(r.aliases ?? [])].filter(Boolean).join(' ');
-      const found = refutation({ label: r.label, description, witnesses: rangeWitnesses(r) }, inputs);
-      if (found) out[r.id] = found;
-    }
-    for (const e of visibleTimelineEvents) {
-      const found = refutation({ label: e.label, description: e.description, witnesses: e.witnesses ?? [], source: e.source }, inputs);
-      if (found) out[e.id] = found;
+    for (const entry of [...timelineRanges, ...visibleTimelineEvents]) {
+      const found = refutationOf(entry.factIds, findings, caseData);
+      if (found) out[entry.id] = found;
     }
     return out;
-  }, [timelineRanges, visibleTimelineEvents, nodes, verdictReasoning]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timelineRanges, visibleTimelineEvents, verdictReasoning]);
+
+  // Wpisy osi istotne dla zarzutu: fakty kłamstwa o czyn, przyznania i potwierdzonego alibi oraz
+  // dowody, które je ustalają. Reszta osi wycofuje się w tło.
+  const timelineImportant = useMemo(() => {
+    const f = sessionFindings();
+    const facts = new Set<string>([
+      ...f.lies.filter((l) => l.relevance === 'charge').flatMap((l) => [l.claimId, ...(l.factIds ?? [])]),
+      ...f.admissions.map((a) => a.factId),
+      ...f.confirmations.filter((c) => c.alibi).map((c) => c.claimId),
+    ]);
+    const evidence = new Set<string>([
+      ...f.lies.filter((l) => l.relevance === 'charge' && l.evidenceId).map((l) => l.evidenceId),
+      ...f.confirmations.filter((c) => c.alibi).map((c) => c.evidenceId),
+    ]);
+    const out = new Set<string>();
+    for (const e of [...timelineRanges, ...visibleTimelineEvents]) {
+      if (evidence.has(e.id) || (e.factIds ?? []).some((id) => facts.has(id))) out.add(e.id);
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timelineRanges, visibleTimelineEvents, verdictReasoning]);
 
   // Hover na grafie LUB na pinie mapy → elementy osi czasu do podświetlenia (oba źródła dzielą
   // ten sam mechanizm — graf i mapa nigdy nie są widoczne naraz, więc nie kolidują). Korelacja:
@@ -1407,11 +827,12 @@ export default function App() {
           if (rangeWitnesses(r).includes(suspect.id)) rgIds.add(r.id);
         });
       } else if (node) {
+        const shared = (ids: string[] | undefined) => (ids ?? []).some((id) => (node.factIds ?? []).includes(id));
         visibleTimelineEvents.forEach((ev) => {
-          if (ev.id === node.id || isSimilarLabel(node.label, ev.label)) evIds.add(ev.id);
+          if (ev.id === node.id || shared(ev.factIds)) evIds.add(ev.id);
         });
         timelineRanges.forEach((r) => {
-          if (isSimilarLabel(node.label, r.label)) rgIds.add(r.id);
+          if (shared(r.factIds)) rgIds.add(r.id);
         });
       }
     } else if (hoveredMapMarker) {
@@ -1442,10 +863,6 @@ export default function App() {
     runSession();
   };
 
-  const pauseSession = () => {
-    cancelRef.current = true;
-  };
-
   /** Wznawia sesję po błędzie: pickProsecutorAction/runInterrogationPipeline liczą kolejny
    *  krok wyłącznie z trwałego messagesRef.current, nie z lokalnych zmiennych pętli —
    *  zwykłe ponowne wywołanie runSession() poprawnie kontynuuje od właściwej fazy. */
@@ -1458,7 +875,7 @@ export default function App() {
     cancelRef.current = true;
     // Reset ma być ZAWSZE skuteczną drogą ucieczki, nawet gdy zawieszony (nie błędny —
     // po prostu wolny) fetch do LLM jeszcze się nie rozstrzygnął. Bez tego re-entrancy guard
-    // (sessionRunningRef) zostawał "true" na stałe i kolejny start sesji po cichu nic nie robił.
+    // (sessionRunningRef) zostałby "true" na stałe i kolejny start sesji po cichu nic by nie zrobił.
     sessionRunningRef.current = false;
     setIsLLMThinking(false);
     setIsSuspectThinking(false);
@@ -1474,22 +891,20 @@ export default function App() {
     setInputText('');
     setMessages([]);
     messagesRef.current = [];
-    setNodes([]);
-    setLinks([]);
     admissionsRef.current = [];
     motivesRef.current = [];
+    circumstancesRef.current = [];
     retractionsRef.current = [];
     setCurrentPhase('pouczenie');
     setVerdict(null);
     setErrorMsg(null);
     setFocusedNodeId(null);
     // Karta pierwszego przesłuchiwanego, a nie zaszyte "S1": sprawa może zaczynać się od
-    // dowolnego identyfikatora, a wtedy obie zakładki wskazywały nieistniejącą osobę.
+    // dowolnego identyfikatora, a wtedy obie zakładki wskazywałyby nieistniejącą osobę.
     const firstSuspectId = caseData.suspects[0]?.id ?? 'S1';
     setActiveSuspectTarget(firstSuspectId);
     setActiveSuspectTab(firstSuspectId);
-    setTimelineDisplayEvents(initialTimelineEvents);
-    setTimelineRanges([]);
+    setEvidenceTimelineEvents([]);
     setLocationMentions([]);
     setActiveView('graph');
     setSelectedCase(null);
@@ -1506,28 +921,7 @@ export default function App() {
   // i oba są funkcją transkryptu, a nie jednego globalnego `accusedId` — dzięki temu raport
   // mówi prawdę również wtedy, gdy prokurator nikogo nie wskazał.
   const coverage = useMemo(() => computeEvidenceCoverage(caseData, messages), [caseData, messages]);
-  // Graf i raport z jednego źródła: po werdykcie kolor dowodu wynika z reguły, a nie z oceny modelu
-  // w jednej turze. Czerwony — dowód obalił czyjeś twierdzenie (także wymieniony z nazwy w opisie
-  // kłamstwa); zielony — dowód okazany osobie oczyszczonej, który jej wersji nie obalił.
-  useEffect(() => {
-    if (!verdictReasoning) return;
-    setNodes((prev) => {
-      const marks = verdictNodeMarks({
-        caseData,
-        messages: messagesRef.current,
-        nodes: prev,
-        crossWitness: getCrossWitnessCache(),
-        reasoning: verdictReasoning,
-      });
-      setLinks((prevLinks) => withVerdictLinks(prevLinks, marks));
-      return applyVerdictNodeMarks(prev, marks, caseData);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [verdictReasoning]);
-
-  // Liczba pytań z tego samego źródła co karty osób. Wcześniej licznik rósł przy każdej wiadomości
-  // prokuratora — łącznie z napomnieniem i komunikatem zamykającym — i nagłówek nie zgadzał się
-  // z sumą kart („30 pytań", a na kartach 28).
+  // Liczba pytań z tego samego źródła co karty osób — napomnienie i komunikat zamykający nie są pytaniami.
   const questionCount = useMemo(
     () => suspects.reduce((total, s) => total + countProsecutorQuestionsTo(messages, s.id), 0),
     [messages, suspects]
@@ -1539,21 +933,33 @@ export default function App() {
         caseData,
         messages,
         nodes,
-        crossWitness: getCrossWitnessCache(),
+        crossWitness: crossWitnessAll,
         reasoning: verdictReasoning,
+        findings: sessionFindings(),
       }),
-    [caseData, messages, nodes, verdictReasoning]
+    [caseData, messages, nodes, verdictReasoning, crossWitnessAll]
   );
-  /** Sprzeczności realnie obciążające — węzeł oczyszczający („alibi potwierdzone") nosi
-   *  status `contradiction`, bo przeczy innej wersji, więc naiwne liczenie zaliczało go
-   *  do materiału przeciwko świadkowi. */
-  const incriminatingNodes = useMemo(() => incriminatingContradictions(nodes), [nodes]);
+  // Sprzeczności sprawy — lista ustaleń silnika (kłamstwa wobec dowodów, zmiany i niespójności
+  // wersji, rozbieżności między świadkami). Sekcja „Wykryte sprzeczności" pokazuje te wpisy
+  // z treścią, karty i nagłówek liczą z nich, a graf koloruje fakty z tych samych ustaleń.
+  const contradictionList = useMemo(
+    () => caseContradictions(sessionFindings(), caseData),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [messages, caseData, verdictReasoning]
+  );
+  // Nagłówek = suma kart: każda karta liczy wpisy, których stroną jest ta osoba.
+  const tally = useMemo(
+    () => contradictionTally(contradictionList, caseData.suspects.map((s) => s.id)),
+    [contradictionList, caseData]
+  );
 
   const STANDING_STYLES: Record<Standing, { card: string; text: string; label: string }> = {
     accused: { card: 'border-rose-500/50 bg-rose-500/10', text: 'text-rose-400', label: '⚖ Zarzut' },
     cleared: { card: 'border-emerald-500/30 bg-emerald-500/5', text: 'text-emerald-400', label: '✓ Brak podstaw do zarzutu' },
     unresolved: { card: 'border-amber-500/30 bg-amber-500/5', text: 'text-amber-400', label: '? Materiał niejednoznaczny' },
-    not_interrogated: { card: 'border-slate-700 bg-slate-800/20', text: 'text-slate-400', label: '– Brak wyjaśnień' },
+    not_interrogated: { card: 'border-slate-700 bg-slate-800/20', text: 'text-slate-400', label: '– Brak zeznań' },
+    // Awaria analizy ma WŁASNY badge — nie może wyglądać jak uczciwy wynik „materiał niejednoznaczny".
+    not_assessed: { card: 'border-indigo-500/40 bg-indigo-500/5', text: 'text-indigo-300', label: '⚙ Analiza niedostępna' },
   };
 
   /** Nazwisko zamiast surowego id („S2") w treści raportu — id jest kluczem, nie nazwą osoby. */
@@ -1563,8 +969,8 @@ export default function App() {
     [caseData]
   );
 
-  /** Statystyka tokenów to informacja dla autora aplikacji, nie dla użytkownika — widoczna
-   *  wyłącznie z parametrem `?debug=1` w adresie. Wcześniej stała w oknie aktu oskarżenia. */
+  /** Statystyka tokenów to informacja dla autora aplikacji, nie dla użytkownika — widoczna wyłącznie z parametrem
+   *  `?debug=1` w adresie. */
   const isDebug = useMemo(() => {
     try {
       return new URLSearchParams(window.location.search).has('debug');
@@ -1573,8 +979,7 @@ export default function App() {
     }
   }, []);
 
-  /** Chronologia zdarzeń sprawy z osi czasu — posortowana po godzinie sprawy, z obsługą północy.
-   *  Wcześniej sekcja czytała stan, którego nic nie wypełniało, i zawsze była pusta. */
+  /** Chronologia zdarzeń sprawy z osi czasu — posortowana po godzinie sprawy, z obsługą północy. */
   const chronology = useMemo(() => {
     const start = (caseData.timelineConfig?.startHour ?? 0) * 60;
     const order = (t: string) => {
@@ -1585,7 +990,7 @@ export default function App() {
     const rows = [
       ...timelineRanges.map((r) => ({
         id: r.id,
-        time: `${r.startTime}–${r.endTime}`,
+        time: `${r.openStart ? '…' : r.startTime}–${r.openEnd ? '…' : r.endTime}`,
         sort: order(r.startTime),
         label: (r.aliases ?? []).length > 0 ? `${r.label} (także: ${r.aliases!.join(', ')})` : r.label,
         who: known(rangeWitnesses(r)),
@@ -1648,9 +1053,10 @@ export default function App() {
               </div>
             )}
 
-            {/* Wybór spraw */}
-            <div className="p-4 border-b border-slate-800 shrink-0">
-              <div className="flex items-center gap-2 mb-3">
+            {/* Wybór spraw — lista przewija się we własnym obszarze: przy wielu sprawach wypychała
+                podgląd i pasek z przyciskiem startu poza ekran (karta nie ma przewijania). */}
+            <div className="p-4 border-b border-slate-800 min-h-0 flex flex-col">
+              <div className="flex items-center gap-2 mb-3 shrink-0">
                 <FileText className="w-3.5 h-3.5 text-slate-500" />
                 <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest">
                   Dostępne sprawy ({allCases.length})
@@ -1663,7 +1069,7 @@ export default function App() {
                   <Plus className="w-3 h-3" /> Dodaj własną sprawę
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3 min-h-0 max-h-[46vh] overflow-y-auto custom-scrollbar pr-1">
                 {allCases.map((c) => {
                   const isSelected = selectedCase?.id === c.id;
                   const isExpanded = expandedSplashCase === c.id;
@@ -1762,7 +1168,7 @@ export default function App() {
                       <div className="flex items-center gap-3 text-[9px] font-mono text-slate-500 uppercase tracking-widest">
                         <span className="flex items-center gap-1">
                           <UsersIcon className="w-2.5 h-2.5" />{' '}
-                          {countLabel(c.suspects.length, 'podejrzany', 'podejrzanych', 'podejrzanych')}
+                          {countLabel(c.suspects.length, 'osoba do przesłuchania', 'osoby do przesłuchania', 'osób do przesłuchania')}
                         </span>
                         <span className="flex items-center gap-1">
                           <FileText className="w-2.5 h-2.5" />{' '}
@@ -1793,7 +1199,7 @@ export default function App() {
                     <div className="flex items-center gap-2 mb-2">
                       <User className="w-3.5 h-3.5 text-slate-500" />
                       <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest">
-                        Podejrzani ({selectedCase.suspects.length})
+                        Osoby do przesłuchania ({selectedCase.suspects.length})
                       </span>
                     </div>
                     <div className="space-y-2">
@@ -1901,7 +1307,7 @@ export default function App() {
           {editorState.open && (
             <CaseEditor
               initialCase={editorState.initial}
-              // Bez tej listy edytor proponował kod, który mógł już być zajęty — dwie sprawy
+              // Bez tej listy edytor mógłby zaproponować kod już zajęty — dwie sprawy
               // o tym samym numerze są dla użytkownika nie do rozróżnienia na liście.
               existingCodes={allCases
                 .filter((c) => c.id !== editorState.initial?.id)
@@ -1960,7 +1366,7 @@ export default function App() {
     );
   }
 
-  // ─── MAIN INTERROGATION VIEW ────────────────────────────────────────────────
+  // ─── GŁÓWNY WIDOK PRZESŁUCHANIA ─────────────────────────────────────────────
   return (
     <>
     <div className="print:hidden h-screen bg-slate-950 text-slate-200 font-sans selection:bg-cyan-500/30 overflow-hidden flex flex-col">
@@ -2007,6 +1413,39 @@ export default function App() {
               </span>
             </div>
           </div>
+          {/* Tryb diagnostyczny (?debug=1): zapis faktów, rejestru miejsc, ustaleń i protokołu do pliku —
+              pozwala sprawdzić, z jakich faktów silnik wyprowadził sprzeczność albo czemu dowód został
+              „bez rozstrzygnięcia", zamiast zgadywać ze zrzutów ekranu. */}
+          {isDebug && (
+            <button
+              onClick={() => {
+                try {
+                  const dump = {
+                    caseId: caseData.id,
+                    exportedAt: new Date().toISOString(),
+                    claims: sessionClaims(),
+                    evidence: sessionEvidence(),
+                    findings: sessionFindings(),
+                    messages: messagesRef.current.map((m) => ({ ...m, timestamp: String(m.timestamp) })),
+                    verdictReasoning,
+                  };
+                  const blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `diagnostyka-${caseData.caseCode || caseData.id}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                } catch (e) {
+                  console.warn('[App] eksport diagnostyczny nieudany:', e);
+                }
+              }}
+              className="bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded border border-slate-600 text-[10px] font-bold uppercase tracking-widest transition-all"
+              title="Zapisz fakty, ustalenia i protokół do pliku (diagnostyka)"
+            >
+              Eksport faktów
+            </button>
+          )}
           <button
             onClick={() => setStep('summary')}
             className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 px-4 py-1.5 rounded border border-rose-500/30 text-[10px] font-bold uppercase tracking-widest flex items-center gap-2 transition-all"
@@ -2043,7 +1482,7 @@ export default function App() {
       {/* Główna zawartość — graf po lewej, czat po prawej, oś czasu na dole */}
       <main className="flex-1 flex overflow-hidden min-h-0">
         <div className="flex-1 flex flex-col overflow-hidden min-w-0">
-          {/* Top: Graph + Chat */}
+          {/* Góra: graf i czat */}
           <div className="flex-1 grid grid-cols-12 gap-0 overflow-hidden border-b border-slate-800 min-h-0">
             {/* Panel grafu dowodowego (2/3 szerokości) */}
             {/* `isolate` zamyka wewnętrzne z-indexy (przełączniki, warstwy Leaflet) w tym panelu —
@@ -2114,14 +1553,21 @@ export default function App() {
                     // NIE dało się zobaczyć, to powiązania MIĘDZY świadkami, czyli dokładnie to,
                     // na czym opiera się werdykt.
                     const allScope = graphScope === 'all';
-                    const visibleNodes = allScope
-                      ? nodes
-                      : nodes.filter(
-                          (n) =>
-                            n.id === 'victim' ||
-                            n.id === activeSuspectTab ||
-                            n.suspects.includes(activeSuspectTab)
-                        );
+                    // „Tylko najważniejsze" (domyślnie) — ta sama reguła co na osi czasu (`keyInfo`):
+                    // osoby, węzły z ustaleniem, a na karcie osoby także fakty z okna zgonu. Przy
+                    // kilkudziesięciu faktach graf był gwiazdą z nieczytelnymi podpisami.
+                    // Graf pokazuje WYŁĄCZNIE najważniejsze fakty — widok wszystkich faktów był nieczytelny i nic
+                    // nie wnosił ponad oś czasu i protokół.
+                    const essential = (n: (typeof nodes)[number]) => isKeyNode(n, caseData, !allScope);
+                    // Na karcie osoby kolor dowodu mówi o TEJ osobie: dowód, który obala kłamstwo kogoś innego,
+                    // nie jest tu czerwony (billing obalający wersję jednej osoby nie świeci na karcie drugiej).
+                    const forCard = (n: (typeof nodes)[number]) => (allScope ? n : evidenceForPerson(n, activeSuspectTab));
+                    const pool = (
+                      allScope
+                        ? nodes
+                        : nodes.filter((n) => n.id === 'victim' || n.id === activeSuspectTab || n.suspects.includes(activeSuspectTab))
+                    ).map(forCard);
+                    const visibleNodes = pool.filter((n) => n.id === 'victim' || n.id === activeSuspectTab || essential(n));
                     const visibleNodeIds = new Set(visibleNodes.map((n) => n.id));
                     const visibleLinks = links.filter((l) => {
                       const s = typeof l.source === 'string' ? l.source : (l.source as any).id;
@@ -2253,8 +1699,7 @@ export default function App() {
                       const citedEv = m.citedEvidenceId
                         ? caseData.keyEvidence.find((e) => e.id === m.citedEvidenceId)
                         : undefined;
-                      const quoteRegex = /(«[^»]+»|"[^"]+")/g;
-                      const textParts = isProsecutor ? m.text.split(quoteRegex) : null;
+                      const textParts = isProsecutor ? splitQuotes(m.text) : null;
 
                       return (
                         <motion.div
@@ -2287,8 +1732,7 @@ export default function App() {
                               variant="evidence"
                               icon={<FileText className="w-3 h-3 text-rose-400" />}
                               label={`Dowód konfrontacji [${citedEv.id}]`}
-                              // Fokus grafu istniał w kodzie, ale jego setter nigdy nie był
-                              // wołany, więc funkcja była nieosiągalna. Tu ją wpinamy.
+                              // Kliknięcie cytowanego dowodu przełącza na graf i ustawia na nim fokus.
                               onActivate={() => {
                                 setActiveView('graph');
                                 setFocusedNodeId(citedEv.id);
@@ -2326,33 +1770,80 @@ export default function App() {
                             )}
                           >
                             {isProsecutor && textParts
-                              ? textParts.map((part, i) => {
-                                  if (quoteRegex.test(part)) {
-                                    const quoted = part.slice(1, -1);
+                              ? textParts.map((part, i, all) => {
+                                  // Tekst tuż za cytatem w ramce: godzina w nawiasie i końcowa interpunkcja
+                                  // należą do cytatu — inaczej kropka lądowałaby sama w nowej linii.
+                                  const tail = (k: number) =>
+                                    all[k] && !all[k].quoted ? /^\s*(?:\([^)]*\))?[.,;:!?]*/.exec(all[k].text)?.[0] ?? '' : '';
+                                  const prevBlock =
+                                    i > 0 &&
+                                    all[i - 1].quoted &&
+                                    messages.some((x) => x.sender === 'suspect' && quoteAppearsInText(all[i - 1].text, x.text)) &&
+                                    !caseData.keyEvidence.some(
+                                      (e) => quoteAppearsInText(all[i - 1].text, e.label ?? '') || quoteAppearsInText(all[i - 1].text, e.description ?? '')
+                                    );
+                                  if (part.quoted) {
+                                    const quoted = part.text;
+                                    // Nazwa albo treść dowodu z akt to NIE zeznanie — ramka „Z zeznań tej
+                                    // osoby" przy „Wydruk z kasy kawiarni" mówiła nieprawdę o źródle.
+                                    const fromEvidence = caseData.keyEvidence.some(
+                                      (e) => quoteAppearsInText(quoted, e.label ?? '') || quoteAppearsInText(quoted, e.description ?? '')
+                                    );
+                                    if (fromEvidence) {
+                                      return (
+                                        <span key={i} className="text-rose-200 font-semibold">
+                                          „{quoted}"
+                                        </span>
+                                      );
+                                    }
                                     // Czyje to słowa — cytat z zeznań innej osoby pod zakładką
-                                    // przesłuchiwanego bez podpisu czytał się jak JEGO wypowiedź.
-                                    const sourceId = messages.find(
-                                      (x) => x.sender === 'suspect' && quoteAppearsInText(quoted, x.text)
-                                    )?.suspectId;
+                                    // przesłuchiwanego bez podpisu czytałby się jak JEGO wypowiedź. Źródło
+                                    // tylko z wypowiedzi sprzed pytania, dosłowne wystąpienie przed podobnym.
+                                    const sourceId = quoteSpeaker(quoted, messages.slice(0, messages.indexOf(m)), m.suspectId);
                                     const source = caseData.suspects.find((s) => s.id === sourceId);
+                                    // Cytat spoza zeznań (np. nazwa dowodu) zostaje w tekście — ramka
+                                    // „z zeznań" przysługuje wyłącznie słowom, które naprawdę padły.
+                                    if (!source) return <span key={i}>„{quoted}"</span>;
                                     return (
                                       <blockquote
                                         key={i}
                                         className="border-l-2 border-amber-500/50 bg-amber-500/10 px-2 py-1 my-1 text-amber-100 italic block"
                                       >
                                         {source && (
-                                          <span className="block not-italic text-[9px] font-mono uppercase tracking-widest text-amber-400/80 mb-0.5">
+                                          <span className="block not-italic select-none text-[9px] font-mono uppercase tracking-widest text-amber-400/80 mb-0.5">
                                             {source.id === m.suspectId ? 'Z zeznań tej osoby' : `Z zeznań: ${source.fullName}`}
                                           </span>
                                         )}
                                         {quoted}
+                                        {tail(i + 1).trim() && <span className="not-italic text-amber-200/80">{tail(i + 1)}</span>}
                                       </blockquote>
                                     );
                                   }
-                                  return <span key={i}>{part}</span>;
+                                  const rest = prevBlock ? part.text.slice(tail(i).length) : part.text;
+                                  return rest ? <span key={i}>{rest}</span> : null;
                                 })
                               : m.text}
                           </div>
+                          {/* Stan odpowiedzi widoczny przy niej samej: wymijająca (pytanie żądało
+                              konkretu) albo bez wyodrębnionych faktów — wtedy nic z niej nie trafiło
+                              do grafu ani osi czasu, i użytkownik ma to widzieć, a nie się domyślać. */}
+                          {!isProsecutor && (m.isEvasive || m.factsMissing) && (
+                            <div className="flex flex-wrap justify-end gap-1.5 px-1">
+                              {m.isEvasive && (
+                                <span className="text-[8px] font-mono uppercase tracking-widest px-1.5 py-0.5 rounded border border-amber-500/40 text-amber-400 bg-amber-500/10">
+                                  Odpowiedź wymijająca
+                                </span>
+                              )}
+                              {m.factsMissing && (
+                                <span
+                                  className="text-[8px] font-mono uppercase tracking-widest px-1.5 py-0.5 rounded border border-slate-600 text-slate-400 bg-slate-800/60"
+                                  title="Odpowiedź zawierała konkrety, ale nie udało się z niej wyodrębnić faktów — nie ma jej w grafie ani na osi czasu."
+                                >
+                                  Nie wyodrębniono faktów
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </motion.div>
                       );
                     })}
@@ -2365,10 +1856,7 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Stanowisko wobec osoby z TEJ zakładki — wyliczone z jej własnego materiału.
-                    Wcześniej pod zakładką ostatnio przesłuchiwanej osoby wisiała jedna uniwersalna
-                    formułka o akcie oskarżenia, także pod osobą z żelaznym alibi, a pozostałe
-                    zakładki nie mówiły nic. */}
+                {/* Stanowisko wobec osoby z TEJ zakładki — wyliczone z jej własnego materiału. */}
                 {currentPhase === 'werdykt' &&
                   (() => {
                     if (isGeneratingReasoning) {
@@ -2450,17 +1938,19 @@ export default function App() {
             </div>
           </div>
 
-          {/* Bottom: Timeline only — full width, dedicated section */}
+          {/* Dół: oś czasu na całą szerokość */}
           <footer className="h-60 shrink-0 border-t border-slate-800 bg-slate-900/30 px-6 py-3">
             <CaseTimeline
-              events={visibleTimelineEvents}
-              ranges={timelineRanges}
+              events={timelineView.events}
+              ranges={timelineView.ranges}
               config={caseData.timelineConfig}
               suspectNames={suspectNames}
               refutations={timelineRefutations}
               highlightActive={!!hoveredGraphNodeId || !!hoveredMapMarker}
               highlightedEventIds={highlightedEventIds}
               highlightedRangeIds={highlightedRangeIds}
+              focusWitnessId={activeSuspectTab}
+              important={timelineImportant}
             />
           </footer>
         </div>
@@ -2480,7 +1970,7 @@ export default function App() {
               animate={{ scale: 1, y: 0 }}
               className="max-w-2xl w-full bg-slate-900 border border-rose-500/30 rounded-3xl overflow-hidden shadow-2xl shadow-rose-500/10 max-h-[90vh] flex flex-col"
             >
-              {/* SECTION 1: Charge header */}
+              {/* SEKCJA 1: nagłówek zarzutu */}
               <div className="bg-rose-950/40 border-b border-rose-500/30 p-6 text-center shrink-0">
                 <div className="bg-rose-500/20 w-14 h-14 rounded-full flex items-center justify-center mx-auto mb-4">
                   <Gavel className="w-7 h-7 text-rose-400" />
@@ -2608,11 +2098,14 @@ export default function App() {
                     </p>
                     <h2 className="text-2xl font-bold text-white font-display tracking-tight">
                       {verdictReasoning?.accusedName || 'Raport końcowy'}
-                      {/* Kwalifikacja prawna pochodzi z werdyktu. Wcześniej był tu zaszyty
-                          art. 148 §1 KK, więc KAŻDA sprawa — także taka, w której prokurator
-                          nikogo nie oskarżył — drukowała w nagłówku zarzut zabójstwa. */}
+                      {/* Kwalifikacja prawna pochodzi z werdyktu — sprawa bez oskarżenia nie ma zarzutu w nagłówku. */}
                       {verdictReasoning?.charge && (
-                        <span className="text-rose-300 text-base font-mono"> — {verdictReasoning.charge}</span>
+                        <span className="text-rose-300 text-base font-mono">
+                          {/* Komunikat stanu nie może udawać nazwy przepisu w zdaniu. */}
+                          {namesLegalArticle(verdictReasoning.charge)
+                            ? ` — ${verdictReasoning.charge}`
+                            : ` — ${CHARGE_UNSETTLED}`}
+                        </span>
                       )}
                     </h2>
                   </div>
@@ -2631,8 +2124,14 @@ export default function App() {
                       {coverage.confronted.length}/{coverage.planned.length}
                     </span>{' '}
                     {pluralize(coverage.planned.length, 'dowód', 'dowody', 'dowodów')} •{' '}
-                    <span className="text-rose-400 font-bold">{incriminatingNodes.length}</span>{' '}
-                    {pluralize(incriminatingNodes.length, 'sprzeczność', 'sprzeczności', 'sprzeczności')}
+                    <span className="text-rose-400 font-bold">{tally.total}</span>{' '}
+                    {pluralize(tally.total, 'sprzeczność', 'sprzeczności', 'sprzeczności')}
+                    {tally.crossTotal > 0 && (
+                      <>
+                        {' '}• <span className="text-amber-400 font-bold">{tally.crossTotal}</span>{' '}
+                        {pluralize(tally.crossTotal, 'rozbieżność', 'rozbieżności', 'rozbieżności')} między świadkami
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -2647,12 +2146,10 @@ export default function App() {
                 {/* Karty statusu każdego z podejrzanych */}
                 <div className="col-span-6 border-r border-slate-800 bg-slate-950/20 overflow-y-auto custom-scrollbar p-6">
                   <h3 className="text-xs font-bold text-cyan-500 uppercase tracking-[0.2em] flex items-center gap-2 mb-4">
-                    <User className="w-4 h-4" /> Podejrzani — Status
+                    <User className="w-4 h-4" /> Przesłuchani — status
                   </h3>
-                  {/* Każda karta jest funkcją materiału dotyczącego TEJ osoby, a nie jednego
-                      globalnego `accusedId`. Wcześniej przy wyniku nierozstrzygniętym (poprawnym!)
-                      wszystkie karty drukowały identyczne „Sprawa nierozstrzygnięta", choćby
-                      o jednej osobie ustalono trzy sprzeczności, a drugiej nie zdążono przesłuchać. */}
+                  {/* Każda karta jest funkcją materiału dotyczącego TEJ osoby, a nie jednego globalnego
+                      `accusedId`. */}
                   <div className="space-y-3">
                     {assessments.map((a) => {
                       const s = caseData.suspects.find((x) => x.id === a.suspectId);
@@ -2689,10 +2186,10 @@ export default function App() {
                               {pluralize(a.answersGiven, 'odpowiedź', 'odpowiedzi', 'odpowiedzi')}
                             </span>
                             <span>
-                              <span className={cn('font-bold', a.contradictionCount > 0 ? 'text-rose-400' : 'text-slate-300')}>
-                                {a.contradictionCount}
+                              <span className={cn('font-bold', (tally.perSuspect[a.suspectId] ?? 0) > 0 ? 'text-rose-400' : 'text-slate-300')}>
+                                {tally.perSuspect[a.suspectId] ?? 0}
                               </span>{' '}
-                              {pluralize(a.contradictionCount, 'sprzeczność', 'sprzeczności', 'sprzeczności')}
+                              {pluralize(tally.perSuspect[a.suspectId] ?? 0, 'sprzeczność', 'sprzeczności', 'sprzeczności')}
                             </span>
                           </div>
 
@@ -2707,15 +2204,60 @@ export default function App() {
                           {/* Kłamstwa i odpowiedzi wymijające KAŻDEJ osoby, także z zerem — ten sam
                               wzorzec zaprzeczenia u osoby oczyszczonej nie może znikać z raportu. */}
                           <p className="text-[9px] font-mono uppercase tracking-widest text-slate-500 mb-3">
-                            Kłamstwa:{' '}
-                            <span className={cn('font-bold', a.liesAgainst.length > 0 ? 'text-rose-400' : 'text-slate-300')}>
-                              {a.liesAgainst.length}
+                            Kłamstwa wobec dowodów:{' '}
+                            <span className={cn('font-bold', (a.evidenceLies ?? 0) > 0 ? 'text-rose-400' : 'text-slate-300')}>
+                              {a.evidenceLies ?? a.liesAgainst.length}
                             </span>{' '}
                             (istotne dla zarzutu: {a.chargeLies}) • Odpowiedzi wymijające:{' '}
                             <span className={cn('font-bold', a.evasiveAnswers > 0 ? 'text-amber-400' : 'text-slate-300')}>
                               {a.evasiveAnswers}
                             </span>
                           </p>
+
+                          {/* Sprzeczność rozpisana tak samo jak kłamstwo: co osoba powiedziała
+                              i co temu przeczy. Sama liczba nie pozwalała sprawdzić zasadności wpisu. */}
+                          {a.contradictions.length > 0 && (
+                            <div className="mb-3 space-y-1">
+                              <p className="text-[9px] font-mono uppercase tracking-widest text-rose-400/80">
+                                Sprzeczności w zeznaniach
+                              </p>
+                              {a.contradictions.map((c, i) => (
+                                <p key={i} className="text-[10px] text-slate-400 leading-snug">
+                                  <span className="text-slate-300 font-bold">{c.label}</span>
+                                  {c.said && <span className="italic"> — „{c.said}"</span>}
+                                  {c.basis && <span> {c.basis}</span>}
+                                  {(c.more ?? []).length > 0 && (
+                                    <span className="text-slate-500"> Także: {(c.more ?? []).map((q) => `„${q}"`).join(', ')}.</span>
+                                  )}
+                                </p>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* NA CZYM polega rozbieżność. Status „materiał niejednoznaczny" bywa
+                              wynikiem samych rozbieżności z innymi świadkami — i bez tej listy był
+                              nieweryfikowalny: karta podawała ich liczbę, nigdy treść. Dane niesie
+                              ocena osoby (`crossWitnessConflicts`), brakowało ich tylko na ekranie. */}
+                          {a.crossWitnessConflicts.length > 0 && (
+                            <div className="mb-3 space-y-1">
+                              <p className="text-[9px] font-mono uppercase tracking-widest text-amber-500/80">
+                                Rozbieżności z innymi świadkami
+                              </p>
+                              {a.crossWitnessConflicts.map((c) => {
+                                const mine = c.statementA.suspectId === a.suspectId ? c.statementA : c.statementB;
+                                const other = c.statementA.suspectId === a.suspectId ? c.statementB : c.statementA;
+                                return (
+                                  <p key={c.id} className="text-[10px] text-slate-400 leading-snug">
+                                    {/* Etykieta nazywa sporną kwestię. Nazwisko osoby, która nie
+                                        zeznawała, sugerowało trzecie, nieistniejące źródło. */}
+                                    <span className="text-slate-300 font-bold">{contradictionLabel(c, caseData)}</span> —{' '}
+                                    {suspectName(mine.suspectId)}: „{mine.text}"; {suspectName(other.suspectId)}: „
+                                    {other.text}".
+                                  </p>
+                                );
+                              })}
+                            </div>
+                          )}
 
                           {a.confrontedEvidence.length > 0 && (
                             <p className="text-[10px] text-slate-400 leading-snug">
@@ -2803,21 +2345,23 @@ export default function App() {
                             Poprzedni filtr zawężał listę do `accusedId`, więc przy wyniku
                             nierozstrzygniętym (accusedId === null) raport twierdził „brak
                             sprzeczności", mając ich w danych kilka. */}
-                        {incriminatingNodes.length === 0 ? (
+                        {contradictionList.length === 0 ? (
                           <div className="p-6 border border-dashed border-slate-800 rounded-xl text-center">
                             <p className="text-slate-500 text-[10px] font-mono uppercase">
                               Brak wykrytych sprzeczności
                             </p>
                           </div>
                         ) : (
-                          incriminatingNodes.map((n) => (
-                            <div key={n.id} className="p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl">
-                              <p className="text-rose-400 font-bold uppercase text-[11px] mb-1">{n.label}</p>
-                              <p className="text-slate-400 text-xs">
-                                {(n.outcomeBy?.length ? n.outcomeBy : n.suspects).length > 0
-                                  ? `Sprzeczność w zeznaniach: ${(n.outcomeBy?.length ? n.outcomeBy : n.suspects).map(suspectName).join(', ')}`
-                                  : 'Nie przypisano do konkretnej osoby.'}
+                          contradictionList.map((c) => (
+                            <div key={c.id} className="p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl">
+                              <p className="text-rose-400 font-bold uppercase text-[11px] mb-1">
+                                {c.label} — {c.suspectIds.map(suspectName).join(', ')}
                               </p>
+                              <p className="text-slate-300 text-xs italic">{c.said}</p>
+                              <p className="text-slate-400 text-xs">{c.basis}</p>
+                              {(c.more ?? []).length > 0 && (
+                                <p className="text-slate-500 text-xs">Także: {(c.more ?? []).map((q) => `„${q}"`).join(', ')}</p>
+                              )}
                             </div>
                           ))
                         )}
@@ -2885,7 +2429,9 @@ export default function App() {
                                 )}
                                 {row.selfTimesDiffer && (
                                   <p className="text-[10px] mt-0.5 text-amber-400">
-                                    ⚠ Ta sama osoba podała różne godziny tego pobytu.
+                                    {row.who.length > 1
+                                      ? '⚠ Świadkowie podają różne godziny tego pobytu.'
+                                      : '⚠ Ta sama osoba podała różne godziny tego pobytu.'}
                                   </p>
                                 )}
                               </div>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CharacterBrief } from '../types';
-import { resolveSuspectRef, resolveSuspectRefs } from './suspectIds';
+import { resolveSuspectRef } from './suspectIds';
 
 function brief(id: CharacterBrief['id'], fullName: string): CharacterBrief {
   return { id, fullName, role: 'świadek', color: 'slate', gender: 'M', publicProfile: '' };
@@ -151,20 +151,3 @@ describe('resolveSuspectRef — jawny brak wskazania', () => {
   });
 });
 
-describe('resolveSuspectRefs', () => {
-  it('rozwiązuje listę, odrzuca nierozpoznane i usuwa duplikaty zachowując kolejność', () => {
-    expect(resolveSuspectRefs(['S2', 's1 — Jan Kowalski', 'Kowalski', 'kompletne śmieci'], SUSPECTS)).toEqual([
-      'S2',
-      'S1',
-    ]);
-  });
-
-  it('przyjmuje pojedynczą wartość zamiast tablicy', () => {
-    expect(resolveSuspectRefs('Jan Kowalski', SUSPECTS)).toEqual(['S1']);
-  });
-
-  it('zwraca pustą listę dla braku wskazań', () => {
-    expect(resolveSuspectRefs([], SUSPECTS)).toEqual([]);
-    expect(resolveSuspectRefs(['brak', 'S9'], SUSPECTS)).toEqual([]);
-  });
-});

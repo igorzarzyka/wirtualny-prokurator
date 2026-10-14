@@ -1,8 +1,7 @@
 """Backend Flask — jedyne miejsce, gdzie żyje klucz API do OpenRouter/Groq.
 
-Port logiki z wcześniejszego serwera proxy pisanego jako plugin Vite
-(TypeScript) — kontrakt /api/llm (kształt requestu/odpowiedzi/błędów) jest
-identyczny, więc frontend (src/agents/llmClient.ts) nie wymaga żadnych zmian.
+Udostępnia /api/llm (kontrakt żądania, odpowiedzi i błędów, z którego korzysta
+src/agents/llmClient.ts), a w trybie produkcyjnym serwuje też zbudowany frontend.
 """
 
 import os
@@ -79,8 +78,7 @@ def call_upstream(
     timeout_sec: float = DEFAULT_TIMEOUT_SEC,
 ):
     """Woła prawdziwy endpoint dostawcy z kluczem po stronie serwera, z
-    fallbackiem modeli na 400/404 — dokładnie ta sama logika co dawniej
-    w server/llmProxyPlugin.ts."""
+    fallbackiem modeli na 400/404."""
     model = MODELS[PROVIDER][tier]
     fallback_chain = MODEL_FALLBACKS.get(model, [])
     fallback_idx = -1

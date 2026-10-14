@@ -1,21 +1,25 @@
 import { CaseData, CharacterBrief, CrossWitnessContradiction, FactSpec, FocusKind, Message } from '../types';
 import { confrontableEvidence } from '../lib/caseAccess';
+import { contradictionLabel } from '../lib/contradictionLabel';
+import type { EngineLie } from '../lib/findings';
+import { sessionFindings } from './sessionFacts';
 import { hasRelationshipContext } from './caseContext';
 
 /** Na czym ma się skupić pytanie pogłębiające.
  *
- *  Powód istnienia tego modułu: temat pytania wybierała dotąd wyłącznie heurystyka
- *  „ogólnikowości" (Typ A / Typ B) na OSTATNIEJ odpowiedzi świadka, z jawną instrukcją, że
- *  dopytanie o dokładny adres jest priorytetem nad wszystkim innym. Skutek był taki, że osoba,
- *  której centralne kłamstwo nigdy nie zostało ruszone, dostawała pytania o nazwę restauracji
- *  i numer domu. Ranking musi iść po tym, co NIEWYJAŚNIONE, a nie po tym, co niedopowiedziane. */
+ *  Ranking idzie po tym, co NIEWYJAŚNIONE, a nie po tym, co niedopowiedziane: osoba, której centralne
+ *  kłamstwo nie zostało jeszcze ruszone, ma dostać pytanie o nie, a nie o nazwę restauracji czy numer
+ *  domu. Sama „ogólnikowość" ostatniej odpowiedzi nie wystarcza do wyboru tematu. */
 export type FollowUpFocus =
   | { kind: 'cross_witness'; ref: string; contradiction: CrossWitnessContradiction }
   | { kind: 'evidence'; ref: string; evidence: CaseData['keyEvidence'][number] }
   | { kind: 'motive'; ref: string }
   | { kind: 'missing_fact'; ref: string; fact: FactSpec }
   | { kind: 'evasive'; ref: string; question: string; answer: string }
-  | { kind: 'admission_gap'; ref: string }
+  /** `quote` — słowa przyznania, gdy wątek odtworzono z ustaleń tej odpowiedzi. */
+  | { kind: 'admission_gap'; ref: string; quote?: string }
+  /** Sprzeczność w odpowiedzi `ref`: z dowodem (`evidence`) albo z inną wersją tej osoby (`basis`). */
+  | { kind: 'contradiction'; ref: string; claim: string; evidence?: CaseData['keyEvidence'][number]; basis?: string }
   | { kind: 'vague_detail'; ref: string };
 
 export interface FollowUpInput {
@@ -25,8 +29,8 @@ export interface FollowUpInput {
   crossWitness?: CrossWitnessContradiction[];
   unknownFacts?: FactSpec[];
   /** Czy nieprzedstawiony dowód może być tematem. `false` w pytaniach szczegółowych: dowody
-   *  i tak przedstawi faza konfrontacji, a gdy wygrywały tu ranking, osoba z dowodami NIGDY
-   *  nie dostawała pytania o relację z ofiarą i motyw — bo dowód zawsze był wyżej. */
+   *  i tak przedstawi faza konfrontacji, a gdyby wygrywały tu ranking, osoba z dowodami nigdy
+   *  nie dostałaby pytania o relację z ofiarą i motyw. */
   includeEvidence?: boolean;
 }
 
@@ -58,6 +62,42 @@ function precedingQuestion(messages: Message[], answer: Message): string {
 
 function evasiveFocus(messages: Message[], answer: Message): FollowUpFocus {
   return { kind: 'evasive', ref: answer.id, question: precedingQuestion(messages, answer), answer: answer.text };
+}
+
+/** Sprzeczność odsłonięta przez KONKRETNĄ odpowiedź — ustalenie silnika faktów, a nie
+ *  porównanie tekstu odpowiedzi z opisem dowodu. Zero wywołań modelu.
+ *
+ *  Pierwszeństwo ma dowód okazany w pytaniu, na które padła odpowiedź; potem inny dowód z akt;
+ *  na końcu zmiana albo niespójność własnej wersji tej osoby (bez dowodu). */
+export function contradictionInAnswer(
+  messages: Message[],
+  caseData: CaseData,
+  answer: Message,
+  lies: EngineLie[] = sessionFindings().lies
+): { claim: string; evidence?: CaseData['keyEvidence'][number]; basis?: string } | null {
+  const idx = messages.findIndex((m) => m.id === answer.id);
+  if (idx < 0) return null;
+  let citedId: string | undefined;
+  for (let i = idx - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.sender === 'prosecutor' && !m.isAdmonition) {
+      citedId = m.suspectId === answer.suspectId ? m.citedEvidenceId : undefined;
+      break;
+    }
+  }
+  const own = lies.filter(
+    (l) => l.kind === 'evidence' && l.suspectId === answer.suspectId && l.messageId === answer.id && !!l.evidenceId
+  );
+  const lie = own.find((l) => l.evidenceId === citedId) ?? own[0];
+  const evidence = lie ? (caseData.keyEvidence ?? []).find((e) => e.id === lie.evidenceId) : undefined;
+  if (lie && evidence) return { claim: lie.statement, evidence };
+  const versions = lies.find(
+    (l) =>
+      l.kind !== 'evidence' &&
+      l.suspectId === answer.suspectId &&
+      (l.messageId === answer.id || l.basisMessageId === answer.id || (l.messageIds ?? []).includes(answer.id))
+  );
+  return versions ? { claim: versions.statement, basis: versions.basis } : null;
 }
 
 /** Wybiera temat kolejnego pytania. Deterministyczne, działa również dla sprawy BEZ żadnych
@@ -111,23 +151,24 @@ export function pickFollowUpFocus(input: FollowUpInput): FollowUpFocus | null {
   const lower = mine[0];
   if (lower) return { kind: 'cross_witness', ref: lower.id, contradiction: lower };
 
-  // 6. Fallback: dotychczasowa heurystyka ogólnikowości. Zawsze dostępna, nigdy nie jest
-  //    priorytetem — to ona produkowała pytania o adres zamiast o sedno sprawy.
+  // 6. Fallback: heurystyka ogólnikowości. Zawsze dostępna, nigdy nie jest priorytetem —
+  //    sama prowadzi do pytań o adres zamiast o sedno sprawy.
   return { kind: 'vague_detail', ref: `${target.id}-vague` };
 }
 
 /** Odtwarza pełny temat z trackera (`focusKind` + `focusRef`), który wybrała maszyna stanów.
  *
  *  Po co: w fazie doprecyzowania wątek wskazuje maszyna stanów, a pytanie formułuje prokurator.
- *  Gdy prokurator wybierał temat sam od nowa, potrafił podjąć INNY wątek niż wskazany — wtedy
- *  wskazany zostawał otwarty i wracał w kolejnej turze. Zwraca `null`, gdy wątku nie da się
+ *  Prokurator wybierający temat sam od nowa mógłby podjąć INNY wątek niż wskazany — a wtedy
+ *  wskazany zostałby otwarty i wracał w kolejnej turze. Zwraca `null`, gdy wątku nie da się
  *  odtworzyć (np. sprzeczność zniknęła z ponownej analizy) — wołający wybiera wtedy sam. */
 export function resolveFocus(
   kind: FocusKind,
   ref: string,
   caseData: CaseData,
   crossWitness: CrossWitnessContradiction[] = [],
-  messages: Message[] = []
+  messages: Message[] = [],
+  lies: EngineLie[] = sessionFindings().lies
 ): FollowUpFocus | null {
   switch (kind) {
     case 'evasive': {
@@ -142,8 +183,16 @@ export function resolveFocus(
       const contradiction = crossWitness.find((c) => c.id === ref);
       return contradiction ? { kind, ref, contradiction } : null;
     }
+    case 'contradiction': {
+      const answer = messages.find((m) => m.id === ref && m.sender === 'suspect');
+      const found = answer ? contradictionInAnswer(messages, caseData, answer, lies) : null;
+      return found ? { kind, ref, ...found } : null;
+    }
+    case 'admission_gap': {
+      const admission = sessionFindings().admissions.find((a) => a.messageId === ref);
+      return admission ? { kind, ref, quote: admission.quote } : { kind, ref };
+    }
     case 'motive':
-    case 'admission_gap':
     case 'vague_detail':
       return { kind, ref };
     default:
@@ -161,7 +210,7 @@ export function focusInstruction(focus: FollowUpFocus, caseData: CaseData, targe
       const other = c.statementA.suspectId === target.id ? c.statementB : c.statementA;
       const otherName = caseData.suspects.find((s) => s.id === other.suspectId)?.fullName ?? other.suspectId;
       return `═══ NIEWYJAŚNIONA ROZBIEŻNOŚĆ ═══
-Temat: ${c.topic}${c.subject ? ` (dotyczy: ${c.subject})` : ''}.
+Sporna kwestia: ${contradictionLabel(c, caseData)}.
 Inny świadek, ${otherName}, zeznał: "${other.text}".
 Ten świadek twierdzi co innego. Zadaj JEDNO pytanie, które każe mu odnieść się WPROST do tej
 rozbieżności — cytuj, co powiedział tamten świadek. NIE sugeruj, kto kłamie.`;
@@ -191,7 +240,29 @@ Na pytanie: "${focus.question}"
 Ta odpowiedź nie zawiera żadnego konkretu — nazwiska, godziny, miejsca, kwoty ani treści rozmowy.
 Zadaj JEDNO pytanie, które wprost żąda tego konkretu (z kim dokładnie, o której godzinie, jakimi słowami,
 jaką kwotę). Uprzejmie, ale stanowczo. NIE sugeruj, że świadek kłamie — pytaj o fakty.`;
+    case 'contradiction': {
+      const e = focus.evidence;
+      if (!e) {
+        return `═══ DWIE WERSJE TEJ SAMEJ OSOBY ═══
+Świadek powiedział: "${focus.claim}"
+W innej odpowiedzi powiedział: "${focus.basis ?? ''}"
+Te wersje się wykluczają. Zadaj JEDNO pytanie, które każe świadkowi wyjaśnić WPROST, która wersja jest
+prawdziwa i skąd rozbieżność — zacytuj obie jego wypowiedzi. NIE zarzucaj kłamstwa i NIE sugeruj odpowiedzi.`;
+      }
+      return `═══ SPRZECZNOŚĆ W OSTATNIEJ ODPOWIEDZI ═══
+Świadek powiedział przed chwilą: "${focus.claim}"
+Okazany dowód: "${e.label}"${e.time ? ` (godz. ${e.time})` : ''} — ${e.description}
+Tych dwóch rzeczy nie da się pogodzić. Zadaj JEDNO pytanie, które każe świadkowi wyjaśnić WPROST
+tę rozbieżność: zacytuj jego własne słowa i treść dowodu, poproś o wyjaśnienie. NIE zarzucaj
+kłamstwa i NIE sugeruj odpowiedzi — pytaj o to, jak świadek to wyjaśnia.`;
+    }
     case 'admission_gap':
+      if (focus.quote) {
+        return `═══ PRZYZNANIE W OSTATNIEJ ODPOWIEDZI ═══
+Świadek powiedział przed chwilą: "${focus.quote}"
+Zadaj JEDNO pytanie o PRZEBIEG: kiedy dokładnie i jak do tego doszło, co działo się bezpośrednio przedtem
+i potem. Zacytuj jego słowa. Nie sugeruj odpowiedzi i nie dopisuj niczego, czego nie powiedział.`;
+      }
       return `═══ PRZYZNANIE NIEPEŁNE ═══
 Ten świadek przyznał się już do elementu pobocznego (np. zabranie rzeczy, upozorowanie włamania,
 zacieranie śladów), ale NIE opisał samego zdarzenia.

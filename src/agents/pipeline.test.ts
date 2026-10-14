@@ -1,3 +1,4 @@
+import { EMPTY_FINDINGS, type EngineAdmission, type EngineLie, type Findings } from '../lib/findings';
 import { describe, expect, it } from 'vitest';
 import type { CaseData, CharacterBrief, CrossWitnessContradiction, Message, SuspectId } from '../types';
 import {
@@ -5,7 +6,10 @@ import {
   alreadyConfrontedEvidence,
   countAnswersFrom,
   countProsecutorQuestionsTo,
-  isLawfulRefusal,
+  ensureEvidencePresented,
+  evidenceAboutTarget,
+  freshCrack,
+  needsAdmonition,
   effectiveConfrontationSequence,
   lastProsecutorTargetId,
   openThreads,
@@ -108,6 +112,59 @@ describe('pickProsecutorAction — sekwencja faz', () => {
   });
 });
 
+function suspectMsg(suspectId: SuspectId, text: string, id?: string): Message {
+  msgCounter++;
+  return { id: id ?? `s${msgCounter}`, sender: 'suspect', text, timestamp: new Date(), suspectId };
+}
+
+/** Sprawa z dowodem, którego treść da się porównać z odpowiedzią, i ze związkiem S1–S2
+ *  (bez niego rotacja nie ma do kogo przejść). */
+function rotationCase(): CaseData {
+  return baseCaseData({
+    suspects: [suspect('S1'), suspect('S2'), suspect('S3')],
+    keyEvidence: [
+      { id: 'ev-1', label: 'Dowód 1', type: 'evidence', description: '', suspectIds: ['S1'] },
+      { id: 'ev-2', label: 'Nagranie z kamery przy wejściu', type: 'evidence', description: 'Wejście do biura o 21:35.', suspectIds: ['S1'] },
+      { id: 'ev-3', label: 'Wspólne spotkanie', type: 'evidence', description: '', suspectIds: ['S1', 'S2'] },
+    ],
+    verificationQuestions: [],
+  });
+}
+
+/** Ustalenie silnika: odpowiedź `messageId` osoby S1 przeczy nagraniu `ev-2`. */
+function freshLie(messageId: string): EngineLie {
+  return {
+    suspectId: 'S1',
+    claimId: `t:${messageId}#0`,
+    messageId,
+    statement: 'Nie wchodziłem do biura po 21:00',
+    evidenceId: 'ev-2',
+    basis: 'Wejście do biura o 21:35.',
+    basisFactId: 'ev:ev-2#0',
+    relevance: 'charge',
+    kind: 'evidence',
+  };
+}
+
+function withLies(...lies: EngineLie[]): Findings {
+  return { ...EMPTY_FINDINGS, lies };
+}
+
+function withAdmission(messageId: string, quote: string): Findings {
+  const admission: EngineAdmission = { suspectId: 'S1', quote, scope: 'element', label: 'zabranie portfela', factId: `t:${messageId}#0`, messageId };
+  return { ...EMPTY_FINDINGS, admissions: [admission] };
+}
+
+/** Dwie konfrontacje z rzędu u S1; ostatnia odpowiedź to `lastAnswer`. */
+function confrontedTwice(lastAnswer: string): Message[] {
+  const messages = phase123Messages(['S1', 'S2', 'S3']);
+  messages.push(prosecutorMsg('S1', { citedEvidenceId: 'ev-1' }));
+  messages.push(suspectMsg('S1', 'Nie mam nic do dodania.'));
+  messages.push(prosecutorMsg('S1', { citedEvidenceId: 'ev-2' }));
+  messages.push(suspectMsg('S1', lastAnswer, 'ans-2'));
+  return messages;
+}
+
 describe('pickProsecutorAction — konfrontacja i przeplatanie weryfikacją', () => {
   it('konfrontuje po kolei kolejne dowody nieskonfrontowanego świadka', () => {
     const caseData = baseCaseData({
@@ -151,6 +208,80 @@ describe('pickProsecutorAction — konfrontacja i przeplatanie weryfikacją', ()
     expect(action.verificationIdx).toBe(1000);
   });
 
+  it('rotacja ustępuje treści: świeża sprzeczność daje tej samej osobie jedno dodatkowe pytanie', () => {
+    // Rotacja szła wyłącznie po liczniku, więc rozmowa urywała się dokładnie wtedy, gdy odpowiedź
+    // odsłoniła kłamstwo. Trigger zostaje deterministyczny — zmienia się to, CO go uruchamia:
+    // ustalenie silnika faktów dla tej odpowiedzi.
+    const caseData = rotationCase();
+    const messages = confrontedTwice('Nie wchodziłem do biura po 21:00, żadnego wejścia nie było.');
+    const action = pickProsecutorAction(messages, caseData, [], [], withLies(freshLie('ans-2')));
+    expect(action.targetSuspectId).toBe('S1');
+    expect(action.focusKind).toBe('contradiction');
+    expect(action.citedEvidenceId).toBe('ev-2');
+  });
+
+  it('zmiana własnej wersji (bez dowodu) też jest pęknięciem — pytanie o rozbieżność do tej samej osoby', () => {
+    const caseData = rotationCase();
+    const messages = confrontedTwice('Właściwie wyszedłem dopiero o 22:00.');
+    const internal: EngineLie = {
+      ...freshLie('ans-2'),
+      kind: 'internal',
+      evidenceId: '',
+      statement: 'wyszedłem o 21:00',
+      basis: 'wyszedłem dopiero o 22:00',
+      basisMessageId: 'ans-2',
+      messageId: 'earlier',
+    };
+    const action = pickProsecutorAction(messages, caseData, [], [], withLies(internal));
+    expect(action.targetSuspectId).toBe('S1');
+    expect(action.focusKind).toBe('contradiction');
+    expect(action.citedEvidenceId).toBeUndefined();
+    expect(action.questionText).toContain('wyszedłem dopiero o 22:00');
+  });
+
+  it('przyznanie w ostatniej odpowiedzi → pytanie o przebieg do tej samej osoby, zamiast rotacji', () => {
+    // Po przyznaniu się do zabrania rzeczy prokurator przechodził do następnej osoby, bo licznik
+    // pytań kazał rotować. Decyduje stan rozmowy: przyznanie wymaga dopytania o przebieg.
+    const caseData = rotationCase();
+    const messages = confrontedTwice('Tak, zabrałem ten portfel.');
+    const action = pickProsecutorAction(messages, caseData, [], [], withAdmission('ans-2', 'zabrałem ten portfel'));
+    expect(action.targetSuspectId).toBe('S1');
+    expect(action.focusKind).toBe('admission_gap');
+    expect(action.focusRef).toBe('ans-2');
+    expect(action.questionText).toContain('zabrałem ten portfel');
+  });
+
+  it('pęknięcie nie dociska dwa razy tej samej odpowiedzi', () => {
+    const messages = confrontedTwice('Nie wchodziłem do biura po 21:00.');
+    messages.push(prosecutorMsg('S1', { focusKind: 'contradiction', focusRef: 'ans-2' }));
+    messages.push(suspectMsg('S1', 'Nie pamiętam.', 'ans-3'));
+    expect(freshCrack(messages, rotationCase(), withLies(freshLie('ans-2')))).toBeNull();
+  });
+
+  it('pęknięcie wymaga odpowiedzi osoby jako ostatniej wiadomości', () => {
+    const messages = confrontedTwice('Nie wchodziłem do biura po 21:00.');
+    messages.push(prosecutorMsg('S2'));
+    expect(freshCrack(messages, rotationCase(), withLies(freshLie('ans-2')))).toBeNull();
+  });
+
+  it('bez sprzeczności w ostatniej odpowiedzi rotacja działa jak dotąd', () => {
+    const caseData = rotationCase();
+    const messages = confrontedTwice('Byłem wtedy w domu i nikogo nie widziałem.');
+    const action = pickProsecutorAction(messages, caseData);
+    expect(action.targetSuspectId).toBe('S2');
+    expect(action.dynamicVerification).toBe(true);
+  });
+
+  it('dociśnięcie jest DOKŁADNIE jedno — druga sprzeczna odpowiedź z rzędu już rotuje', () => {
+    const caseData = rotationCase();
+    const denial = 'Nie wchodziłem do biura po 21:00, żadnego wejścia nie było.';
+    const messages = confrontedTwice(denial);
+    messages.push(prosecutorMsg('S1', { citedEvidenceId: 'ev-2', focusKind: 'contradiction', focusRef: 'ans-2' }));
+    messages.push(suspectMsg('S1', denial, 'ans-3'));
+    const action = pickProsecutorAction(messages, caseData, [], [], withLies(freshLie('ans-2'), freshLie('ans-3')));
+    expect(action.targetSuspectId).not.toBe('S1');
+  });
+
   it('NIE wstawia weryfikacji u osoby, której nic nie łączy z przesłuchiwanym — zbieżność godzin to nie związek', () => {
     const caseData = baseCaseData({
       suspects: [suspect('S1'), suspect('S2'), suspect('S3')],
@@ -187,7 +318,6 @@ describe('pickProsecutorAction — konfrontacja i przeplatanie weryfikacją', ()
   });
 
   it('dowód z adresatem spoza sprawy nie przepada — dostaje adresata zastępczego', () => {
-    // Wcześniej faza 4 po cichu spadała niżej i taki dowód nie był okazany NIKOMU.
     const caseData = baseCaseData({
       keyEvidence: [
         {
@@ -221,8 +351,8 @@ describe('effectiveConfrontationSequence', () => {
   });
 
   it('dowód pominięty w skrypcie trafia na koniec kolejki — skrypt ustala kolejność, nie zakres', () => {
-    // Bez tego dowód, którego autor nie wpisał do sekwencji, nie miał JAK zostać okazany: wypadał
-    // z konfrontacji i zostawał najwyżej wątkiem, z twardym limitem doprecyzowań na osobę.
+    // Bez tego dowód, którego autor nie wpisał do sekwencji, nie miałby JAK zostać okazany: wypadłby
+    // z konfrontacji i został najwyżej wątkiem, z twardym limitem doprecyzowań na osobę.
     const caseData = baseCaseData({
       keyEvidence: [ev('ev-w-skrypcie'), ev('ev-pominiety')],
       confrontationSequence: ['ev-w-skrypcie'],
@@ -262,8 +392,8 @@ describe('effectiveConfrontationSequence', () => {
   });
 
   it('NIE gubi dowodów, których nazwa zawiera słowo "ofiara" — to był błąd kasujący materiał', () => {
-    // Dawny filtr `label.includes('ofiar')` wycinał te dowody w każdej sprawie, a ponieważ
-    // konfrontacja jest jedyną drogą dowodu do grafu i raportu — znikały bez śladu.
+    // Filtr po nazwie (`label.includes('ofiar')`) wyciąłby te dowody w każdej sprawie, a ponieważ
+    // konfrontacja jest jedyną drogą dowodu do grafu i raportu — zniknęłyby bez śladu.
     const caseData = baseCaseData({
       keyEvidence: [
         { id: 'ev-1', label: 'Telefon ofiary', type: 'evidence', description: '', suspectIds: ['S1'] },
@@ -351,7 +481,7 @@ describe('openThreads i faza doprecyzowania', () => {
   });
 
   it('zgłasza niepodniesioną sprzeczność krzyżową, choćby żaden dowód nie dotyczył tej osoby', () => {
-    // To znosi dawny sztywny limit: osoba bez własnego dowodu miała na zawsze 3 pytania.
+    // Osoba bez własnego dowodu nie kończy na 3 pytaniach — rozbieżność z innym świadkiem otwiera wątek.
     const threads = openThreads([], baseCaseData(), [conflict('x1')]);
     expect(threads).toEqual([{ suspectId: 'S1', kind: 'cross_witness', ref: 'x1' }]);
   });
@@ -374,16 +504,22 @@ describe('openThreads i faza doprecyzowania', () => {
     expect(pickProsecutorAction(messages, baseCaseData(), []).phase).toBe('werdykt');
   });
 
-  it('limit doprecyzowań liczy się NA OSOBĘ — gdy obie strony rozbieżności go wyczerpały, idzie werdykt', () => {
+  it('rozbieżność między świadkami jest podjęta przed werdyktem NAWET gdy obie strony wyczerpały limit doprecyzowań', () => {
+    // Zestawienie dwóch osób w tym samym miejscu i czasie to kluczowy mechanizm sprawy — w krótkim
+    // przesłuchaniu nie może przepaść przez limit pytań na osobę. Każda rozbieżność pada raz.
     const caseData = baseCaseData();
     const messages = phase123Messages(['S1', 'S2']);
     for (const id of ['S1', 'S2'] as SuspectId[]) {
       for (let i = 0; i < MAX_FOLLOW_UPS_PER_SUSPECT; i++) {
         messages.push(
-          prosecutorMsg(id, { phase: 'doprecyzowanie', focusKind: 'cross_witness', focusRef: `used-${id}-${i}` })
+          prosecutorMsg(id, { phase: 'doprecyzowanie', focusKind: 'evasive', focusRef: `used-${id}-${i}` })
         );
       }
     }
+    const action = pickProsecutorAction(messages, caseData, [conflict('x-new')]);
+    expect(action.phase).toBe('doprecyzowanie');
+    expect(action.focusKind).toBe('cross_witness');
+    messages.push(prosecutorMsg(action.targetSuspectId, { phase: 'doprecyzowanie', focusKind: 'cross_witness', focusRef: 'x-new' }));
     expect(pickProsecutorAction(messages, caseData, [conflict('x-new')]).phase).toBe('werdykt');
   });
 
@@ -399,8 +535,8 @@ describe('openThreads i faza doprecyzowania', () => {
   });
 
   it('pytania szczegółowe i konfrontacje z oznaczonym wątkiem NIE zużywają limitu doprecyzowań', () => {
-    // Dokładnie ten błąd blokował fazę: licznik brał każde pytanie z focusKind, a takie
-    // oznaczenie mają już pytania szczegółowe — limit był wyczerpany, zanim faza ruszyła.
+    // Licznik nie może brać każdego pytania z focusKind — takie oznaczenie mają też pytania
+    // szczegółowe, więc limit byłby wyczerpany, zanim faza ruszy.
     const caseData = baseCaseData();
     const messages = phase123Messages(['S1', 'S2']).map((m) => ({
       ...m,
@@ -418,7 +554,7 @@ describe('openThreads i faza doprecyzowania', () => {
     });
     const messages = phase123Messages(['S1', 'S2']);
     messages.push(prosecutorMsg('S1', { citedEvidenceId: 'ev-1' }));
-    // Także S1, choć dotyczy go dowód — wcześniej właśnie taka osoba nigdy nie dostawała pytania o motyw.
+    // Także S1, choć dotyczy go dowód — osoba z dowodem też musi dostać pytanie o motyw.
     expect(openThreads(messages, caseData).filter((t) => t.kind === 'motive').map((t) => t.suspectId)).toEqual([
       'S1',
       'S2',
@@ -449,9 +585,7 @@ describe('openThreads i faza doprecyzowania', () => {
     });
 
   it('dowód pominięty w skrypcie trafia do KONFRONTACJI, a nie dopiero do doprecyzowania', () => {
-    // Reguła zmieniona świadomie: skryptowa sekwencja ustala kolejność, nie zakres. Wcześniej ev-2
-    // wypadał z konfrontacji i bywał nieokazany do końca sprawy — w doprecyzowaniu mógł go uciąć
-    // limit dwóch pytań na osobę, a wtedy obciążający dowód nie padał ani razu.
+    // Skryptowa sekwencja ustala kolejność, nie zakres — pominięty w niej dowód i tak trafia do konfrontacji.
     const messages = phase123Messages(['S1', 'S2']);
     messages.push(prosecutorMsg('S1', { citedEvidenceId: 'ev-1' }));
     const action = pickProsecutorAction(messages, skippedInScript());
@@ -598,8 +732,8 @@ describe('countProsecutorQuestionsTo', () => {
   });
 
   it('komunikat zamykający przesłuchanie NIE jest pytaniem', () => {
-    // Był zapisywany jak zwykła wiadomość prokuratora do ostatnio przesłuchiwanej osoby, więc jej
-    // karta w każdej sprawie pokazywała o jedno pytanie więcej niż odpowiedzi („6 pytań, 5 odpowiedzi").
+    // Zapisany jak zwykła wiadomość do ostatnio przesłuchiwanej osoby dawałby jej karcie o jedno
+    // pytanie więcej niż odpowiedzi („6 pytań, 5 odpowiedzi").
     const messages = [prosecutorMsg('S1'), prosecutorMsg('S1', { phase: 'werdykt' })];
     expect(countProsecutorQuestionsTo(messages, 'S1')).toBe(1);
   });
@@ -615,7 +749,7 @@ describe('countAnswersFrom — wypowiedź, za którą padło napomnienie, nie je
   });
 
   it('pytanie → obelga → napomnienie → odpowiedź daje jedno pytanie i jedną odpowiedź', () => {
-    // Karta Ewy pokazywała „6 pytań, 7 odpowiedzi" — obelga i odpowiedź powtórzona liczyły się obie.
+    // Obelga i odpowiedź powtórzona po napomnieniu to jedna odpowiedź — inaczej „6 pytań, 7 odpowiedzi".
     const messages = [
       prosecutorMsg('S1'),
       answer('S1', 'Odczep się.'),
@@ -632,14 +766,16 @@ describe('countAnswersFrom — wypowiedź, za którą padło napomnienie, nie je
   });
 });
 
-describe('isLawfulRefusal — odmowa wyjaśnień nie jest napominana', () => {
-  it('rozpoznaje odmowę składania wyjaśnień', () => {
-    expect(isLawfulRefusal('Odmawiam składania wyjaśnień.')).toBe(true);
-    expect(isLawfulRefusal('Korzystam z prawa do odmowy odpowiedzi.')).toBe(true);
+describe('needsAdmonition — odmowa wyjaśnień nie jest napominana', () => {
+  it('napomnienie tylko za obrazę, bełkot i odpowiedź nie na temat', () => {
+    expect(needsAdmonition('insult')).toBe(true);
+    expect(needsAdmonition('gibberish')).toBe(true);
+    expect(needsAdmonition('irrelevant')).toBe(true);
   });
 
-  it('zwykła odpowiedź wymijająca nie jest odmową', () => {
-    expect(isLawfulRefusal('Nie pamiętam, co wtedy robiłem.')).toBe(false);
+  it('odmowa składania wyjaśnień (w dowolnym sformułowaniu — rozpoznaje ją klasyfikator) i rzeczowa odpowiedź — bez napomnienia', () => {
+    expect(needsAdmonition('refusal')).toBe(false);
+    expect(needsAdmonition('serious')).toBe(false);
   });
 });
 
@@ -654,5 +790,83 @@ describe('alreadyConfrontedEvidence', () => {
     expect(used.has('ev-1')).toBe(true);
     expect(used.has('ev-2')).toBe(false);
     expect(used.has('ev-3')).toBe(true);
+  });
+});
+
+describe('ensureEvidencePresented — pytanie z przypisanym dowodem zawsze go okazuje', () => {
+  const evidence = { id: 'ev-1', label: 'Nagranie z kamery', type: 'evidence', description: '', suspectIds: [], time: '21:35' } as CaseData['keyEvidence'][number];
+
+  it('dopisuje nazwę i godzinę dowodu, gdy pytanie go nie wymienia', () => {
+    // Licznik „przedstawionych dowodów" liczy przypisanie dowodu do pytania, a pytanie modelu
+    // potrafi go nie wymienić — okazanie musi być w treści pytania.
+    const out = ensureEvidencePresented('Panie Testowy, gdzie Pan był wieczorem?', evidence);
+    expect(out).toContain('„Nagranie z kamery"');
+    expect(out).toContain('21:35');
+  });
+
+  it('nie dubluje dowodu już nazwanego w pytaniu (bez względu na wielkość liter i interpunkcję)', () => {
+    const q = 'Panie Testowy, NAGRANIE Z KAMERY pokazuje Pana wejście. Proszę to wyjaśnić.';
+    expect(ensureEvidencePresented(q, evidence)).toBe(q);
+  });
+
+  it('bez dowodu pytanie zostaje bez zmian', () => {
+    expect(ensureEvidencePresented('Pytanie?', undefined)).toBe('Pytanie?');
+  });
+
+  it('pytanie o coś innego nie dostaje doklejonej nazwy dowodu — okazanie idzie szablonem z opisem dotyczącym osoby', () => {
+    const data = baseCaseData({ suspects: [suspect('S1'), suspect('S2')] });
+    const [s1] = data.suspects;
+    const fibres = {
+      id: 'ev-2',
+      label: 'Ekspertyza włókien spod paznokci',
+      type: 'evidence',
+      description: `Włókna są zgodne z bluzą zabezpieczoną u ${s1.fullName}. Mankiet bluzy jest naderwany.`,
+      suspectIds: [],
+    } as unknown as CaseData['keyEvidence'][number];
+    const out = ensureEvidencePresented(`Panie ${s1.fullName.split(' ')[1]}, czy ktoś jeszcze mógł Pana widzieć przy bramie?`, fibres, s1, data);
+    expect(out).not.toContain('czy ktoś jeszcze mógł');
+    expect(out).toContain('w aktach sprawy znajduje się dowód: Ekspertyza włókien spod paznokci.');
+    expect(out).toContain('Mankiet bluzy jest naderwany.');
+    expect(out).toMatch(/Proszę się do tego odnieść\.$/);
+  });
+
+  it('pytanie, które mówi o dowodzie innymi słowami jego nazwy, zostaje', () => {
+    const data = baseCaseData({ suspects: [suspect('S1')] });
+    const fibres = { id: 'ev-2', label: 'Ekspertyza włókien spod paznokci', type: 'evidence', description: '', suspectIds: [] } as unknown as CaseData['keyEvidence'][number];
+    const q = 'Panie Testowy, ekspertyza wykazała zgodność włókien z Pana bluzą. Jak Pan to wyjaśni?';
+    expect(ensureEvidencePresented(q, fibres, data.suspects[0], data)).toBe(q);
+  });
+});
+
+describe('freshCrack — ta sama sprzeczność nie wraca', () => {
+  it('po wyjaśnieniu prokurator nie zadaje drugi raz pytania o tę samą parę cytatów', () => {
+    const internal: EngineLie = {
+      ...freshLie('ans-2'),
+      kind: 'inconsistency',
+      evidenceId: '',
+      statement: 'wyszłam około 20:10',
+      basis: 'Wyszłam bramą',
+      basisMessageId: 'ans-2',
+      messageId: 'earlier',
+    };
+    const first = freshCrack(confrontedTwice('Wyszłam bramą około 22:10.'), rotationCase(), withLies(internal));
+    expect(first?.questionText).toContain('zeznaniach');
+    const messages = confrontedTwice('Wyszłam bramą około 22:10.');
+    messages.push(prosecutorMsg('S1', { focusKind: 'contradiction', focusRef: 'ans-2', text: first!.questionText }));
+    messages.push(suspectMsg('S1', 'To były dwa różne wyjścia: o 20:10 i o 22:10.', 'ans-3'));
+    const again = freshCrack(messages, rotationCase(), withLies({ ...internal, messageIds: ['earlier', 'ans-2', 'ans-3'] }));
+    expect(again).toBeNull();
+  });
+});
+
+describe('evidenceAboutTarget — okazuje się tylko to, co dotyczy przesłuchiwanego', () => {
+  it('zdania wyłącznie o innych przesłuchiwanych nie trafiają do pytania', () => {
+    const data = baseCaseData({ suspects: [suspect('S1'), suspect('S2')] });
+    const [s1, s2] = data.suspects;
+    const description = `O 17:05 połączenie wychodzące do ${s1.fullName}. O 21:51 SMS wychodzący do ${s2.fullName}. Do 22:14 telefon loguje się na miejscu.`;
+    const shown = evidenceAboutTarget(description, 'S1', data);
+    expect(shown).toContain(s1.fullName);
+    expect(shown).not.toContain(s2.fullName);
+    expect(shown).toContain('Do 22:14 telefon loguje się');
   });
 });

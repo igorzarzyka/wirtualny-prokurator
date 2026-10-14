@@ -2,12 +2,11 @@ import { CaseData, CharacterBrief } from '../types';
 
 /** Kontekst sprawy podawany modelom w promptach.
  *
- *  Powód istnienia: `caseData.synopsis`, `CharacterBrief.publicProfile` i
- *  `caseData.historicalTimeline` były wypełniane przez autora w formularzu, ale NIE CZYTAŁ ICH
- *  ŻADEN prompt — prokurator znał wyłącznie imię i rolę świadka. Dlatego nigdy nie pytał o
- *  relację z ofiarą ani o interes w sprawie: po prostu nie wiedział, że jakakolwiek relacja
- *  istnieje. Wpięcie tych pól nie łamie zasady „autor nie deklaruje sprawcy" — to są jawne
- *  fakty sprawy, znane przed przesłuchaniem, a nie odpowiedź na pytanie kto zabił. */
+ *  `caseData.synopsis`, `CharacterBrief.publicProfile` i `caseData.historicalTimeline` wypełnia
+ *  autor w formularzu. Bez nich prokurator znałby wyłącznie imię i rolę świadka i nie miałby jak
+ *  zapytać o relację z ofiarą ani o interes w sprawie. Wpięcie tych pól nie łamie zasady „autor nie
+ *  deklaruje sprawcy" — to są jawne fakty sprawy, znane przed przesłuchaniem, a nie odpowiedź na
+ *  pytanie kto zabił. */
 
 const SYNOPSIS_LIMIT = 900;
 const PROFILE_LIMIT = 400;

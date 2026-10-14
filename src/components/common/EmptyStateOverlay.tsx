@@ -7,8 +7,7 @@ interface EmptyStateOverlayProps {
   variant?: 'subtle' | 'pill';
 }
 
-/** Wspólny, spójny wygląd "brak jeszcze danych" dla grafu/mapy/osi czasu — wcześniej każdy
- *  z tych trzech widoków miał osobno sformułowany (albo brakujący) pusty stan. */
+/** Wspólny, spójny wygląd "brak jeszcze danych" dla grafu, mapy i osi czasu. */
 export function EmptyStateOverlay({ children, variant = 'subtle' }: EmptyStateOverlayProps) {
   return (
     <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-[900]">

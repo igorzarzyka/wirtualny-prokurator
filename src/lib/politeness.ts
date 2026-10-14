@@ -1,8 +1,8 @@
 /** Kontrola rejestru grzecznościowego pytań Prokuratora (czysta logika, bez Reacta/DOM).
- *  Wydzielona, bo pierwotny warunek `/\b(Pan|Pani|Panie|Państwo)\b/i` mylił się w OBIE strony:
- *  odrzucał poprawne formy zależne (Pana, Panu, Panią, Panem) — co generowało zbędne retry
- *  generacji — i jednocześnie w ogóle nie widział zwracania się per "ty", więc "Panie Kowalski,
- *  proszę wyjaśnić Twoją obecność" przechodziło walidację tylko dlatego, że gdzieś padło "Panie". */
+ *  Prosty warunek `/\b(Pan|Pani|Panie|Państwo)\b/i` myliłby się w OBIE strony: odrzucałby poprawne
+ *  formy zależne (Pana, Panu, Panią, Panem) — co generuje zbędne retry generacji — i jednocześnie
+ *  w ogóle nie widziałby zwracania się per "ty", więc "Panie Kowalski, proszę wyjaśnić Twoją
+ *  obecność" przeszłoby walidację tylko dlatego, że gdzieś padło "Panie". */
 
 export interface RegisterCheck {
   ok: boolean;
@@ -49,6 +49,60 @@ const IMPERATIVE_RE = new RegExp(
   'gi'
 );
 
+/** Kandydaci na tryb rozkazujący 2. os. l.poj. — wyraz na początku zdania albo członu (po przecinku,
+ *  dwukropku, myślniku), po którym stoi „się", „sobie", „mi" albo „nam" („odnieś się", „zastanów się",
+ *  „przypomnij sobie", „opisz mi"). Kształt, nie lista czasowników: zakończenie typowe dla rozkaźnika
+ *  (-aj/-ij/-yj/-uj/-ój, -ś/-ź/-ż, -dź/-dz/-cz/-rz/-sz, -ń, -ów, -ób, -up), bez słów funkcyjnych (zamknięta
+ *  klasa: zaimki i przysłówki — „już się", „coś mi", „dzisiaj się"). Bezokolicznik („proszę odnieść się"),
+ *  czas przeszły i 3. osoba mają inne zakończenia. To tylko KANDYDAT: ten sam kształt mają rzeczowniki
+ *  („klucz się znalazł"), więc rozstrzyga drugie odczytanie (`QuestionCheck`) — chyba że rozkaźnik jest
+ *  pewny (`certainImperatives`). Początek członu: początek tekstu albo znak interpunkcyjny, a po nim
+ *  ewentualnie spójnik („…, i powiedz"). */
+const CLAUSE_START = '(?:(?:^|[.!?;:,—–-])\\s*(?:(?:i|a|oraz|ale)\\s+)?|\\s(?:i|oraz)\\s+)';
+const IMPERATIVE_SHAPE = new RegExp(`${CLAUSE_START}([${LETTER}]{3,})\\s+(?:się|sobie|mi|nam)(?![${LETTER}])`, 'gi');
+/** Rozkaźnik przed zdaniem pytającym zależnym: „powiedz, co…", „wyjaśnij, dlaczego…", „opisz, jak…". */
+const IMPERATIVE_CLAUSE = new RegExp(
+  `${CLAUSE_START}([${LETTER}]{3,}),\\s+(?:co|czy|jak|dlaczego|kiedy|gdzie|kto|ile|o\\s+czym|z\\s+kim)(?![${LETTER}])`,
+  'gi'
+);
+/** Zwrot grzecznościowy na początku pytania („Panie Kowalski, ", „Pani Nowak, "). */
+const VOCATIVE = /^\s*(?:Panie|Pani|Panowie|Państwo)(?:\s+[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż-]+){1,2}\s*,\s*/;
+const IMPERATIVE_ENDING = /(?:aj|ij|yj|uj|ój|ś|ź|ż|dź|dz|cz|rz|sz|ń|ów|ób|up)$/;
+const FUNCTION_WORDS = new Set([
+  'już', 'też', 'aż', 'tuż', 'przecież', 'gdyż', 'chociaż', 'również', 'zaś', 'lecz',
+  'coś', 'ktoś', 'gdzieś', 'kiedyś', 'dziś', 'czegoś', 'jakiś', 'czyjś', 'komuś', 'czymś', 'kimś',
+  'dzisiaj', 'wczoraj', 'tutaj', 'mój', 'swój', 'twój', 'czyj',
+]);
+
+function imperativeHits(text: string): Array<{ hit: string; word: string; index: number }> {
+  const out: Array<{ hit: string; word: string; index: number }> = [];
+  for (const re of [IMPERATIVE_SHAPE, IMPERATIVE_CLAUSE]) {
+    for (const m of (text ?? '').matchAll(re)) {
+      const word = m[1].toLowerCase();
+      if (FUNCTION_WORDS.has(word) || !IMPERATIVE_ENDING.test(word)) continue;
+      out.push({ hit: m[0].replace(/^[.!?;:,—–-]\s*/, '').trim(), word, index: (m.index ?? 0) + m[0].toLowerCase().indexOf(word) });
+    }
+  }
+  return out.sort((a, b) => a.index - b.index);
+}
+
+export function imperativeCandidates(text: string): string[] {
+  return dedupeHits(imperativeHits(text).map((h) => h.hit));
+}
+
+/** Rozkaźnik PEWNY — bez drugiego odczytania: stoi tuż po zwrocie grzecznościowym („Panie Kowalski, odnieś się
+ *  do…") albo w pytaniu są dwa kształty rozkaźnika („odnieś się … i powiedz, co…"). Rzeczownik o tym samym
+ *  kształcie zaraz po zwrocie, a tym bardziej dwa w jednym pytaniu, zdarzają się zbyt rzadko, by o tym
+ *  rozstrzygał lżejszy model — który w praktyce przepuszczał formę na „ty". */
+export function certainImperatives(text: string): string[] {
+  const hits = imperativeHits(text);
+  if (hits.length === 0) return [];
+  const vocative = VOCATIVE.exec(text ?? '');
+  const afterVocative = vocative ? hits.filter((h) => h.index === vocative[0].length) : [];
+  if (afterVocative.length > 0 || new Set(hits.map((h) => h.word)).size >= 2) return dedupeHits(hits.map((h) => h.hit));
+  return [];
+}
+
 /** `matchAll` zamiast pętli po `exec` — działa na wewnętrznej kopii wyrażenia, więc nie zostawia
  *  `lastIndex` w module-level regexie (to samo źródło błędów co przy `test()` z flagą `g`). */
 function collectHits(text: string, re: RegExp): string[] {
@@ -78,7 +132,7 @@ function dedupeHits(words: string[]): string[] {
  *  samo pominięcie zwrotu — i wymaga innej podpowiedzi przy ponownej generacji. */
 export function checkFormalRegister(text: string): RegisterCheck {
   const trimmed = (text || '').trim();
-  const hits = dedupeHits([...collectHits(trimmed, INFORMAL_RE), ...collectHits(trimmed, IMPERATIVE_RE)]);
+  const hits = dedupeHits([...collectHits(trimmed, INFORMAL_RE), ...collectHits(trimmed, IMPERATIVE_RE), ...certainImperatives(trimmed)]);
   if (hits.length > 0) return { ok: false, reason: 'informal', hits };
   if (!FORMAL_RE.test(trimmed)) return { ok: false, reason: 'no_formal_address' };
   return { ok: true };

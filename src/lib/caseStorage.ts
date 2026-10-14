@@ -1,13 +1,12 @@
 /** Odczyt i zapis biblioteki spraw użytkownika w pamięci przeglądarki. Cienka warstwa nad
  *  localStorage — całą naprawę danych robi `caseMigrations`, tutaj jest wyłącznie obsługa
- *  awarii I/O. Powstała, bo poprzednia wersja (w App.tsx) miała trzy ciche tryby utraty pracy:
+ *  awarii I/O, bez cichych trybów utraty pracy:
  *
- *  1. `catch { return [] }` wokół CAŁEGO odczytu: jeden uszkodzony wpis (albo obcięty JSON)
- *     kasował użytkownikowi całą listę spraw, a aplikacja wyglądała, jakby nigdy nic nie było
- *     zapisane. Tutaj uszkodzony wpis wypada sam, a niedająca się sparsować całość jest
- *     najpierw KOPIOWANA do klucza zapasowego — dopiero potem zwracamy pustą listę.
- *  2. `console.warn` przy przepełnionym quota: zapis się nie udawał, a interfejs meldował
- *     sukces. Tutaj niepowodzenie wraca do wołającego jako wynik, nie ląduje w konsoli.
+ *  1. Uszkodzony wpis (albo obcięty JSON) wypada sam, a niedająca się sparsować całość jest
+ *     najpierw KOPIOWANA do klucza zapasowego — dopiero potem zwracamy pustą listę. Jeden zły
+ *     wpis nie może skasować użytkownikowi całej listy spraw.
+ *  2. Niepowodzenie zapisu (przepełnione quota) wraca do wołającego jako wynik, zamiast trafić
+ *     tylko do konsoli, gdy interfejs melduje sukces.
  *  3. Sam dostęp do `localStorage` potrafi RZUCIĆ (tryb prywatny, zablokowane pliki cookie,
  *     iframe z ograniczeniami) — i to już przy odczycie właściwości, nie przy wywołaniu
  *     metody. Dlatego każde dotknięcie pamięci jest w osobnym try/catch.
@@ -114,7 +113,7 @@ export function loadCustomCases(): LoadResult {
   let dropped = 0;
   for (const entry of parsed) {
     // try/catch wokół KAŻDEGO wpisu osobno: nieoczekiwany kształt jednej sprawy nie może
-    // zabrać ze sobą pozostałych — to była przyczyna znikania całej biblioteki.
+    // zabrać ze sobą pozostałych.
     try {
       const migrated = migrateCase(entry);
       if (!migrated) {

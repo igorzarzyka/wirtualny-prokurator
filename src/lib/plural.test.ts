@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { countLabel, plForm, pluralize } from './plural';
 
 // Rzeczywiste trójki używane w UI — testy trzymają dokładny tekst, a nie samą nazwę formy,
-// żeby regresja "1 miejsc" była widoczna wprost w komunikacie asercji.
+// żeby błąd typu "1 miejsc" był widoczny wprost w komunikacie asercji.
 const MIEJSCE = ['miejsce', 'miejsca', 'miejsc'] as const;
 const DOWOD = ['dowód', 'dowody', 'dowodów'] as const;
 
@@ -117,7 +117,7 @@ describe('countLabel', () => {
     expect(countLabel(1, ...MIEJSCE)).toBe('1 miejsce');
   });
 
-  it('naprawia regresje z hardkodowanego dopełniacza ("1 miejsc", "3 dowodów")', () => {
+  it('nie daje form typu "1 miejsc" ani "3 dowodów"', () => {
     expect(countLabel(1, ...MIEJSCE)).not.toBe('1 miejsc');
     expect(countLabel(3, ...DOWOD)).not.toBe('3 dowodów');
   });

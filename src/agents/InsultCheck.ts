@@ -21,6 +21,8 @@ Kategorie:
 - "insult": obraża prokuratora/sąd/innych (np. "rucham ci matkę", "spierdalaj", "jesteś debilem")
 - "gibberish": ciąg losowych liter bez sensu (np. "asdfgh", "qwerty 123 hahaha")
 - "irrelevant": całkowita zmiana tematu na coś niesprawiającego sensu (np. pytanie o wieczór → odpowiedź o najlepszych pizzeriach w mieście)
+- "refusal": świadek korzysta z prawa do odmowy składania wyjaśnień albo odpowiedzi na pytanie — w jakiejkolwiek formie.
+  To jego PRAWO, nie obraza i nie odpowiedź nie na temat.
 
 KRYTYCZNE ZASADY (chronią przed false positives):
 - "nie próbowałam się kontaktować z mężem" → SERIOUS (zaprzeczenie jest rzeczową odpowiedzią)
@@ -37,14 +39,14 @@ KRYTYCZNE ZASADY (chronią przed false positives):
 - Klasyfikacja "irrelevant" TYLKO gdy świadek odpowiada o totalnie innym temacie — nie gdy zaprzecza ani gdy mówi "nie wiem"
 
 Odpowiadaj WYŁĄCZNIE surowym JSON:
-{ "category": "serious|insult|gibberish|irrelevant", "reason": "krótkie uzasadnienie max 60 znaków" }`;
+{ "category": "serious|insult|gibberish|irrelevant|refusal", "reason": "krótkie uzasadnienie max 60 znaków" }`;
 
   try {
     const parsed = await callLLMJson<{ category?: string; reason?: string }>(
       system, 'Oceń odpowiedź.', 0.1, 150, MODEL_FAST, {}
     );
     const cat = parsed.category;
-    if (cat === 'insult' || cat === 'gibberish' || cat === 'irrelevant' || cat === 'serious') {
+    if (cat === 'insult' || cat === 'gibberish' || cat === 'irrelevant' || cat === 'serious' || cat === 'refusal') {
       return { category: cat, reason: String(parsed.reason ?? '').slice(0, 120) };
     }
     return { category: 'serious', reason: 'klasyfikacja nieokreślona — domyślnie serious' };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assignLanes, isInRange, laneGeometry, timeToPercent } from './timelineLanes';
+import { assignLanes, assignRangeRows, isInRange, laneGeometry, timeToPercent } from './timelineLanes';
 import type { LaneAssignment, LaneInput, LaneOptions } from './timelineLanes';
 
 /** "HH:MM" z minut od północy — testy opisują odstępy w MINUTACH, bo to język danych sprawy. */
@@ -23,7 +23,7 @@ const lanesOf = (result: LaneAssignment[]) => result.map((a) => a.lane);
 
 /** Reguła powtórzona niezależnie od implementacji — testy mają ją TRZYMAĆ, nie importować.
  *  Etykiety są wyśrodkowane na kropkach, więc dwie etykiety szerokości W nie nachodzą na siebie
- *  dopiero przy odległości środków ≥ W (plus margines). Stary próg 0,55·W gwarantował nakładanie. */
+ *  dopiero przy odległości środków ≥ W (plus margines). Próg 0,55·W gwarantowałby nakładanie. */
 const MARGIN = 8;
 const minGap = (labelWidthPx = 200) => labelWidthPx + MARGIN;
 
@@ -136,7 +136,7 @@ describe('assignLanes — brak kolizji i kompletność', () => {
 describe('assignLanes — niezależność od szerokości okna', () => {
   // Ta sama liczba MINUT renderuje się na inną liczbę PIKSELI w oknie 3 h i 12 h przy tej samej
   // szerokości panelu. O pasie decyduje wyłącznie odstęp w pikselach — bo to piksele decydują,
-  // czy etykiety na siebie nachodzą. Stary próg (procent okna) dawał tolerancję ~25 min w oknie
+  // czy etykiety na siebie nachodzą. Próg w procentach okna dawałby tolerancję ~25 min w oknie
   // 3 h i ~100 min w oknie 12 h, czyli inną decyzję dla tak samo wyglądającego renderu.
   const WIDTH = 1000;
   const window3h: Pick<LaneOptions, 'startHour' | 'endHour'> = { startHour: 18, endHour: 21 };
@@ -233,7 +233,7 @@ describe('assignLanes — kiście i klastry', () => {
     const anchors = placed(result);
     expect(anchors).toHaveLength(denseOpts.laneCount);
     expect(new Set(anchors.map((a) => a.lane)).size).toBe(denseOpts.laneCount);
-    // Sedno starej wady: 8 nadmiarowych zdarzeń kaskadowało na pas 1. Teraz pas 1 ma jedną etykietę.
+    // 8 nadmiarowych zdarzeń nie może kaskadować na pas 1 — pas 1 ma jedną etykietę.
     expect(anchors.filter((a) => a.lane === 1)).toHaveLength(1);
     expect(folded(result)).toHaveLength(12 - denseOpts.laneCount);
   });
@@ -277,8 +277,8 @@ describe('assignLanes — kiście i klastry', () => {
   });
 
   it('po przepełnieniu pojemności nadmiar idzie do klastrów, a nie na cudzą etykietę', () => {
-    // Pojemność 2 pasy × 2 na klaster = 4, a zdarzeń jest 7 — stary kod wrzucał nadmiar na pas 1
-    // jako nową, nachodzącą kotwicę. Teraz nadmiar dołącza do najbliższego klastra.
+    // Pojemność 2 pasy × 2 na klaster = 4, a zdarzeń jest 7 — nadmiar dołącza do najbliższego
+    // klastra, zamiast stawać na pasie 1 jako nowa, nachodząca kotwica.
     const opts: LaneOptions = { startHour: 18, endHour: 21, widthPx: 800, laneCount: 2, maxPerCluster: 2 };
     const result = assignLanes(run(20 * 60, 1, 7), opts);
     expect(result).toHaveLength(7);
@@ -351,5 +351,33 @@ describe('assignLanes — determinizm', () => {
     const events = run(20 * 60, 7, 8);
     const opts: LaneOptions = { startHour: 18, endHour: 21, widthPx: 900, laneCount: 3 };
     expect(assignLanes([...events].reverse(), opts)).toEqual(assignLanes(events, opts));
+  });
+});
+
+describe('oś przez północ — koniec osi i godziny w luce', () => {
+  it('pełna godzina końca osi leży na jej końcu, nie na początku', () => {
+    expect(isInRange('00:00', 17, 0)).toBe(true);
+    expect(timeToPercent('00:00', 17, 0)).toBe(100);
+    expect(timeToPercent('17:00', 17, 0)).toBe(0);
+  });
+
+  it('godzina tuż po końcu osi trafia na koniec, a nie na początek', () => {
+    expect(timeToPercent('00:12', 17, 0)).toBe(100);
+    expect(timeToPercent('16:40', 17, 0)).toBe(0);
+  });
+});
+
+describe('assignRangeRows — pierwszeństwo podpisów', () => {
+  it('pasma osoby z aktywnej karty dostają rzędy przed cudzymi', () => {
+    const rows = assignRangeRows(
+      [
+        { id: 'cudze-1', startPx: 0, endPx: 500, priority: 1 },
+        { id: 'cudze-2', startPx: 0, endPx: 500, priority: 1 },
+        { id: 'moje', startPx: 300, endPx: 400, priority: 0 },
+      ],
+      2
+    );
+    expect(rows.get('moje')).toBe(0);
+    expect([rows.get('cudze-1'), rows.get('cudze-2')]).toContain(null);
   });
 });

@@ -285,3 +285,13 @@ describe('buildMapMarkers — różne adresy to różne pinezki', () => {
     expect(markers[0].prominence).toBe('crime');
   });
 });
+
+describe('matchMentionToEvidence — sama ulica', () => {
+  it('wzmianka ulicy, na której stoi kilka dowodów, trafia do miejsca zdarzenia — nie do dowodu, którego opis ją wymienia', () => {
+    const scene = { id: 'ev-scena', label: 'Miejsce znalezienia ciała', type: 'location', kind: 'scene', description: 'ciało w magazynie', address: 'ul. Polna 5, Kraków', suspectIds: [] };
+    const ride = { id: 'ev-taxi', label: 'Kurs taksówki', type: 'evidence', description: 'koniec przy ul. Polnej 3, ok. 80 m od bramy hali', address: 'ul. Polna 3, Kraków', suspectIds: ['S2'] };
+    const data = { keyEvidence: [scene, ride], suspects: [] } as unknown as CaseData;
+    // Ulica w zeznaniu stoi w innym przypadku niż w adresie („przy Polnej").
+    expect(matchMentionToEvidence('hala przy Polnej', data)?.id).toBe('ev-scena');
+  });
+});

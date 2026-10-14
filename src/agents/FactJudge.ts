@@ -45,7 +45,7 @@ Odpowiadaj WYŁĄCZNIE surowym JSON w formacie:
 
   try {
     const parsed = await callLLMJson<FactJudgeResult>(system, userContent, 0.1, 400, MODEL_PROSECUTOR, {});
-    // Validate: ensure each entry has answered + evidence shape; drop bogus keys
+    // Walidacja: każdy wpis musi mieć pola answered i evidence; klucze spoza listy faktów odpadają.
     const result: FactJudgeResult = {};
     const validKeys = new Set(factSpecs.map((f) => f.key));
     for (const [k, v] of Object.entries(parsed)) {

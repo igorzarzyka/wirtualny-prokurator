@@ -1,8 +1,8 @@
 import { GeoLocation } from '../types';
 
-/** Wynik geokodowania. Rozróżnienie `far` / `not_found` / `error` jest celowe: wcześniej
- *  wszystkie trzy przypadki dawały to samo ciche `null`, więc UI kłamał („nie znaleziono"),
- *  gdy miejsce zostało znalezione i tylko odrzucone za odległość. */
+/** Wynik geokodowania. Rozróżnienie `far` / `not_found` / `error` jest celowe: przy jednym cichym
+ *  `null` UI mówiłby „nie znaleziono" także wtedy, gdy miejsce zostało znalezione i tylko odrzucone
+ *  za odległość. */
 export type GeocodeOutcome =
   | { status: 'ok'; location: GeoLocation; distanceKm: number | null }
   | { status: 'far'; location: GeoLocation; distanceKm: number }
@@ -121,8 +121,8 @@ export function pickBestResult(
 /** Czytelny adres: ulica z numerem, dzielnica, miasto.
  *
  *  Pełne `display_name` z Nominatim zaczyna się od nazwy lokalu stojącego pod adresem („Sucré,
- *  12, Mokotowska…"), a kończy województwem, kodem i krajem — i tak trafiało na mapę, ucięte w
- *  pół słowa. Składamy adres z pól `address`, pomijając nazwy lokali i poziomy administracyjne. */
+ *  12, Mokotowska…"), a kończy województwem, kodem i krajem — na mapie byłoby ucięte w pół słowa.
+ *  Składamy adres z pól `address`, pomijając nazwy lokali i poziomy administracyjne. */
 export function formatAddress(r: Pick<NominatimResult, 'display_name' | 'address'>): string {
   const a = r.address ?? {};
   const street = [a.road ?? a.pedestrian ?? a.square ?? a.footway ?? a.path, a.house_number]
@@ -143,7 +143,7 @@ export function formatAddress(r: Pick<NominatimResult, 'display_name' | 'address
 
 export interface GeocodeOptions {
   /** Szukaj WYŁĄCZNIE w prostokącie wokół `biasCenter` (Nominatim `bounded=1`). Dla wolnych
-   *  nazw z zeznań („Trattoria Nova", „dom") — bez tego trafiały do innych krajów. */
+   *  nazw z zeznań („Trattoria Nova", „dom") — bez tego trafiałyby do innych krajów. */
   bounded?: boolean;
   /** Promień prostokąta w km (domyślnie ok. 17 km — miękkie naprowadzenie). */
   radiusKm?: number;
@@ -171,9 +171,8 @@ async function nominatimSearch(
     params.set('bounded', options.bounded ? '1' : '0');
   }
   const res = await fetch(`https://nominatim.openstreetmap.org/search?${params}`);
-  // Odpowiedź błędna (np. 429 przy przekroczonym limicie usługi) to AWARIA, a nie „nie
-  // znaleziono". Wcześniej zamieniała się w pustą listę i edytor mówił autorowi, że adres jest
-  // zły, choć adres był dobry, a usługa po prostu chwilowo odmówiła.
+  // Odpowiedź błędna (np. 429 przy przekroczonym limicie usługi) to AWARIA, a nie „nie znaleziono" — adres
+  // może być dobry, a usługa chwilowo odmawia.
   if (!res.ok) throw new Error(`usługa geokodowania odpowiedziała błędem HTTP ${res.status}`);
   const results = await res.json();
   const top = pickBestResult(Array.isArray(results) ? results : [], biasCenter);
@@ -254,29 +253,42 @@ async function resolveOutcome(
 export const MENTION_RADIUS_KM = 40;
 export const MENTION_MAX_KM = 60;
 
-/** Geokodowanie nazwy miejsca wymienionej przez świadka — ZAWSZE w obrębie sprawy.
+/** Wynik rozstrzygnięcia dla wołającego, który MUSI odróżnić brak wyniku od awarii usługi.
  *
- *  W odróżnieniu od adresu wpisanego przez autora (który może legalnie leżeć 300 km dalej — alibi),
- *  wolna nazwa z zeznania nie niesie żadnej informacji o kraju ani mieście. Szukana po całym
- *  świecie trafiała w przypadkowe miejsca o tej samej nazwie (Kijów, Słowacja, Bułgaria). Dlatego:
- *  bez środka sprawy nie geokodujemy wcale, szukamy tylko w prostokącie wokół niego, a wynik
- *  dalszy niż MENTION_MAX_KM odrzucamy. */
-export async function geocodeMention(
-  name: string,
-  centre: { lat: number; lng: number } | null
-): Promise<GeoLocation | null> {
-  if (!centre) return null;
-  const outcome = await geocodeDetailed(name, centre, { bounded: true, radiusKm: MENTION_RADIUS_KM });
-  if (outcome.status !== 'ok') return null;
-  return outcome.distanceKm !== null && outcome.distanceKm > MENTION_MAX_KM ? null : outcome.location;
-}
+ *  Chwilowy błąd usługi (limit zapytań, timeout) to nie „nie znaleziono": gdyby wołający zapisał
+ *  ten brak na stałe, adres, który raz się nie zgeokodował, przepadłby do końca sesji, a mapa
+ *  pokazywałaby inną liczbę miejsc przy każdym uruchomieniu tej samej sprawy. `retry` mówi wprost:
+ *  spróbuj ponownie, nie zapisuj braku. */
+export type Resolution =
+  | { kind: 'located'; location: GeoLocation }
+  | { kind: 'absent' }
+  | { kind: 'retry'; message: string };
 
-/** Wygodny wariant dla wołających, którym wystarcza „są współrzędne albo ich nie ma".
- *  Wynik `far` jest tu AKCEPTOWANY — odległe miejsce nadal jest miejscem. */
-export async function geocodeLocation(
+/** Adres z akt — wynik odległy jest akceptowany (alibi 300 km dalej to nadal miejsce). */
+export async function resolveLocation(
   query: string,
   biasCenter?: { lat: number; lng: number }
-): Promise<GeoLocation | null> {
+): Promise<Resolution> {
   const outcome = await geocodeDetailed(query, biasCenter);
-  return outcome.status === 'ok' || outcome.status === 'far' ? outcome.location : null;
+  if (outcome.status === 'ok' || outcome.status === 'far') return { kind: 'located', location: outcome.location };
+  return outcome.status === 'error' ? { kind: 'retry', message: outcome.message } : { kind: 'absent' };
 }
+
+/** Wolna nazwa miejsca z zeznania — wyłącznie w obszarze sprawy, z twardą granicą odległości.
+ *
+ *  W odróżnieniu od adresu z akt (który może legalnie leżeć 300 km dalej — alibi) wolna nazwa z zeznania
+ *  nie niesie informacji o kraju ani mieście, a szukana po całym świecie trafia w przypadkowe miejsca
+ *  o tej samej nazwie. Dlatego bez środka sprawy nie geokodujemy wcale, szukamy tylko w prostokącie wokół
+ *  niego, a wynik dalszy niż MENTION_MAX_KM odrzucamy. */
+export async function resolveMention(
+  name: string,
+  centre: { lat: number; lng: number } | null
+): Promise<Resolution> {
+  if (!centre) return { kind: 'absent' };
+  const outcome = await geocodeDetailed(name, centre, { bounded: true, radiusKm: MENTION_RADIUS_KM });
+  if (outcome.status === 'error') return { kind: 'retry', message: outcome.message };
+  if (outcome.status !== 'ok') return { kind: 'absent' };
+  const tooFar = outcome.distanceKm !== null && outcome.distanceKm > MENTION_MAX_KM;
+  return tooFar ? { kind: 'absent' } : { kind: 'located', location: outcome.location };
+}
+

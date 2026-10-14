@@ -1,10 +1,10 @@
 /** Pokrycie materiału dowodowego w przesłuchaniu — ile z zaplanowanych dowodów faktycznie
  *  poszło do konfrontacji, a co przepadło (czysta logika, bez Reacta/DOM).
  *
- *  Powód istnienia: raport liczył wyłącznie dowody skonfrontowane, BEZ mianownika. Liczba
- *  „4 dowody" wygląda tak samo, gdy sprawa miała ich cztery i gdy miała czternaście —
- *  a więc ciche zgubienie dziesięciu było niewykrywalne dla użytkownika. Mianownik
- *  (`planned`) i różnica (`skipped`) są jedyną drogą, żeby taka strata była widoczna. */
+ *  Liczba dowodów skonfrontowanych BEZ mianownika nic nie mówi: „4 dowody" wygląda tak samo, gdy
+ *  sprawa miała ich cztery i gdy miała czternaście, więc ciche zgubienie dziesięciu byłoby
+ *  niewykrywalne. Mianownik (`planned`) i różnica (`skipped`) są jedyną drogą, żeby taka strata
+ *  była widoczna. */
 
 import type { CaseData, Message } from '../types';
 import { effectiveConfrontationSequence } from '../agents/pipeline';

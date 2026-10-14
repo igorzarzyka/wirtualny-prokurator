@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CaseData, CharacterBrief, CrossWitnessContradiction, Message } from '../types';
-import { pickFollowUpFocus, resolveFocus } from './followUpTargeting';
+import { contradictionInAnswer, focusInstruction, pickFollowUpFocus, resolveFocus } from './followUpTargeting';
+import type { EngineLie } from '../lib/findings';
 
 function suspect(id: 'S1' | 'S2', overrides: Partial<CharacterBrief> = {}): CharacterBrief {
   return { id, fullName: `Testowy ${id}`, role: 'świadek', color: 'cyan', gender: 'M', publicProfile: '', ...overrides };
@@ -112,8 +113,8 @@ describe('pickFollowUpFocus — ranking po niewyjaśnieniu, nie po ogólnikowoś
   });
 
   it('w pytaniach szczegółowych dowód nie wypiera pytania o relację z ofiarą', () => {
-    // Osoba z dowodami to zwykle ta najważniejsza — i właśnie ona nigdy nie dostawała
-    // pytania o motyw, bo dowód zawsze był wyżej w rankingu. Dowód przedstawi konfrontacja.
+    // Osoba z dowodami to zwykle ta najważniejsza — dowód nie może jej zawsze odbierać pytania
+    // o motyw, wygrywając ranking. Dowód przedstawi konfrontacja.
     const caseData = caseWith({
       synopsis: 'Ofiara prowadziła spółkę razem ze wspólnikiem, trwał spór o udziały i sukcesję.',
       keyEvidence: [{ id: 'ev-1', label: 'Odcisk', type: 'evidence', description: '', suspectIds: ['S1'] }],
@@ -164,5 +165,66 @@ describe('odpowiedź wymijająca jako temat pytania', () => {
 
   it('resolveFocus odtwarza ją z trackera maszyny stanów', () => {
     expect(resolveFocus('evasive', 'a1', caseWith(), [], [question, answer])).toMatchObject({ kind: 'evasive', ref: 'a1' });
+  });
+});
+
+describe('contradictionInAnswer — sprzeczność ustalona przez silnik faktów dla konkretnej odpowiedzi', () => {
+  const kamera = {
+    id: 'ev-kamera',
+    label: 'Nagranie z kamery przy wejściu',
+    type: 'evidence' as const,
+    description: 'Wejście do biura o 21:35.',
+    suspectIds: ['S1'],
+  };
+  const caseData = caseWith({ keyEvidence: [kamera] });
+  const denial = 'Nie wchodziłem do biura po 21:00, żadnego wejścia nie było.';
+  // Ustalenie silnika: fakt z odpowiedzi a1 przeczy faktowi z nagrania.
+  const lie: EngineLie = {
+    suspectId: 'S1',
+    claimId: 't:a1#0',
+    messageId: 'a1',
+    statement: 'Nie wchodziłem do biura po 21:00',
+    evidenceId: 'ev-kamera',
+    basis: 'Wejście do biura o 21:35.',
+    basisFactId: 'ev:ev-kamera#0',
+    relevance: 'charge',
+    kind: 'evidence',
+  };
+
+  const transcript = (answerId: string): Message[] => [
+    msg({ sender: 'prosecutor', suspectId: 'S1', citedEvidenceId: 'ev-kamera', text: 'proszę się odnieść' }),
+    msg({ sender: 'suspect', suspectId: 'S1', id: answerId, text: denial }),
+  ];
+
+  it('zaprzeczenie okazanemu dowodowi jest sprzecznością tej odpowiedzi', () => {
+    const messages = transcript('a1');
+    const found = contradictionInAnswer(messages, caseData, messages[1], [lie]);
+    expect(found?.claim).toBe('Nie wchodziłem do biura po 21:00');
+    expect(found?.evidence?.id).toBe('ev-kamera');
+  });
+
+  it('bez ustalenia silnika dla tej odpowiedzi nie ma sprzeczności — tekst nie jest czytany słowami', () => {
+    const messages = transcript('a1');
+    expect(contradictionInAnswer(messages, caseData, messages[1], [])).toBeNull();
+    const other = transcript('a2');
+    expect(contradictionInAnswer(other, caseData, other[1], [lie])).toBeNull();
+  });
+
+  it('zmiana własnej wersji to sprzeczność bez dowodu — z drugą wersją jako podstawą', () => {
+    const messages = transcript('a1');
+    const internal: EngineLie = { ...lie, kind: 'internal', evidenceId: '', messageId: 'a0', basisMessageId: 'a1', statement: 'nie znałem go', basis: 'znaliśmy się od lat' };
+    const found = contradictionInAnswer(messages, caseData, messages[1], [internal]);
+    expect(found).toEqual({ claim: 'nie znałem go', basis: 'znaliśmy się od lat' });
+    const focus = resolveFocus('contradiction', 'a1', caseData, [], messages, [internal]);
+    expect(focus).toMatchObject({ kind: 'contradiction', ref: 'a1', basis: 'znaliśmy się od lat' });
+    const instruction = focusInstruction(focus!, caseData, caseData.suspects[0]);
+    expect(instruction).toContain('nie znałem go');
+    expect(instruction).toContain('znaliśmy się od lat');
+  });
+
+  it('wątek da się odtworzyć z samego trackera wiadomości', () => {
+    const messages = transcript('a1');
+    const focus = resolveFocus('contradiction', 'a1', caseData, [], messages, [lie]);
+    expect(focus).toMatchObject({ kind: 'contradiction', ref: 'a1' });
   });
 });

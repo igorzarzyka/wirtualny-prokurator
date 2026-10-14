@@ -6,10 +6,9 @@ import { cn } from '../../lib/cn';
 
 /** Sekcje uzasadnienia werdyktu — JEDNO źródło treści dla okna werdyktu i pełnego raportu.
  *
- *  Powód istnienia: część ustaleń żyła tylko w oknie werdyktu (fakty, kłamstwa, łańcuch), część
- *  tylko w raporcie (uzasadnienie, motyw), z powtórzeniami i różnicami między nimi. Do tego okno
- *  pokazywało surowe `[ev-…]` i `S1 + S2`. Tu każda informacja występuje raz, zawsze z nazwą
- *  dowodu i nazwiskiem osoby, a kłamstwa są rozpisane dla KAŻDEJ osoby — także z zerem. */
+ *  Okno werdyktu i raport nie mogą się różnić ani powtarzać: każda informacja występuje tu raz,
+ *  zawsze z nazwą dowodu i nazwiskiem osoby (nigdy surowe `[ev-…]` czy `S1 + S2`), a kłamstwa są
+ *  rozpisane dla KAŻDEJ osoby — także z zerem. */
 export function VerdictSections({ reasoning, caseData }: { reasoning: VerdictReasoning; caseData: CaseData }) {
   const nameOf = (id?: string) => caseData.suspects.find((s) => s.id === id)?.fullName ?? 'osoba nieustalona';
   const admissions = reasoning.admissions ?? [];
@@ -21,25 +20,72 @@ export function VerdictSections({ reasoning, caseData }: { reasoning: VerdictRea
           jak pełna, rozważona analiza. */}
       {reasoning.decisionSource === 'admission_rule' && (
         <p className="text-[11px] leading-relaxed text-amber-200 border border-amber-500/40 bg-amber-500/10 rounded px-3 py-2">
-          Wskazanie wynika z reguły silnika: do czynu przyznała się dokładnie jedna osoba (cytat sprawdzony w protokole),
-          a analiza modelu nikogo nie wskazała.
+          Wskazanie wynika z reguły silnika: do czynu przyznała się dokładnie jedna osoba — przyznanie ustalono z faktów
+          jej odpowiedzi i potwierdzono drugim, niezależnym odczytaniem tego zdania — a analiza modelu nikogo nie wskazała.
         </p>
       )}
-      {reasoning.decisionSource === 'technical' && (
+      {reasoning.analysisFailed && (
         <p className="text-[11px] leading-relaxed text-slate-300 border border-slate-600 bg-slate-800/60 rounded px-3 py-2">
-          Pełna analiza modelu była niedostępna (odpowiedź niekompletna albo przekroczony czas) — poniższe sekcje
-          zawierają tylko to, co ustalono deterministycznie.
+          {/* Przyczyna nazwana wprost — „przyczyny techniczne" nie mówiły, czy powtórzenie ma sens. */}
+          Pełna analiza modelu była niedostępna{' '}
+          {reasoning.analysisFailure === 'timeout'
+            ? '(model nie odpowiedział w wyznaczonym czasie, także przy ponowieniu)'
+            : reasoning.analysisFailure === 'format'
+              ? '(odpowiedź modelu nie była poprawnym zapisem wyniku, także przy ponowieniu)'
+              : '(błąd usługi modelu, także przy ponowieniu)'}{' '}
+          — poniższe sekcje zawierają tylko to, co ustalono deterministycznie.
+        </p>
+      )}
+      {reasoning.relationAnalysis === 'unavailable' && (
+        <p className="text-[11px] leading-relaxed text-slate-300 border border-amber-600/50 bg-amber-900/20 rounded px-3 py-2">
+          {/* Uczciwy brak zamiast błędnego „obala": bez faktów z akt silnik nie porównuje zeznań z dowodami. */}
+          Nie udało się ustalić faktów z akt sprawy — relacji dowód–zeznanie nie porównano, więc raport nie
+          zawiera kłamstw obalonych dowodami. Sprzeczności z własną wersją i rozbieżności między świadkami są ustalone.
         </p>
       )}
       {reasoning.justification && (
         <Section icon={<Gavel className="w-3.5 h-3.5" />} title="Uzasadnienie" tone="text-cyan-400">
-          <p className="text-[12px] text-slate-300 leading-relaxed whitespace-pre-wrap">{reasoning.justification}</p>
+          {/* Podstawa wskazania (ustalenia z protokołu) jako lista, ocena prokuratora osobno — jeden
+              ciągły akapit mieszał ustalenia z oceną i był nieczytelny. */}
+          {reasoning.justificationBasis && reasoning.justificationBasis.length > 0 ? (
+            <div className="space-y-3">
+              <div>
+                <p className="text-[10px] font-mono uppercase tracking-widest text-slate-500 mb-1">Podstawa wskazania — ustalenia z protokołu</p>
+                <ul className="space-y-1">
+                  {reasoning.justificationBasis.map((b, i) => (
+                    <li key={i} className="text-[12px] text-slate-300 leading-relaxed flex gap-2">
+                      <span className="text-cyan-500 shrink-0">•</span>
+                      <span>{b}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              {reasoning.justificationAssessment && (
+                <div>
+                  <p className="text-[10px] font-mono uppercase tracking-widest text-slate-500 mb-1">Ocena prokuratora</p>
+                  <p className="text-[12px] text-slate-300 leading-relaxed">{reasoning.justificationAssessment}</p>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-[12px] text-slate-300 leading-relaxed whitespace-pre-wrap">{reasoning.justification}</p>
+          )}
         </Section>
       )}
 
       {reasoning.accusedId && (
         <Section icon={<Shield className="w-3.5 h-3.5" />} title="Kwalifikacja czynu" tone="text-rose-400">
-          <p className="text-[12px] text-slate-200 font-bold">{reasoning.charge}</p>
+          <p className="text-[12px] text-slate-200 font-bold">
+            {reasoning.charge}
+            {/* Wykryta wątpliwość ma skutek w WYNIKU, a nie tylko w prozie pod nim: kwalifikacja
+                z okolicznościami wskazującymi na łagodniejszy przepis jest oznaczona jako
+                wymagająca przeglądu. Silnik nie wybiera przepisu za prokuratora. */}
+            {reasoning.chargeReview && (
+              <span className="ml-2 text-[9px] font-mono uppercase tracking-widest px-1.5 py-0.5 rounded border text-amber-300 border-amber-500/50">
+                ⚠ wymaga przeglądu
+              </span>
+            )}
+          </p>
           {reasoning.chargeRationale && (
             <p className="text-[11px] text-slate-400 leading-relaxed mt-1">{reasoning.chargeRationale}</p>
           )}
@@ -58,7 +104,7 @@ export function VerdictSections({ reasoning, caseData }: { reasoning: VerdictRea
         </p>
         {reasoning.motive && reasoning.motiveSource === 'inferred' && (
           <p className="text-[10px] text-slate-500 italic mt-1">
-            Powód nie padł wprost w wyjaśnieniach — to wniosek z zebranego materiału.
+            Powód nie padł wprost w zeznaniach — to wniosek z zebranego materiału.
           </p>
         )}
       </Section>
@@ -107,12 +153,14 @@ export function VerdictSections({ reasoning, caseData }: { reasoning: VerdictRea
         </Section>
       )}
 
-      {/* Kłamstwa dla KAŻDEJ osoby, także oczyszczonej i także z zerem — wcześniej sekcja nazywała
-          się „kłamstwa oskarżonego" i identyczny wzorzec zaprzeczenia u innych osób znikał. */}
-      <Section icon={<AlertCircle className="w-3.5 h-3.5" />} title="Wykryte kłamstwa" tone="text-rose-400">
+      {/* Kłamstwa dla KAŻDEJ osoby, także oczyszczonej i także z zerem — ten sam wzorzec zaprzeczenia
+          liczy się u każdego, nie tylko u oskarżonego. */}
+      {/* Jedna definicja w całym raporcie: KŁAMSTWO = twierdzenie obalone dowodem z akt (tak liczy
+          karta osoby). Zmiana własnej wersji to osobna kategoria — nazwana inaczej i liczona osobno. */}
+      <Section icon={<AlertCircle className="w-3.5 h-3.5" />} title="Kłamstwa obalone dowodem" tone="text-rose-400">
         <div className="space-y-3">
           {caseData.suspects.map((s) => {
-            const lies = reasoning.detectedLies.filter((l) => l.suspectId === s.id);
+            const lies = reasoning.detectedLies.filter((l) => l.suspectId === s.id && !!l.evidenceId);
             const charge = lies.filter((l) => l.relevance === 'charge').length;
             return (
               <div key={s.id}>
@@ -145,6 +193,22 @@ export function VerdictSections({ reasoning, caseData }: { reasoning: VerdictRea
           )}
         </div>
       </Section>
+
+      {reasoning.detectedLies.some((l) => !l.evidenceId) && (
+        <Section icon={<AlertCircle className="w-3.5 h-3.5" />} title="Zmiany wersji (odwołane twierdzenia)" tone="text-amber-400">
+          <ul className="space-y-1.5">
+            {reasoning.detectedLies
+              .filter((l) => !l.evidenceId)
+              .map((l, i) => (
+                <li key={i} className="text-[12px] leading-relaxed border-l-2 border-amber-500/40 pl-3">
+                  <span className="font-bold text-amber-200">{nameOf(l.suspectId)}</span>
+                  <span className="text-slate-300"> — wcześniej: „{l.statement}"</span>
+                  <p className="text-slate-400 text-[11px] mt-0.5">{l.evidenceContradicting}</p>
+                </li>
+              ))}
+          </ul>
+        </Section>
+      )}
 
       {reasoning.crossWitnessSupport.length > 0 && (
         <Section icon={<User className="w-3.5 h-3.5" />} title="Potwierdzenia przez innych świadków" tone="text-amber-400">
@@ -203,10 +267,7 @@ function Section({ icon, title, tone, children }: { icon: React.ReactNode; title
   );
 }
 
-function LieItem({ lie, caseData }: { lie: VerdictReasoning['detectedLies'][number]; caseData: CaseData }) {
-  const source = lie.evidenceId
-    ? `dowód: „${evidenceLabel(caseData, lie.evidenceId)}"`
-    : 'odwołane przez samą osobę w trakcie przesłuchania';
+function LieItem({ lie }: { lie: VerdictReasoning['detectedLies'][number]; caseData: CaseData }) {
   return (
     <li className="text-[12px] leading-relaxed border-l-2 border-rose-500/40 pl-3">
       <p className="text-rose-200">
@@ -222,9 +283,8 @@ function LieItem({ lie, caseData }: { lie: VerdictReasoning['detectedLies'][numb
           </span>
         )}
       </p>
-      <p className="text-slate-400 text-[11px] mt-0.5">
-        Obala: {lie.evidenceContradicting} <span className="text-slate-500">({source})</span>
-      </p>
+      {/* Podstawa podana raz: nazwa dowodu i jego treść albo późniejsze słowa samej osoby. */}
+      <p className="text-slate-400 text-[11px] mt-0.5">Przeczy temu: {lie.evidenceContradicting}</p>
     </li>
   );
 }

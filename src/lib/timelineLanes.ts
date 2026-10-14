@@ -1,15 +1,12 @@
 /** Rozkład etykiet osi czasu na pasy (lanes) — czysta logika, bez Reacta/DOM, żeby dało się
  *  ją testować jednostkowo i żeby komponent nie duplikował u siebie wrap-świadomych helperów
- *  czasu. Ogólne wady, które ten moduł zamyka:
+ *  czasu. Zasady:
  *
- *  1. Etykiety są WYŚRODKOWANE na kropce, więc dwie sąsiednie etykiety na jednym pasie nie
- *     nachodzą na siebie dopiero wtedy, gdy ich środki dzieli połowa szerokości pierwszej plus
- *     połowa drugiej. Wcześniejszy próg „0,55 szerokości" gwarantował nakładanie się sąsiadów
- *     o blisko połowę — dokładnie tak powstawał „bełkot liter" w oknie zbrodni. Szerokość jest
- *     teraz liczona dla KAŻDEJ etykiety osobno, więc krótkie etykiety nie marnują miejsca.
- *  2. Sztywne 5 pasów i pętla BEZ `break` po wyczerpaniu listy — kolejne zdarzenia cicho
- *     lądowały na pasie 1. Tutaj wyczerpanie pasów jest jawnym stanem: zdarzenie trafia do
- *     klastra przy najbliższym sąsiedzie, a gdy i klastry są pełne — na pas o NAJWIĘKSZYM zapasie.
+ *  1. Etykiety są WYŚRODKOWANE na kropce, więc dwie sąsiednie etykiety na jednym pasie nie nachodzą
+ *     na siebie dopiero wtedy, gdy ich środki dzieli połowa szerokości pierwszej plus połowa drugiej.
+ *     Szerokość jest liczona dla KAŻDEJ etykiety osobno, więc krótkie etykiety nie marnują miejsca.
+ *  2. Wyczerpanie pasów jest jawnym stanem: zdarzenie trafia do klastra przy najbliższym sąsiedzie,
+ *     a gdy i klastry są pełne — na pas o NAJWIĘKSZYM zapasie. Nic nie ląduje cicho na pasie 1.
  *  3. Kolizje w PIKSELACH, nie w procentach okna — identyczna geometria renderu daje identyczne
  *     decyzje niezależnie od szerokości okna czasowego. `laneCount` jest PARAMETREM: ile pasów
  *     mieści się w zmierzonej wysokości, liczy `laneGeometry`.
@@ -20,19 +17,28 @@ export function isInRange(time: string, startHour: number, endHour: number): boo
   const [h, m] = time.split(':').map(Number);
   if (Number.isNaN(h) || Number.isNaN(m)) return false;
   const wrapping = endHour <= startHour;
-  if (wrapping) return h > startHour || (h === startHour && m >= 0) || h < endHour;
+  // Koniec osi (pełna godzina) należy do osi także przy osi przez północ — inaczej znacznik „00:00"
+  // osi 17:00–00:00 był „poza zakresem", dosuwany do początku i zasłaniał „17:00".
+  if (wrapping) return h > startHour || (h === startHour && m >= 0) || h < endHour || (h === endHour && m === 0);
   return h >= startHour && (h < endHour || (h === endHour && m === 0));
 }
 
 /** Klampuje godzinę do widocznego okna. Dla wrapping: godziny w "luce dziennej"
  *  [endHour..startHour) traktujemy jako WCZEŚNIEJSZE niż start (clamp do startHour). */
-function clampToRange(time: string, startHour: number, endHour: number): string {
+export function clampToRange(time: string, startHour: number, endHour: number): string {
   const [h, m] = time.split(':').map(Number);
   if (Number.isNaN(h) || Number.isNaN(m)) return time;
   if (isInRange(time, startHour, endHour)) return time;
   const wrapping = endHour <= startHour;
   if (wrapping) {
-    if (h >= endHour && h < startHour) return `${String(startHour).padStart(2, '0')}:00`;
+    // Godzina w „luce dziennej" trafia do BLIŻSZEJ krawędzi osi: 00:20 przy osi kończącej się o 00:00
+    // to tuż po końcu, a nie przed początkiem o 17:00.
+    const minutes = h * 60 + m;
+    const afterEnd = minutes - endHour * 60;
+    const beforeStart = startHour * 60 - minutes;
+    if (afterEnd >= 0 && beforeStart > 0) {
+      return afterEnd <= beforeStart ? `${String(endHour).padStart(2, '0')}:00` : `${String(startHour).padStart(2, '0')}:00`;
+    }
     return `${String(endHour).padStart(2, '0')}:00`;
   }
   if (h < startHour) return `${String(startHour).padStart(2, '0')}:00`;
@@ -134,10 +140,8 @@ export function assignLanes(events: LaneInput[], opts: LaneOptions): LaneAssignm
     })
     .sort((a, b) => a.xPercent - b.xPercent || a.index - b.index);
 
-  /** Prostokąt etykiety, który NAPRAWDĘ zostanie narysowany: wyśrodkowany na kropce, a przy
-   *  krawędzi panelu przesunięty do środka. Wcześniej kolizje liczono dla prostokąta
-   *  wyśrodkowanego, a rysowano przesunięty — etykieta przy lewej krawędzi wchodziła na sąsiada
-   *  („iateriały z Kongresu" pod „20:30 +2 zdarzenia"). */
+  /** Prostokąt etykiety, który NAPRAWDĘ zostanie narysowany: wyśrodkowany na kropce, a przy krawędzi panelu
+   *  przesunięty do środka. */
   const rectOf = (xPx: number, half: number): { left: number; right: number } => {
     const width = half * 2;
     const left = plotWidth > 0 ? Math.min(Math.max(xPx - half, 0), Math.max(0, plotWidth - width)) : xPx - half;
@@ -170,7 +174,7 @@ export function assignLanes(events: LaneInput[], opts: LaneOptions): LaneAssignm
     anchor.assignment.clusterSize = size;
     if (size === 2 && clusterExtra > 0) {
       // Poszerzenie musi zmieścić się w panelu: `rectOf` klamruje prostokąt PRZED zwinięciem, więc
-      // bez tego kotwica przy prawej krawędzi wystawała poza obszar rysowania. Najpierw próbujemy
+      // bez tego kotwica przy prawej krawędzi wystawałaby poza obszar rysowania. Najpierw próbujemy
       // odsunąć ją w lewo, a dopiero gdy i tam nie ma miejsca — przycinamy.
       let right = anchor.right + clusterExtra;
       if (plotWidth > 0 && right > plotWidth) {
@@ -258,8 +262,8 @@ export interface LaneGeometry {
   /** Ile pasów mieści się w wysokości. */
   laneCount: number;
   /** Pasy, które NAPRAWDĘ się mieszczą, w kolejności użycia. Gdy górę zajmują podpisy przedziałów,
-   *  lista zawiera same pasy pod osią — wcześniej wymuszaliśmy jeden pas nad osią zawsze i etykiety
-   *  zdarzeń siadały na tych podpisach. */
+   *  lista zawiera same pasy pod osią — pas wymuszony nad osią kładłby etykiety zdarzeń na tych
+   *  podpisach. */
   laneOffsets: number[];
   /** Środek etykiety danego pasa, w pikselach od górnej krawędzi obszaru. */
   laneCenterPx: (lane: number) => number;
@@ -297,28 +301,36 @@ export function laneGeometry(opts: LaneGeometryOptions): LaneGeometry {
 
 /** Rzędy podpisów przedziałów czasowych, przydzielane po nakładaniu się SAMYCH PASKÓW.
  *
- *  Podpis jest przycinany do szerokości własnego paska, więc dwa paski w jednym rzędzie, które
- *  się nie nakładają, nigdy nie mają nakładających się napisów. Wcześniej podpis wychodził poza
- *  pasek, a po wyczerpaniu trzech rzędów kolejne dzieliły rząd — stąd zlepki typu
- *  „Nieobecność w budynkuecność w restauracji". Pasek, dla którego zabrakło rzędu, dostaje
- *  `null`: rysujemy go, ale bez podpisu (pełna treść w dymku). */
+ *  Podpis jest przycinany do szerokości własnego paska, więc dwa paski w jednym rzędzie, które się nie nakładają,
+ *  nigdy nie mają nakładających się napisów. Pasek, dla którego zabrakło rzędu, dostaje `null`: rysujemy go, ale bez
+ *  podpisu (pełna treść w dymku). */
 export function assignRangeRows(
-  bars: Array<{ id: string; startPx: number; endPx: number }>,
+  bars: Array<{ id: string; startPx: number; endPx: number; priority?: number }>,
   maxRows: number,
   gapPx = 4
 ): Map<string, number | null> {
   const limit = Math.max(0, Math.floor(maxRows));
-  const sorted = [...bars].sort((a, b) => a.startPx - b.startPx || a.id.localeCompare(b.id));
-  const rowEnd: number[] = [];
+  // Najpierw pasma o wyższym pierwszeństwie (np. osoby z aktywnej karty) — cudze pasma nie mogą zająć
+  // wszystkich rzędów podpisów i zostawić pasm przesłuchiwanej osoby bez opisu.
+  const sorted = [...bars].sort(
+    (a, b) => (a.priority ?? 0) - (b.priority ?? 0) || a.startPx - b.startPx || a.id.localeCompare(b.id)
+  );
+  const rows: Array<Array<[number, number]>> = [];
   const out = new Map<string, number | null>();
   for (const bar of sorted) {
-    let row = rowEnd.findIndex((end) => bar.startPx >= end + gapPx);
-    if (row === -1 && rowEnd.length < limit) row = rowEnd.length;
+    const lo = bar.startPx;
+    const hi = Math.max(bar.startPx, bar.endPx);
+    const fits = (row: Array<[number, number]>) => row.every(([a, b]) => lo >= b + gapPx || hi + gapPx <= a);
+    let row = rows.findIndex(fits);
+    if (row === -1 && rows.length < limit) {
+      rows.push([]);
+      row = rows.length - 1;
+    }
     if (row === -1) {
       out.set(bar.id, null);
       continue;
     }
-    rowEnd[row] = Math.max(bar.startPx, bar.endPx);
+    rows[row].push([lo, hi]);
     out.set(bar.id, row);
   }
   return out;
@@ -351,9 +363,8 @@ export function edgeLabelWidthPx(text: string): number {
 
 /** Godziny krańców podświetlonych przedziałów bez nachodzenia na siebie.
  *
- *  Powód istnienia: godziny były rysowane w każdym pasku osobno, bez wiedzy o sąsiadach. Najechanie na
- *  osobę podświetla naraz WSZYSTKIE jej przedziały, więc kilka krańców w oknie 21:50–22:05 zlewało się
- *  w nieczytelne „21:50 1:[?]22:05". Teraz:
+ *  Najechanie na osobę podświetla naraz WSZYSTKIE jej przedziały, więc godziny rysowane w każdym pasku
+ *  osobno, bez wiedzy o sąsiadach, zlewałyby się w gęstym oknie w nieczytelny ciąg. Dlatego:
  *  - pasek zbyt krótki na dwie godziny dostaje jedną etykietę zakresu, wyśrodkowaną;
  *  - etykiety idą od lewej, a każda zostaje tylko wtedy, gdy nie wchodzi na poprzednią.
  *  Pozycje liczone dokładnie tak, jak są rysowane (wyśrodkowane na krańcu), bez klamrowania. */
@@ -366,12 +377,14 @@ export function placeRangeEdgeLabels(ranges: RangeEdgeInput[]): Map<string, Rang
     out.set(r.id, { start: false, end: false, combined: false });
     const startWidth = edgeLabelWidthPx(r.startText);
     const endWidth = edgeLabelWidthPx(r.endText);
-    if (r.endPx - r.startPx < startWidth / 2 + endWidth / 2 + EDGE_GAP_PX) {
+    // Pusta etykieta (krawędź na krańcu osi albo koniec, który nie padł) nie jest rysowana.
+    if (!r.startText && !r.endText) continue;
+    if (r.startText && r.endText && r.endPx - r.startPx < startWidth / 2 + endWidth / 2 + EDGE_GAP_PX) {
       const width = edgeLabelWidthPx(`${r.startText}–${r.endText}`);
       candidates.push({ id: r.id, part: 'combined', left: (r.startPx + r.endPx) / 2 - width / 2, width, order: 0 });
     } else {
-      candidates.push({ id: r.id, part: 'start', left: r.startPx - startWidth / 2, width: startWidth, order: 0 });
-      candidates.push({ id: r.id, part: 'end', left: r.endPx - endWidth / 2, width: endWidth, order: 1 });
+      if (r.startText) candidates.push({ id: r.id, part: 'start', left: r.startPx - startWidth / 2, width: startWidth, order: 0 });
+      if (r.endText) candidates.push({ id: r.id, part: 'end', left: r.endPx - endWidth / 2, width: endWidth, order: 1 });
     }
   }
   candidates.sort((a, b) => a.left - b.left || a.id.localeCompare(b.id) || a.order - b.order);

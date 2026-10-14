@@ -1,12 +1,13 @@
 /** Zamiana wewnętrznych identyfikatorów na nazwy w tekście czytanym przez człowieka.
  *
- *  Powód istnienia: uzasadnienie werdyktu zawierało „(ev-odcisk-palca-na-statuetc-3)" i „S2" —
- *  klucze bazy danych, których prokurator nie pisze w akcie oskarżenia. Prompt prosi już o nazwy,
- *  ale model 70B i tak czasem wstawia identyfikator, więc to jest deterministyczna siatka
+ *  Uzasadnienie werdyktu nie może zawierać kluczy w rodzaju „(ev-odcisk-palca-3)" czy „S2" —
+ *  prokurator nie pisze ich w akcie oskarżenia. Prompt prosi o nazwy, ale model 70B i tak czasem
+ *  wstawia identyfikator, więc to jest deterministyczna siatka
  *  bezpieczeństwa stosowana do KAŻDEGO pola prozy werdyktu. Identyfikatory zostają wyłącznie
  *  w polach technicznych (sourceEvidenceIds, evidenceId), gdzie służą do powiązań w UI. */
 
 import type { CaseData } from '../types';
+import { inQuotes } from './quoteParts';
 import { declineNamesInText, replaceIdsWithNames } from './nameCases';
 
 function escapeRe(s: string): string {
@@ -37,7 +38,7 @@ export function humanizeRefs(text: string, caseData: CaseData): string {
       return alreadyNamed(labels, whole, offset) ? '' : ` (${labels.map((l) => `„${l}"`).join(', ')})`;
     });
     // 2. Goły identyfikator w zdaniu.
-    out = out.replace(new RegExp(`(?<![\\w-])(?:${idAlt})(?![\\w-])`, 'gi'), (id) => `„${labelOf.get(id.toLowerCase()) ?? id}"`);
+    out = out.replace(new RegExp(`(?<![\\w-])(?:${idAlt})(?![\\w-])`, 'gi'), (id) => `${inQuotes(labelOf.get(id.toLowerCase()) ?? id)}`);
   }
 
   // 3. Identyfikatory spoza katalogu (zmyślone przez model) znikają, zamiast straszyć w tekście.

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { LLM_MAX_TIMEOUT_MS, LLM_TIMEOUT_MS, repairTruncatedJSON, resolveTimeoutMs, tryParseJSON } from './llmClient';
+import { LLM_MAX_TIMEOUT_MS, LLM_TIMEOUT_MS, degenerateOutput, repairTruncatedJSON, resolveTimeoutMs, tryParseJSON } from './llmClient';
 
 describe('resolveTimeoutMs — czas per wywołanie', () => {
   it('bez opcji — domyślny limit', () => {
@@ -109,8 +109,8 @@ describe('tryParseJSON — kolejność prób i odporność na obcięcie', () => 
   });
 
   it('nie gubi oskarżenia, gdy uzasadnienie zostało ucięte w pół zdania', () => {
-    // Sedno błędu: dotąd taka odpowiedź dawała undefined, wołający brał fallback
-    // z accusedId: null i awaria techniczna udawała „sprawę nierozstrzygniętą”.
+    // Taka odpowiedź nie może dać undefined: wołający wziąłby fallback z accusedId: null
+    // i awaria techniczna udawałaby „sprawę nierozstrzygniętą”.
     const raw =
       '{"accusedId":"S2","confidence":0.78,"reasoning":"Podejrzany S2 nie potrafił wyjaśnić, skąd';
     expect(tryParseJSON<any>(raw).accusedId).toBe('S2');
@@ -136,7 +136,7 @@ describe('tryParseJSON — kolejność prób i odporność na obcięcie', () => 
   });
 
   it('rozpoznaje tablicę najwyższego poziomu, choć w środku są obiekty', () => {
-    // Sztywne „najpierw klamra” zwracało tu pojedynczy obiekt zamiast tablicy.
+    // Sztywne „najpierw klamra” zwróciłoby tu pojedynczy obiekt zamiast tablicy.
     expect(tryParseJSON('[{"a":1}]')).toEqual([{ a: 1 }]);
   });
 
@@ -160,5 +160,17 @@ describe('tryParseJSON — kolejność prób i odporność na obcięcie', () => 
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+describe('degenerateOutput — odpowiedź zapętlona to awaria formatu', () => {
+  it('ten sam znak kilkadziesiąt razy z rzędu (np. wykrzyknik) — zapętlenie, choć naprawa obcięcia zrobiłaby z tego obiekt', () => {
+    const looped = `{"places": [{"key": "brama"}], "objects": [{"key": "klucz${'!'.repeat(400)}`;
+    expect(degenerateOutput(looped)).toBe(true);
+    expect(tryParseJSON(looped)).toBeDefined();
+  });
+
+  it('zwykły JSON, także z wcięciami i długim tekstem — nie', () => {
+    expect(degenerateOutput(`{\n${' '.repeat(60)}"a": "zdanie z wielokropkiem... i myślnikiem — dalej"}`)).toBe(false);
   });
 });

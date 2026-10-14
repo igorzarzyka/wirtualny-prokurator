@@ -4,14 +4,12 @@
  *  - ciemny romb z czerwoną obwódką — miejsce znalezienia ciała (dowód `kind: 'scene'`),
  *  - kolor osoby — osoba, której PRZEDSTAWIONO dowód (z transkryptu) albo która wspomniała
  *    miejsce,
- *  - szary — w tym miejscu zbiegają się wkłady kilku różnych osób.
- *  Wcześniej kolor brał pierwszą osobę z listy sprawy spośród tych, których dowód dotyczy —
- *  pinezka dowodu o Ewie wychodziła w kolorze Alicji tylko dlatego, że Alicja była wyżej na
- *  liście. A legenda twierdziła jednocześnie „kolor = kto wspomniał" i „bursztynowy = dowód". */
+ *  - szary — w tym miejscu zbiegają się wkłady kilku różnych osób. */
 
 import type { CaseData, GeoLocation, LocationMention, Message } from '../types';
 import { addressKey, addressesCompatible } from './addressKey';
 import { crimeSceneEvidence } from './caseAccess';
+import { mentionsStreet, streetPart } from './facts';
 
 export const SUSPECT_HEX: Record<string, string> = {
   amber: '#f59e0b',
@@ -22,7 +20,7 @@ export const SUSPECT_HEX: Record<string, string> = {
 };
 export const CRIME_HEX = '#dc2626';
 /** Wypełnienie znacznika miejsca zbrodni — ciemne, żeby różnił się od KAŻDEJ osoby nie tylko
- *  odcieniem (czerwień zbrodni i róż osoby „rose" były nie do odróżnienia), ale i kształtem. */
+ *  odcieniem (czerwień zbrodni i róż osoby „rose" są trudne do odróżnienia), ale i kształtem. */
 export const CRIME_FILL_HEX = '#111827';
 export const SHARED_HEX = '#94a3b8';
 export const CRIME_SCENE_LABEL = 'Miejsce znalezienia ciała';
@@ -102,17 +100,27 @@ function textNamesPlace(text: string, name: string): boolean {
  *  stanąć (współrzędne albo adres). Najpierw po etykiecie, potem po adresie, na końcu po opisie;
  *  kilka równie dobrych dopasowań = niejednoznaczność, więc `null` zamiast zgadywania.
  *
- *  Powód istnienia: nazwa ze zeznania („Trattoria Nova") szła do geokodera jako wolny tekst
- *  i lądowała w Kijowie, choć autor sprawy wpisał już adres tej restauracji przy rachunku. Ręcznie
- *  wpisana lokalizacja z akt ma zawsze pierwszeństwo przed zgadywaniem geokodera. */
+ *  Nazwa ze zeznania wysłana do geokodera jako wolny tekst może wylądować w innym kraju, choć autor
+ *  sprawy wpisał już adres tego miejsca przy dowodzie. Ręcznie wpisana lokalizacja z akt ma zawsze
+ *  pierwszeństwo przed zgadywaniem geokodera. */
 export function matchMentionToEvidence(name: string, caseData: CaseData): Evidence | null {
   const candidates = (caseData.keyEvidence ?? []).filter((e) => e.location || (e.address ?? '').trim() !== '');
-  for (const field of ['label', 'address', 'description'] as const) {
+  // Kilka równie dobrych dopasowań: gdy jest wśród nich miejsce zdarzenia, to o nim mówi świadek
+  // („hala przy Długiej" — na tej ulicy stoją i miejsce zdarzenia, i koniec przejazdu taksówką).
+  const pick = (hits: Evidence[]) => (hits.length === 1 ? hits[0] : hits.find((e) => e.kind === 'scene') ?? null);
+  for (const field of ['label', 'address'] as const) {
     const hits = candidates.filter((e) => textNamesPlace(String(e[field] ?? ''), name));
-    if (hits.length === 1) return hits[0];
-    if (hits.length > 1) return null;
+    if (hits.length > 0) return pick(hits);
   }
-  return null;
+  // Sama ulica (bez numeru) w nazwie ze zeznania — dopasowanie po adresie dowodu, ZANIM po opisie:
+  // opis innego dowodu wymieniający tę ulicę mimochodem nie może przejąć wzmianki.
+  const byStreet = candidates.filter((e) => {
+    const street = streetPart(e.address ?? e.location?.address ?? '').replace(/(?:\s+\d+[a-z]?)+$/, '').trim();
+    return street.length >= 4 && mentionsStreet(plain(name), street);
+  });
+  if (byStreet.length > 0) return pick(byStreet);
+  const hits = candidates.filter((e) => textNamesPlace(String(e.description ?? ''), name));
+  return hits.length > 0 ? pick(hits) : null;
 }
 
 /** Środek sprawy — punkt odniesienia dla geokodowania wolnych nazw z zeznań. Bez niego nie wiemy,
@@ -154,10 +162,10 @@ export function buildMapMarkers(input: MarkerInputs): MapMarker[] {
   const rank: Record<Prominence, number> = { crime: 2, cited: 1, mentioned: 0 };
   const byCoord = new Map<string, MapMarker>();
   // Ten sam budynek geokodowany dwa razy (adres dowodu i adres miejsca zdarzenia) potrafi dać
-  // punkty oddalone o kilka metrów — wtedy dwie pinezki leżały jedna na drugiej i znacznik
-  // miejsca znalezienia ciała chował się pod zwykłą pinezką. Wszystko w promieniu 60 m to JEDNO miejsce,
+  // punkty oddalone o kilka metrów — dwie pinezki leżałyby jedna na drugiej, a znacznik miejsca
+  // znalezienia ciała chowałby się pod zwykłą pinezką. Wszystko w promieniu 60 m to JEDNO miejsce,
   // ALE tylko przy zgodnych adresach: numery 44 i 46 tej samej ulicy leżą 34 m od siebie, a kawiarnia
-  // spod 46 lądowała pod pinezką i nagłówkiem miejsca zbrodni spod 44. Klucz bierzemy wyłącznie
+  // spod 46 nie może trafić pod pinezkę i nagłówek miejsca zbrodni spod 44. Klucz bierzemy wyłącznie
   // z adresu wpisanego przez autora — zapis z geokodera ma inny układ i rozdzieliłby ten sam budynek.
   const NEAR_M = 60;
   const near = (a: GeoLocation, b: GeoLocation): boolean => {
@@ -288,8 +296,8 @@ const SPREAD_DIRECTIONS: Array<[number, number]> = [
  *  Scalanie geograficzne (60 m w `buildMapMarkers`) rozwiązuje inny problem: ten sam budynek
  *  geokodowany dwa razy. Tutaj chodzi o dwa RÓŻNE adresy — oddalone o setki metrów, więc słusznie
  *  nie scalone — które przy oddaleniu mapy zajmują praktycznie ten sam punkt ekranu. Znacznik
- *  miejsca znalezienia ciała lądował wtedy na korpusie sąsiedniej pinezki i wyglądał jak jedna
- *  popsuta ikona; `zIndexOffset` gwarantował tylko to, że zawsze jest na wierzchu.
+ *  miejsca znalezienia ciała ląduje wtedy na korpusie sąsiedniej pinezki i wygląda jak jedna
+ *  popsuta ikona; `zIndexOffset` gwarantuje tylko to, że zawsze jest na wierzchu.
  *
  *  Kolejność jest w pełni deterministyczna (prominencja, potem id), więc ten sam zestaw pinezek
  *  daje ten sam układ przy każdym renderze, niezależnie od kolejności wejścia. Znacznik zbrodni

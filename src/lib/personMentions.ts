@@ -1,7 +1,7 @@
 /** Czy tekst wspomina konkretną osobę — w dowolnym przypadku gramatycznym.
  *
- *  Powód istnienia: werdykt wpisał „Agnieszka Rams była w galerii o 19:45 (potwierdza: Agnieszka Rams)" —
- *  osoba potwierdzała samą siebie, a to fałszywe potwierdzenie potrafiło zmienić jej status na
+ *  Werdykt potrafi wpisać „Agnieszka Rams była w galerii o 19:45 (potwierdza: Agnieszka Rams)" —
+ *  osoba potwierdza samą siebie, a takie fałszywe potwierdzenie mogłoby zmienić jej status na
  *  „oczyszczona". Żeby to wykryć, trzeba wiedzieć, czy potwierdzający jest wymieniony w fakcie, także
  *  jako „Agnieszki Rams", „Agnieszką Rams" czy „Markiem Dudą".
  *
@@ -11,6 +11,7 @@
  *  nie mogą zostać ze sobą pomylone. */
 
 import { accusativeOf, genitiveOf, suggestGender } from './polishNames';
+import { sameWordForm } from './facts';
 
 export interface MentionablePerson {
   fullName: string;
@@ -78,4 +79,18 @@ export function mentionsPerson(text: string, person: MentionablePerson, people: 
   if (!sharesLast && new RegExp(word(own.last)).test(text)) return true;
   const sharesFirst = others.some((o) => o.first.startsWith(own.first) || own.first.startsWith(o.first));
   return !sharesFirst && new RegExp(word(own.first)).test(text);
+}
+
+/** Czy tekst wymienia osobę ROLĄ z akt: pierwsze słowo każdej części roli („kierownik zmiany, właściciel
+ *  sklepu" → „kierownik", „właściciel") w dowolnej odmianie („kierownika", „właścicielem"). Rola to dane sprawy,
+ *  nie słownik — działa dla każdej roli, którą autor sprawy wpisał. */
+export function mentionsRole(text: string, role: string | undefined): boolean {
+  const heads = (role ?? '')
+    .toLowerCase()
+    .split(/[,;(]|\s+i\s+|\s+oraz\s+/)
+    .map((part) => part.trim().split(/\s+/)[0] ?? '')
+    .filter((w) => w.replace(/[^a-ząćęłńóśźż]/g, '').length >= 4);
+  if (heads.length === 0) return false;
+  const words = (text ?? '').toLowerCase().match(/[a-ząćęłńóśźż]+/g) ?? [];
+  return heads.some((h) => words.some((w) => sameWordForm(h, w)));
 }

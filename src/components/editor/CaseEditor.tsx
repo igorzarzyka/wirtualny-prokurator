@@ -19,7 +19,7 @@ import { newCaseId, suggestCaseCode } from '../../lib/caseIdentity';
 import { genderConflict, suggestGender } from '../../lib/polishNames';
 
 /** Płeć nowej osoby jest PUSTA, dopóki nie podpowie jej imię i nazwisko albo nie wybierze jej
- *  autor — walidacja „wybierz płeć" działa dopiero wtedy. Dawny domyślny „mężczyzna" przechodził
+ *  autor — walidacja „wybierz płeć" działa dopiero wtedy. Domyślny „mężczyzna" przechodziłby
  *  walidację po cichu i psuł odmianę w raporcie oraz formy w przesłuchaniu. */
 const UNSET_GENDER = '' as unknown as CaseData['suspects'][number]['gender'];
 
@@ -33,9 +33,8 @@ interface Props {
 }
 
 /** Pusty szkielet nowej sprawy — formularz wypełnia go danymi użytkownika.
- *  `id` i `caseCode` są nadawane w `createCaseTemplate`, a NIE tutaj: gdy powstawały w zasięgu
- *  modułu, wyliczały się raz na załadowanie strony, więc dwie sprawy założone bez odświeżenia
- *  dostawały ten sam kod — a ponieważ kod był kluczem zapisu, druga nadpisywała pierwszą. */
+ *  `id` i `caseCode` są nadawane w `createCaseTemplate`, a NIE tutaj: w zasięgu modułu wyliczałyby
+ *  się raz na załadowanie strony, więc dwie sprawy założone bez odświeżenia dostałyby ten sam kod. */
 const CASE_SKELETON: Omit<CaseData, 'id' | 'caseCode'> = {
   caseTitle: '',
   synopsis: '',
@@ -90,10 +89,9 @@ function createCaseTemplate(existingCodes: string[]): CaseData {
 
 /** Szkic NOWEJ sprawy trzymany w pamięci przeglądarki do chwili zapisu.
  *
- *  Powód istnienia: zamknięcie edytora przed zapisem gubiło cały formularz, a ponowne otwarcie
- *  losowało nowy kod sprawy — użytkownik widział na starcie jeden kod, a w raporcie inny,
- *  i nie miał jak tego powiązać. Teraz kod nadany przy pierwszym otwarciu przeżywa zamknięcie
- *  edytora i odświeżenie strony, aż do zapisu albo świadomego „zacznij od nowa". */
+ *  Zamknięcie edytora przed zapisem nie gubi formularza, a kod sprawy nadany przy pierwszym otwarciu
+ *  przeżywa zamknięcie edytora i odświeżenie strony, aż do zapisu albo świadomego „zacznij od nowa" —
+ *  użytkownik widzi na starcie ten sam kod, co potem w raporcie. */
 const DRAFT_KEY = 'wp_case_editor_draft';
 
 function loadDraft(): CaseData | null {
@@ -183,7 +181,7 @@ function validateCase(data: any): string[] {
     }
     // Notatki testowe są opcjonalne — prawdziwa sprawa nie zna odpowiedzi z góry. Jeśli ktoś
     // jednak wypełnia scenariusz testowy (do trybu automatycznego), musi być spójny: co najwyżej
-    // jeden "kłamca" — nie wymagamy już, żeby KAŻDA sprawa miała dokładnie jednego.
+    // jeden "kłamca" — nie wymagamy, żeby KAŻDA sprawa miała dokładnie jednego.
     req(!hasScenario || liars <= 1, `Scenariusz testowy: co najwyżej jeden podejrzany może być oznaczony jako kłamca (zaznaczono: ${liars}).`);
   }
 
@@ -276,8 +274,6 @@ function finalizeDraft(draft: CaseData): CaseData {
   // Sprawa musi mieć trwałą tożsamość, nawet gdy przyszła z ręcznie wklejonego JSON-a.
   if (!d.id) d.id = newCaseId();
 
-  // więc wymyślone tu krawędzie "pierwszy dowód → reszta" i tak nigdy nie były odczytywane.
-
   // Pola scenariuszowe zostają puste — pipeline generuje je w runtime z danych sprawy.
   d.confrontationSequence = d.confrontationSequence ?? [];
   d.szczegolowePerSuspect = d.szczegolowePerSuspect ?? {};
@@ -348,13 +344,12 @@ const Select: React.FC<{
 
 /** Lokalizacja dowodu: adres wpisuje autor, współrzędne przychodzą WYŁĄCZNIE z geokodowania.
  *
- *  Dawniej samo wpisanie pierwszego znaku w to pole tworzyło obiekt `location` ze środka mapy
- *  sprawy. Skutek był ten sam w każdej sprawie: wszystkie niezgeokodowane dowody sklejały się
- *  w jedną pinezkę w centrum miasta i wyglądały jak ustalone miejsca. Teraz adres i współrzędne
- *  są rozdzielone — adres bez współrzędnych to poprawny, jawnie pokazywany stan.
+ *  Adres i współrzędne są rozdzielone — adres bez współrzędnych to poprawny, jawnie pokazywany stan.
+ *  Gdyby wpisanie adresu tworzyło `location` ze środka mapy sprawy, wszystkie niezgeokodowane dowody
+ *  skleiłyby się w jedną pinezkę w centrum miasta i wyglądały jak ustalone miejsca.
  *
- *  Statusy geokodera są rozróżnione, bo wcześniej „nie znaleziono" i „padła sieć" mówiły
- *  użytkownikowi dokładnie to samo zdanie, a to dwa różne problemy z dwoma różnymi krokami. */
+ *  Statusy geokodera są rozróżnione, bo „nie znaleziono" i „padła sieć" to dwa różne problemy
+ *  z dwoma różnymi krokami. */
 const EvidenceLocationField: React.FC<{
   address: string;
   location: GeoLocation | undefined;
@@ -595,7 +590,7 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, existingCodes = [], o
       candidate = finalizeDraft(draft);
     }
     const validationErrors = validateCase(candidate);
-    // Kolizja kodu nie kasuje już żadnych danych (kluczem zapisu jest `id`), ale dwie sprawy
+    // Kolizja kodu nie kasuje żadnych danych (kluczem zapisu jest `id`), ale dwie sprawy
     // o tym samym numerze są na liście nie do rozróżnienia — dlatego blokujemy zapis.
     const code = typeof candidate.caseCode === 'string' ? candidate.caseCode.trim() : '';
     if (code && existingCodes.some((c) => c.trim() === code)) {
@@ -621,7 +616,7 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, existingCodes = [], o
     setDraft((prev) => ({
       ...prev,
       // Toggle: kliknięcie już zaznaczonego "kłamcy" wyłącza scenariusz (nikt nie jest kłamcą),
-      // zamiast wymuszać dokładnie jednego — scenariusz testowy jest teraz opcjonalny.
+      // zamiast wymuszać dokładnie jednego — scenariusz testowy jest opcjonalny.
       suspects: prev.suspects.map((s, i) => ({
         ...s,
         scenarioTruthful: i === idx ? (s.scenarioTruthful === false ? true : false) : true,
@@ -663,8 +658,6 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, existingCodes = [], o
       const { [removedId]: _dropped, ...restSzczegolowe } = prev.szczegolowePerSuspect;
 
       // Ostrzeżenie POKAZUJEMY w chwili usuwania, kiedy da się jeszcze cofnąć decyzję.
-      // Wcześniej dowód, który po tej operacji przestawał kogokolwiek dotyczyć, cicho
-      // wypadał z konfrontacji, a autor dowiadywał się o tym dopiero po przesłuchaniu.
       const orphaned = prev.keyEvidence.filter(
         (e) => e.kind !== 'scene' && e.suspectIds.length > 0 && e.suspectIds.every((id) => id === removedId)
       );
@@ -719,8 +712,7 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, existingCodes = [], o
     setDraft((prev) => ({ ...prev, keyEvidence: prev.keyEvidence.filter((_, i) => i !== idx) }));
 
   /** Zapisuje SAM adres. Współrzędne nie powstają tutaj nigdy — przychodzą wyłącznie z
-   *  geokodowania (`setEvidenceGeocoded`). Poprzednia wersja podstawiała środek mapy już przy
-   *  pierwszym wpisanym znaku, przez co każdy niezgeokodowany dowód udawał ustalone miejsce.
+   *  geokodowania (`setEvidenceGeocoded`), żeby niezgeokodowany dowód nie udawał ustalonego miejsca.
    *  Zmiana adresu unieważnia stare współrzędne: należały do poprzedniego adresu. */
   const setEvidenceAddress = (idx: number, value: string) =>
     setDraft((prev) => ({
@@ -965,9 +957,8 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, existingCodes = [], o
                       label="Imię i nazwisko"
                       value={s.fullName}
                       onChange={(v) => {
-                        // Dopóki autor nie wybrał płci sam, podpowiada ją forma imienia i nazwiska
-                        // („Ewa Nowicka" → kobieta). Wcześniej każda nowa osoba była po cichu
-                        // mężczyzną i raport pisał „Wobec Ewy Nowicki".
+                        // Dopóki autor nie wybrał płci sam, podpowiada ją forma imienia i nazwiska („Ewa Nowicka" →
+                        // kobieta).
                         const suggested = suggestGender(v);
                         setSuspect(idx, { fullName: v, ...(!s.genderConfirmed && suggested ? { gender: suggested } : {}) });
                       }}

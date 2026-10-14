@@ -10,9 +10,16 @@ import {
 import { callLLM, MODEL_PROSECUTOR } from './llmClient';
 import { judgeFactCoverage, FactJudgeResult } from './FactJudge';
 import { checkFormalRegister } from '../lib/politeness';
-import { sharesVerbatimRun } from '../lib/textLabels';
+import { quoteAppearsInText, sharesVerbatimRun } from '../lib/textLabels';
+import { mentionsPerson, type MentionablePerson } from '../lib/personMentions';
+import { sentencesOf } from '../lib/sentences';
+import { splitQuotes, inQuotes, quoteSpeakers } from '../lib/quoteParts';
+import { caseClockTimes, foreignClockTimes, foreignSpelledTimes } from '../lib/caseVocabulary';
+import { speculativeAsk, timesFromOthers } from '../lib/questionScope';
 import { buildCaseContextBlock } from './caseContext';
+import { alignNameForms } from '../lib/nameCases';
 import { FollowUpFocus, focusInstruction, pickFollowUpFocus, resolveFocus } from './followUpTargeting';
+import { secondLook } from './QuestionCheck';
 
 /** Pytanie razem z tematem, który prokurator faktycznie podjął.
  *  Temat wraca do wywołującego, żeby dało się go zapisać na wiadomości (`focusKind`/`focusRef`).
@@ -48,6 +55,8 @@ interface ProsecutorQuestionContext {
   /** Wątek narzucony przez maszynę stanów (faza doprecyzowania) — ma pierwszeństwo przed
    *  własnym wyborem tematu, żeby wskazany wątek został faktycznie domknięty. */
   forcedFocus?: { kind: FocusKind; ref: string };
+  /** Ustalenia z akt, którym pytanie nie może przeczyć (potwierdzone pobyty, osoby nieustalone). */
+  established?: string;
 }
 
 function extractLastName(fullName: string): string {
@@ -132,25 +141,21 @@ function previousProsecutorQuestions(messages: Message[], targetId: string): str
     .map((m) => m.text);
 }
 
-/** Zwraca tablicę "znaczących" sekwencji z wypowiedzi INNYCH podejrzanych — do antymix validation. */
-function otherSuspectSignificantPhrases(messages: Message[], targetId: string): string[] {
-  const phrases: string[] = [];
-  for (const m of messages) {
-    if (m.sender !== 'suspect' || m.suspectId === targetId) continue;
-    const sentences = m.text.split(/[.!?]+/);
-    for (const s of sentences) {
-      const trimmed = s.trim();
-      const words = trimmed.split(/\s+/);
-      if (words.length >= 6 && words.length <= 20) {
-        phrases.push(trimmed.toLowerCase());
-      }
-    }
-  }
-  return phrases;
-}
-
 interface ValidationFail {
-  reason: 'length' | 'no_addressing' | 'informal' | 'cross_evidence' | 'mixing' | 'foreign_quote' | 'loop' | 'garbled';
+  reason:
+    | 'length'
+    | 'no_addressing'
+    | 'informal'
+    | 'cross_evidence'
+    | 'foreign_quote'
+    | 'loop'
+    | 'garbled'
+    | 'wrong_attribution'
+    | 'unsourced_quote'
+    | 'unquoted_citation'
+    | 'foreign_time'
+    | 'others_time'
+    | 'speculative';
   matchedPrev?: string;
   /** Konkretne słowa, które złamały rejestr — trafiają do ostrzeżenia przy ponowieniu. */
   hits?: string[];
@@ -160,6 +165,52 @@ interface ValidationFail {
  *  słów) mimo sanitacji w llmClient — druga, niezależna warstwa zabezpieczenia. */
 function looksBroken(s: string): boolean {
   return s.length < 3 || /[\\%|]{2,}/.test(s) || !/[a-ząćęłńóśźż]{3,}/i.test(s);
+}
+
+/** Słowo zniekształcone przez model: ta sama sylaba z „ł" powtórzona w środku słowa („wychodziłałam").
+ *  Reguła budowy słowa (zdublowana końcówka), nie lista słów. */
+export function looksMisformed(text: string): boolean {
+  return /[a-ząćęłńóśźż]*(ł[a-ząćęłńóśźż])\1[a-ząćęłńóśźż]*/i.test(text ?? '');
+}
+
+/** Sklejone fragmenty: koniec cytatu wpada wprost w nazwę jego źródła, bez spacji ani znaku
+ *  interpunkcyjnego („…nie wychodziłemNagranie z kamery"). Pytanie składane z kawałków (cytat + kto
+ *  go wypowiedział) dotarłoby do przesłuchiwanego jako jeden nieczytelny ciąg.
+ *  Trzy wzorce, wszystkie niemożliwe w poprawnym polskim zdaniu: mała litera zaraz przed wielką,
+ *  cudzysłów zamykający zaraz przed literą i litera zaraz przed cudzysłowem otwierającym. */
+export function looksGlued(text: string): boolean {
+  const t = text ?? '';
+  return /[a-ząćęłńóśźż][A-ZĄĆĘŁŃÓŚŹŻ]/.test(t) || /["”][A-Za-ząćęłńóśźżĄĆĘŁŃÓŚŹŻ]/.test(t) || /[A-Za-ząćęłńóśźżĄĆĘŁŃÓŚŹŻ]„/.test(t);
+}
+
+/** Czy pytanie podpisuje cudzym nazwiskiem słowa, których ta osoba nie wypowiedziała.
+ *
+ *  Model potrafi podpisać słowa samego przesłuchiwanego — o nim samym — jako zeznanie innego
+ *  świadka. Dla odpowiadającego to pytanie o cudzą wypowiedź, której nigdy nie było.
+ *
+ *  Reguła STRUKTURALNA, bez listy czasowników atrybucji („zeznał", „twierdzi"…): kto naprawdę
+ *  wypowiedział cytat, mówi protokół. Zdanie pytania z tym cytatem nie może wymieniać z nazwiska
+ *  osoby sprawy, która go nie wypowiedziała, jeśli nie wymienia zarazem tej, która go wypowiedziała.
+ *  Adresat pytania się nie liczy — zwrot „Panie Sowa, inny świadek zeznał: …" niczego nie przypisuje. */
+export function misattributedQuote(text: string, ctx: ProsecutorQuestionContext): string | null {
+  const people = ctx.caseData?.suspects ?? [];
+  const everyone: MentionablePerson[] = [...people, ...(ctx.caseData?.victim ? [ctx.caseData.victim] : [])];
+  for (const sentence of sentencesOf(text)) {
+    for (const match of sentence.matchAll(/[„"]([^”"]{10,200})[”"]/g)) {
+      const quote = match[1];
+      // Kto to powiedział: dosłowne wystąpienie przed podobieństwem słów — inaczej podobne zdanie innej
+      // osoby „usprawiedliwiałoby" przypisanie cytatu niewłaściwej osobie.
+      const saidBy = quoteSpeakers(quote, ctx.messages ?? []);
+      const speakers = people.filter((p) => saidBy.includes(p.id));
+      if (speakers.length === 0) continue;
+      const rest = sentence.replace(match[0], ' ');
+      const named = people.filter((p) => p.id !== ctx.target?.id && mentionsPerson(rest, p, everyone));
+      if (named.some((p) => speakers.some((s) => s.id === p.id))) continue;
+      const wrong = named.find((p) => !speakers.some((s) => s.id === p.id));
+      if (wrong) return wrong.fullName;
+    }
+  }
+  return null;
 }
 
 function validateQuestion(
@@ -173,12 +224,12 @@ function validateQuestion(
     .replace(/^\*\*|\*\*$/g, '')
     .replace(/^["»«„]+|["»«„]+$/g, '')
     .trim();
-  if (looksBroken(trimmed)) return { ok: false, fail: { reason: 'garbled' } };
+  if (looksBroken(trimmed) || looksGlued(trimmed) || looksMisformed(trimmed)) return { ok: false, fail: { reason: 'garbled' } };
   if (trimmed.length < 30 || trimmed.length > 500) return { ok: false, fail: { reason: 'length' } };
 
-  // Rejestr sprawdzamy osobnym walidatorem: dawny `\b(Pan|Pani|Panie|Państwo)\b` odrzucał
-  // poprawne odmiany (Pana, Panu, Panią, Panem) wywołując zbędne retry, a jednocześnie
-  // przepuszczał zwroty na „Ty" gdziekolwiek indziej w zdaniu.
+  // Rejestr sprawdzamy osobnym walidatorem: prosty `\b(Pan|Pani|Panie|Państwo)\b` odrzucałby
+  // poprawne odmiany (Pana, Panu, Panią, Panem), wywołując zbędne retry, a jednocześnie
+  // przepuszczałby zwroty na „Ty" gdziekolwiek indziej w zdaniu.
   const register = checkFormalRegister(trimmed);
   if (!register.ok) {
     return {
@@ -187,7 +238,7 @@ function validateQuestion(
     };
   }
 
-  // Cross-evidence ID check
+  // Pytanie z okazanym dowodem nie może wymieniać identyfikatora innego dowodu.
   if (ctx.citedEvidence) {
     const allowedId = ctx.citedEvidence.id;
     for (const ev of ctx.caseData.keyEvidence) {
@@ -196,19 +247,14 @@ function validateQuestion(
     }
   }
 
-  // Wykryj cytowanie wypowiedzi innego podejrzanego jako słów tego, którego się przesłuchuje.
-  const lowerTrimmed = trimmed.toLowerCase();
-  const otherPhrases = otherSuspectSignificantPhrases(ctx.messages, ctx.target.id);
-  const mixingAttributionRegex = /(twierdzi|powiedział|powiedziała|zeznał|zeznała|wspomniał|wspomniała|mówił|mówiła)\s+(pan|pani|pana|panu)/i;
-  if (mixingAttributionRegex.test(trimmed)) {
-    for (const phrase of otherPhrases) {
-      if (lowerTrimmed.includes(phrase)) return { ok: false, fail: { reason: 'mixing' } };
-    }
-  }
-
   // Dosłowny cytat z zeznań INNEJ osoby — bez względu na formę atrybucji. Pod zakładką
-  // przesłuchiwanego lądowały wtedy całe zdania kogoś innego, a model odpowiadający za świadka
-  // potrafił je kontynuować w pierwszej osobie. Streszczenie w trzeciej osobie przechodzi.
+  // przesłuchiwanego lądowałyby całe zdania kogoś innego, a model odpowiadający za świadka
+  // potrafi je kontynuować w pierwszej osobie. Streszczenie w trzeciej osobie przechodzi.
+  // Cytat podpisany nazwiskiem osoby, która go nie wypowiedziała — także wtedy, gdy w
+  // rzeczywistości padł z ust przesłuchiwanego.
+  const misattributed = misattributedQuote(trimmed, ctx);
+  if (misattributed) return { ok: false, fail: { reason: 'wrong_attribution', hits: [misattributed] } };
+
   const foreignSpeaker = (ctx.messages ?? []).find(
     (m) => m.sender === 'suspect' && m.suspectId !== ctx.target.id && sharesVerbatimRun(trimmed, m.text)
   )?.suspectId;
@@ -217,29 +263,143 @@ function validateQuestion(
     return { ok: false, fail: { reason: 'foreign_quote', hits: [name] } };
   }
 
+  // Cytat w pytaniu musi paść dosłownie w protokole albo w aktach — pytanie nie może przypisywać
+  // nikomu słów, których nie wypowiedział („włamanie, które Pan opisał").
+  const unsourced = unsourcedQuote(trimmed, ctx);
+  if (unsourced) return { ok: false, fail: { reason: 'unsourced_quote', hits: [unsourced] } };
+  // Słowa z zeznań wplecione BEZ cudzysłowu („powiedział Pan, że zaniosłem go do samochodu",
+  // „Jan Nowak zeznał nikogo tam nie mogłem widzieć") — pytanie brzmi wtedy, jakby prokurator mówił
+  // w pierwszej osobie za świadka.
+  const unquoted = unquotedCitation(trimmed, ctx);
+  if (unquoted) return { ok: false, fail: { reason: 'unquoted_citation', hits: [unquoted] } };
+  // Godzina w pytaniu musi padać w materiale sprawy — inaczej pytanie myli godziny („około 21:35"
+  // o wiadomości wysłanej o 22:35 jest wykrywane tylko, gdy 21:35 nie pada nigdzie; zawsze jednak
+  // odpada godzina wymyślona).
+  const times = [
+    ...foreignClockTimes(trimmed, caseClockTimes(ctx.caseData, ctx.messages ?? [])),
+    ...foreignSpelledTimes(trimmed, ctx.caseData, ctx.messages ?? []),
+  ];
+  if (times.length > 0) return { ok: false, fail: { reason: 'foreign_time', hits: times } };
+  // Godzina, którą podała WYŁĄCZNIE inna osoba, przypisana przesłuchiwanemu („co robił Pan w domu od 19:25",
+  // choć 19:25 podał inny świadek). Z autorem w tym samym zdaniu — wolno.
+  const othersTimes = timesFromOthers(trimmed, ctx.caseData, ctx.messages ?? [], ctx.target.id);
+  if (othersTimes.length > 0) return { ok: false, fail: { reason: 'others_time', hits: othersTimes } };
+  // Pytanie o domysł („kim mógł być ten mężczyzna") — świadek zeznaje o tym, co widział, słyszał i wie.
+  const guess = speculativeAsk(trimmed);
+  if (guess) return { ok: false, fail: { reason: 'speculative', hits: [guess] } };
+
   // Odrzuć jeśli pytanie jest zbyt podobne do któregoś już zadanego tej osobie.
   const prevQuestions = previousProsecutorQuestions(ctx.messages, ctx.target.id);
   const loopCheck = looksLikePreviousQuestion(trimmed, prevQuestions);
   if (loopCheck.loop) return { ok: false, fail: { reason: 'loop', matchedPrev: loopCheck.matchedPrev } };
 
-  return { ok: true, text: trimmed };
+  // Imię i nazwisko w jednym przypadku („Jana Nowak" → „Jana Nowaka").
+  return { ok: true, text: alignNameForms(trimmed, [...ctx.caseData.suspects, ...(ctx.caseData.victim ? [ctx.caseData.victim] : [])]) };
 }
 
+/** Bramka pytania: reguły kodu (`validateQuestion`), a po nich drugie spojrzenie (`QuestionCheck`) —
+ *  forma na „ty" w trybie rozkazującym i to samo pytanie innymi słowami do osoby, która już na nie
+ *  odpowiedziała. Powtórzenie sprawdzamy tylko w pytaniu z WOLNYM wyborem tematu: wątek narzucony przez
+ *  maszynę stanów (dociśnięcie sprzeczności, okazanie dowodu) jest celowy. */
+async function acceptQuestion(
+  raw: string,
+  ctx: ProsecutorQuestionContext
+): Promise<{ ok: true; text: string } | { ok: false; fail: ValidationFail }> {
+  const v = validateQuestion(raw, ctx);
+  if (v.ok !== true) return v;
+  const names = [...ctx.caseData.suspects.map((s) => s.fullName), ctx.caseData.victim?.fullName ?? ''];
+  const look = await secondLook(v.text, {
+    messages: ctx.messages ?? [],
+    targetId: ctx.target.id,
+    names,
+    checkRepeat: !ctx.forcedFocus && !ctx.citedEvidence,
+  });
+  if (!look) return v;
+  if ('informal' in look) return { ok: false, fail: { reason: 'informal', hits: look.informal } };
+  console.warn('[Prosecutor] to samo pytanie innymi słowami — ponawiam:', v.text);
+  return { ok: false, fail: { reason: 'loop', matchedPrev: look.repeat } };
+}
+
+/** Najmniej tyle kolejnych słów z czyjejś odpowiedzi poza cudzysłowem to przepisane zeznanie. */
+const UNQUOTED_RUN_WORDS = 5;
+
+/** Fragment pytania POZA cudzysłowem, który dosłownie powtarza co najmniej pięć kolejnych słów
+ *  z odpowiedzi kogokolwiek — albo `null`. Reguła strukturalna: przytoczone słowa idą w „…",
+ *  a streszczenie jest własnymi słowami prokuratora w trzeciej osobie. */
+export function unquotedCitation(text: string, ctx: ProsecutorQuestionContext): string | null {
+  const outside = splitQuotes(text)
+    .filter((part) => !part.quoted)
+    .map((part) => part.text)
+    .join(' … ');
+  for (const m of (ctx.messages ?? []).filter((x) => x.sender === 'suspect')) {
+    if (sharesVerbatimRun(outside, m.text, UNQUOTED_RUN_WORDS)) return m.text.slice(0, 80);
+  }
+  // Słowo w pierwszej osobie czasu przeszłego („wychodziłam") spoza cudzysłowu, które padło w czyimś
+  // zeznaniu: prokurator mówi o świadku w trzeciej osobie, więc to wpleciony fragment zeznania.
+  for (const word of outside.match(/[a-ząćęłńóśźż]+ł(?:em|am)(?![a-ząćęłńóśźż])/gi) ?? []) {
+    const own = new RegExp(`(?<![a-ząćęłńóśźż])${word}(?![a-ząćęłńóśźż])`, 'i');
+    if ((ctx.messages ?? []).some((m) => m.sender === 'suspect' && own.test(m.text))) return word;
+  }
+  // Słowa przytoczone W aktach (treść wiadomości, wpis w notatce) — w opisie dowodu stoją w cudzysłowie,
+  // więc i w pytaniu muszą. Nazwa dowodu i jego zwykły opis się nie liczą.
+  for (const e of ctx.caseData?.keyEvidence ?? []) {
+    for (const part of splitQuotes(e.description ?? '')) {
+      if (part.quoted && sharesVerbatimRun(outside, part.text, UNQUOTED_RUN_WORDS)) return part.text.slice(0, 80);
+    }
+  }
+  return null;
+}
+
+/** Pierwszy cytat w pytaniu (co najmniej trzy słowa), który nie padł ani w protokole, ani w aktach. */
+export function unsourcedQuote(text: string, ctx: ProsecutorQuestionContext): string | null {
+  const sources = [
+    ...(ctx.messages ?? []).filter((m) => m.sender === 'suspect').map((m) => m.text),
+    ...(ctx.caseData?.keyEvidence ?? []).flatMap((e) => [e.label ?? '', e.description ?? '', e.confrontation?.text ?? '']),
+    ctx.caseData?.synopsis ?? '',
+  ];
+  for (const part of splitQuotes(text)) {
+    if (!part.quoted || part.text.trim().split(/\s+/).length < 3) continue;
+    if (!sources.some((src) => quoteAppearsInText(part.text, src))) return part.text;
+  }
+  return null;
+}
+
+/** Dyscyplina pytania — wspólna dla każdego promptu prokuratora.
+ *
+ *  Bez tych zasad model pyta o domysły świadka („kto Pana zdaniem…"), buduje pytania na własnych
+ *  przypuszczeniach, przypisuje świadkowi wrażenia, których ten nie wyraził, i tej samej osobie kilka
+ *  razy zadaje pytanie „czy ktoś może to potwierdzić". To zasady procedury, więc obowiązują w każdym
+ *  pytaniu, niezależnie od fazy i sprawy. */
+export const QUESTION_DISCIPLINE = `- Pytaj o to, co świadek WIDZIAŁ, SŁYSZAŁ, ZROBIŁ albo WIE z własnej obserwacji — NIE o jego domysły,
+  przypuszczenia ani opinie o innych osobach.
+- Opieraj pytanie WYŁĄCZNIE na tym, co padło w protokole albo jest w materiale sprawy — nie na własnych
+  przypuszczeniach.
+- NIE przypisuj świadkowi wrażeń, emocji, ocen ani słów, których sam nie wypowiedział.
+- Pytanie, czy ktoś może potwierdzić wersję świadka, zadajesz tej osobie NAJWYŻEJ RAZ w całym przesłuchaniu —
+  jeśli jest już na liście wcześniejszych pytań, zapytaj o coś innego.
+- NIE zakładaj w pytaniu osób, miejsc ani zdarzeń, których nie ma w protokole ani w aktach (np. „sąsiad, który mógł
+  Panią widzieć", gdy nikt takiego nie wymienił).
+- Przywołując czyjeś słowa, cytuj je DOSŁOWNIE w cudzysłowie „…" i podawaj osobę, która je wypowiedziała.
+  Osoby, godziny i dowody podawaj dokładnie tak, jak stoją w źródle — nie łącz faktów z różnych wypowiedzi.
+- NIE zakładaj w pytaniu jako FAKTU tego, co twierdzi tylko jeden świadek, ani tego, czemu przeczy dowód z akt.
+  Przywołaj to jako jego twierdzenie („świadek X twierdzi, że…") albo zapytaj o to wprost.
+- NIE twierdź samodzielnie, że wypowiedzi się wykluczają. Rozbieżność wolno wskazać tylko wtedy, gdy instrukcja
+  podaje oba cytaty — wtedy zacytuj oba. Brak informacji nie jest rozbieżnością.`;
+
 /** Losowo wybiera 1-2 z deepeningTemplates lub używa generic templates jako fallback.
- *  Fallback jest odmieniony wg płci świadka — wcześniej zawierał ukośniki („zachowała /
- *  zachował Pani/Pan"), które model przepisywał wprost do pytania. */
+ *  Fallback jest odmieniony wg płci świadka — bez ukośników („zachowała / zachował Pani/Pan"),
+ *  które model przepisywałby wprost do pytania. */
 function pickDeepeningOptions(ctx: ProsecutorQuestionContext): string[] {
   const pool = ctx.deepeningTemplates;
   if (pool && pool.length > 0) {
     const shuffled = [...pool].sort(() => Math.random() - 0.5);
     return shuffled.slice(0, 2);
   }
-  const female = ctx.target.gender === 'F';
-  const zachowal = female ? 'zachowała' : 'zachował';
-  const panPani = female ? 'Pani' : 'Pan';
+  // Pytania o NOWĄ informację — nie „czy zachował Pan paragon…" ani „czy ktoś inny może to potwierdzić"
+  // po dowodzie, który sam jest potwierdzeniem, i nie bez odniesienia („tę kwestię").
   return [
-    `czy ${zachowal} ${panPani} paragon lub inny dowód potwierdzający tę kwestię`,
-    'czy ktoś inny (sąsiad, kierowca, współpracownik, świadek) może to potwierdzić',
+    'co dokładnie działo się bezpośrednio przed tym i bezpośrednio po tym, o czym świadek mówił',
+    'kto jeszcze był wtedy w pobliżu i co robił',
   ];
 }
 
@@ -262,15 +422,16 @@ function buildSystemPrompt(
   // Lista nieporuszonych wątków, z których LLM może wybrać następny temat.
   const availableTopicsBlock =
     ctx.availableTopics && ctx.availableTopics.length > 0
-      ? `\nDOZWOLONE NOWE TEMATY (wybierz JEDEN który JESZCZE NIE był pytany):\n${ctx.availableTopics.map((t, i) => `  - ${t}`).join('\n')}\n`
+      ? `\nDOZWOLONE NOWE TEMATY (wybierz JEDEN który JESZCZE NIE był pytany):\n${ctx.availableTopics.map((t) => `  - ${t}`).join('\n')}\n`
       : '';
 
   const evidenceBlock = ctx.citedEvidence
-    ? `\nDOWÓD DO KONFRONTACJI (cytuj WYŁĄCZNIE poniższą treść — NIE dodawaj własnych szczegółów):\n  Treść: "${ctx.citedEvidence.text}"\n  ZAKAZ dodawania szczegółów lokalizacji, czasu, osób spoza powyższej treści. Jeśli świadek nie wspomniał miejsca, NIE zakładaj go.\n`
+    ? `\nDOWÓD DO KONFRONTACJI: ${inQuotes(ctx.citedEvidence.label)} (cytuj WYŁĄCZNIE poniższą treść — NIE dodawaj własnych szczegółów):\n  Treść: "${ctx.citedEvidence.text}"\n  Pytanie MUSI nazwać ten dowód i odnieść go do tego, co świadek SAM powiedział. Jeśli dowód jest ZGODNY z wersją świadka — NIE pytaj, czy ktoś to potwierdzi; zapytaj o szczegół, którego dowód nie obejmuje (co działo się dalej, kto jeszcze był obecny).\n  ZAKAZ dodawania szczegółów lokalizacji, czasu, osób spoza powyższej treści. Jeśli świadek nie wspomniał miejsca, NIE zakładaj go.\n`
     : '';
 
-  const unknownBlock =
-    coverage.unknown.length > 0
+  const unknownBlock = ctx.citedEvidence
+    ? ''
+    : coverage.unknown.length > 0
       ? `\nBRAKUJĄCE SZCZEGÓŁY DO USTALENIA (wybierz 1-2 i zapytaj o nie):\n${coverage.unknown
           .map((f, i) => `  ${i + 1}. ${f.questionFragment}`)
           .join('\n')}\n`
@@ -301,56 +462,38 @@ ${ctx.crossWitnessContradictions
   .join('\n')}
 
 JEŚLI któraś z tych sprzeczności dotyczy obecnego świadka (${ctx.target.fullName}) i jest istotna dla tematu —
-MOŻESZ ją wykorzystać formułując pytanie typu: "Świadek X zeznał Y, ${ctx.target.gender === 'F' ? 'Pani' : 'Pan'} twierdzi Z. Jak to wyjaśnić?".
+MOŻESZ ją wykorzystać formułując pytanie typu: "Świadek X zeznał, że … (streszczenie w trzeciej osobie), a ${ctx.target.gender === 'F' ? 'Pani' : 'Pan'} — że … . Jak to wyjaśnić?".
+Słowa świadków cytuj WYŁĄCZNIE w cudzysłowie „…"; bez cudzysłowu — tylko streszczenie w trzeciej osobie.
 Nie używaj jednak każdej sprzeczności na siłę — tylko gdy pasuje do tematu tury.
 `
       : '';
 
-  const inconsistencyBlock = `
-═══ WYKRYJ NIESPÓJNOŚCI W WYPOWIEDZIACH ŚWIADKA ═══
-
-KIEDY uznać że jest niespójność:
-- ŚWIADEK SAM podał DWA fakty które się wzajemnie wykluczają w obrębie własnych wypowiedzi
-- Np. świadek mówi "byłem tam 30 minut" i osobno "byłem od 21:00 do 21:10" → 10 min vs 30 min
-- Np. świadek mówi "spotkałem 5 osób" i osobno wymienił 3 nazwiska + "nikogo więcej"
-- Np. świadek deklaruje "byłem sam" i osobno "kolega też tam był"
-
-KIEDY NIE uznawać że jest niespójność:
-- Gdy porównanie wymaga WIEDZY ZEWNĘTRZNEJ (typowy czas spaceru, dystans między adresami,
-  ceny rynkowe, godziny otwarcia sklepów, czasy podróży komunikacją). Tej wiedzy NIE MASZ.
-- Brak deklaracji czasu/dystansu przez świadka = brak niespójności (nawet jeśli sekwencja
-  godzin wydaje się długa). NIE WYMYŚLAJ standardowych wartości ani szacunków.
-
-TEST: jeśli musiałbyś użyć słowa "standardowy", "typowy", "zwykle zajmuje", "powinien być",
-"zazwyczaj" → NIE jest to niespójność wewnętrzna. NIE pytaj o nią.
-
-Jeśli wykryłeś PRAWDZIWĄ wewnętrzną niespójność (świadek się sam wykluczył dwoma swoimi
-twierdzeniami) → pytanie o nią ZASTĘPUJE standardowe deepening. Inaczej zadaj pytanie standardowe.
-`;
-
   // Pełny kontekst sprawy zamiast samego imienia ofiary: synopsis, profil świadka i chronologia
-  // były wypełniane w formularzu, ale nie czytał ich żaden prompt.
+  // z formularza.
   const victimBlock = `\n═══ KONTEKST SPRAWY ═══
 ${buildCaseContextBlock(ctx.caseData, ctx.target)}
 ZAWSZE używaj wyłącznie imienia i nazwiska "${ctx.caseData.victim.fullName}" mówiąc o ofierze. NIGDY nie wymyślaj innych imion.
 `;
 
   return `Jesteś prokuratorem w polskim procesie karnym. Sformułuj JEDNO pytanie. Maksymalnie 2 zdania.
-${victimBlock}${ledgerBlock}${availableTopicsBlock}${unknownBlock}${knownBlock}${evidenceBlock}${crossWitnessBlock}${inconsistencyBlock}
+${victimBlock}${ctx.established ? `\n${ctx.established}\n` : ''}${ledgerBlock}${availableTopicsBlock}${unknownBlock}${knownBlock}${evidenceBlock}${crossWitnessBlock}
 ZASADY:
 - Zwracaj się do świadka: "${addressing}". Płeć ${genderHint}.
 - Polski język prokuratorski, formalny.
 - NIE powtarzaj poprzednich pytań — używaj zupełnie innego słownictwa niż w poprzednich turach do tej osoby.
 - NIE atrybuuj świadkowi wypowiedzi innych osób.
 - NIE wymyślaj dowodów spoza opisu sprawy.
+${QUESTION_DISCIPLINE}
 
 ODPOWIEDZ TYLKO TREŚCIĄ PYTANIA. Bez prefiksu "Pytanie:", bez cudzysłowów, bez komentarza.${warningBlock}`;
 }
 
 function buildRetryWarning(fail: ValidationFail, ctx: ProsecutorQuestionContext): string | null {
   if (fail.reason === 'garbled') {
-    return `═══ POPRZEDNIA GENERACJA BYŁA USZKODZONA ═══
-Zwróć WYŁĄCZNIE treść pytania po polsku, bez żadnych innych znaków czy fragmentów.`;
+    return `═══ POPRZEDNIA GENERACJA BYŁA NIECZYTELNA ═══
+Zwróć WYŁĄCZNIE treść pytania po polsku, bez żadnych innych znaków czy fragmentów.
+Fragmenty zdania NIE MOGĄ się skleić: cytat zamknij cudzysłowem, a informację o tym, kto te słowa
+wypowiedział, oddziel spacją i przecinkiem („…nie wychodziłem", jak zeznał Jan Kowalski).`;
   }
   if (fail.reason === 'loop' && fail.matchedPrev) {
     const forbiddenWords = Array.from(bigramsOf(fail.matchedPrev))
@@ -358,9 +501,9 @@ Zwróć WYŁĄCZNIE treść pytania po polsku, bez żadnych innych znaków czy f
       .map((b) => b.replace('_', ' '))
       .join(', ');
     return `═══ KRYTYCZNE OSTRZEŻENIE — POPRZEDNIA PRÓBA POWTARZAŁA POPRZEDNIE PYTANIE ═══
-Pytałeś już o to samo wcześniej. Musisz zmienić temat lub kąt pytania.
-ZAKAZ używania fraz: ${forbiddenWords}.
-Sformułuj pytanie używając ZUPEŁNIE innych słów / innej perspektywy.`;
+Pytałeś już o to samo wcześniej: „${fail.matchedPrev.slice(0, 240)}" — i świadek na to odpowiedział.
+Zapytaj o coś, czego ta osoba JESZCZE nie wyjaśniła. Inne słowa przy tym samym temacie to nadal powtórzenie.
+ZAKAZ używania fraz: ${forbiddenWords}.`;
   }
   if (fail.reason === 'length') {
     return `═══ POPRZEDNIA PRÓBA MIAŁA ZŁĄ DŁUGOŚĆ ═══
@@ -378,11 +521,6 @@ Prokurator w polskim procesie karnym NIGDY nie zwraca się do przesłuchiwanego 
 Przepisz pytanie w formie grzecznościowej: "${buildAddressing(ctx.target)}", "czy ${ctx.target.gender === 'F' ? 'Pani' : 'Pan'} pamięta", "proszę wyjaśnić".
 ZAKAZ słów: Ty, Ciebie, Tobie, Twój, Twoja, "powiedz", "wyjaśnij mi", "pamiętasz".`;
   }
-  if (fail.reason === 'mixing') {
-    return `═══ POPRZEDNIA PRÓBA PRZYPISAŁA ŚWIADKOWI CUDZE SŁOWA ═══
-Zdanie, które zacytowałeś, wypowiedziała INNA osoba. Nie przypisuj go ${buildAddressing(ctx.target)}.
-Zadaj pytanie o to, co powiedział TEN świadek, albo wyraźnie zaznacz, że cytujesz innego świadka z imienia i nazwiska.`;
-  }
   if (fail.reason === 'foreign_quote') {
     const who = fail.hits?.[0] ?? 'inna osoba';
     return `═══ POPRZEDNIA PRÓBA PRZEPISAŁA DOSŁOWNIE ZEZNANIE INNEJ OSOBY (${who}) ═══
@@ -393,6 +531,37 @@ i zapytaj ${buildAddressing(ctx.target)} o JEGO/JEJ własną wiedzę na ten tema
     return `═══ POPRZEDNIA PRÓBA POWOŁAŁA SIĘ NA NIEWŁAŚCIWY DOWÓD ═══
 W tym pytaniu wolno odwołać się WYŁĄCZNIE do dowodu podanego w bloku „DOWÓD DO KONFRONTACJI".
 Nie wymieniaj żadnych innych dowodów ani ich oznaczeń.`;
+  }
+  if (fail.reason === 'unsourced_quote') {
+    return `═══ POPRZEDNIA PRÓBA ZACYTOWAŁA SŁOWA, KTÓRE NIE PADŁY („${fail.hits?.[0] ?? ''}") ═══
+W cudzysłowie wolno umieścić WYŁĄCZNIE słowa, które dosłownie padły w protokole albo stoją w aktach. Nie
+przypisuj świadkowi opisu, którego nie złożył — zapytaj wprost o fakt.`;
+  }
+  if (fail.reason === 'unquoted_citation') {
+    return `═══ POPRZEDNIA PRÓBA WPLOTŁA SŁOWA Z ZEZNAŃ BEZ CUDZYSŁOWU ═══
+Przytaczając czyjeś słowa, ujmij je DOSŁOWNIE w cudzysłów „…" i podaj, kto je wypowiedział. Jeśli nie cytujesz —
+streść je własnymi słowami w trzeciej osobie („świadek zeznał, że nie widział nikogo"). Nigdy nie mów
+w pierwszej osobie świadka („zaniosłem", „nie mogłem widzieć") poza cudzysłowem.`;
+  }
+  if (fail.reason === 'foreign_time') {
+    return `═══ POPRZEDNIA PRÓBA PODAŁA GODZINĘ, KTÓREJ NIE MA W MATERIALE (${(fail.hits ?? []).join(', ')}) ═══
+Godziny podawaj wyłącznie tak, jak padły w protokole albo stoją w aktach.`;
+  }
+  if (fail.reason === 'others_time') {
+    return `═══ POPRZEDNIA PRÓBA PRZYPISAŁA ŚWIADKOWI CUDZĄ GODZINĘ (${(fail.hits ?? []).join(', ')}) ═══
+Tę godzinę podała inna osoba, nie ${buildAddressing(ctx.target)}. Godziny o samym świadku podawaj tak, jak ON je
+podał albo jak stoją w aktach. Cudzą godzinę wolno przytoczyć tylko razem z jej autorem („X zeznał, że o …").`;
+  }
+  if (fail.reason === 'speculative') {
+    return `═══ POPRZEDNIA PRÓBA PYTAŁA O DOMYSŁ („${fail.hits?.[0] ?? ''}") ═══
+Świadek zeznaje o tym, co SAM widział, słyszał albo wie — nie o to, kim ktoś mógł być ani co mogło się stać.
+Zapytaj o fakt: co świadek widział lub słyszał, z kim rozmawiał, co wie i skąd.`;
+  }
+  if (fail.reason === 'wrong_attribution') {
+    const who = fail.hits?.[0] ?? 'wskazana osoba';
+    return `═══ POPRZEDNIA PRÓBA PODPISAŁA CYTAT NIEWŁAŚCIWYM NAZWISKIEM (${who}) ═══
+Przypisałeś tej osobie słowa, których ona nie wypowiedziała. Cytuj WYŁĄCZNIE to, co dana osoba
+naprawdę powiedziała w materiale powyżej, albo nie podawaj autora wcale i zapytaj wprost o fakt.`;
   }
   return null;
 }
@@ -426,8 +595,8 @@ async function chooseFocus(ctx: ProsecutorQuestionContext): Promise<FollowUpFocu
     messages: ctx.messages,
     caseData: ctx.caseData,
     crossWitness: ctx.crossWitnessContradictions,
-    // W pytaniach szczegółowych dowód nie jest tematem — przedstawi go faza konfrontacji.
-    // Gdy tu wygrywał, osoba z dowodami nigdy nie dostawała pytania o relację z ofiarą.
+    // W pytaniach szczegółowych dowód nie jest tematem — przedstawi go faza konfrontacji. Gdyby tu
+    // wygrywał, osoba z dowodami nigdy nie dostałaby pytania o relację z ofiarą.
     includeEvidence: ctx.phase !== 'pytania_szczegolowe',
   };
   const first = pickFollowUpFocus(base);
@@ -494,7 +663,7 @@ PRZYKŁADY KLASYFIKACJI dla wypowiedzi "Pracowałem w kuchni La Bella do 22:45. 
     • "piwo i papierosy" — marka, ilość, cena NIE PODANE
     • "tylnymi drzwiami" — czy ktoś z personelu widział wyjście, NIE PODANE
     • "kuchnia La Bella" — co konkretnie świadek robił, kto był obok, NIE PODANE
-    • "powrót na Podchorążych" — czy sąsiad/monitoring potwierdzi, NIE PODANE
+    • "powrót na Podchorążych" — którędy wracał i o której był na miejscu, NIE PODANE
 
 KRYTYCZNE ZAKAZY:
 - ZAKAZ pytania o cokolwiek z Typu A (świadek już to podał).
@@ -504,22 +673,8 @@ KRYTYCZNE ZAKAZY:
 KROK 2 — CEL TEGO KONKRETNEGO PYTANIA (ważniejszy niż sam wybór elementu Typu B):
 ${focusBlock}
 
-KROK 3 — WYKRYJ NIESPÓJNOŚCI WEWNĘTRZNE (rzadkie, ale priorytetowe):
-
-KIEDY uznać że jest niespójność:
-- ŚWIADEK SAM podał DWA fakty które się wykluczają w obrębie swoich wypowiedzi
-- Np. "byłem tam 30 minut" + osobno "od 21:00 do 21:10" → 10 vs 30 min
-- Np. "byłem sam w kuchni" + osobno "Kowalski był ze mną"
-
-KIEDY NIE uznawać że jest niespójność:
-- Gdy porównanie wymaga WIEDZY ZEWNĘTRZNEJ (typowy czas spaceru, dystans między adresami,
-  ceny rynkowe). Tej wiedzy NIE MASZ — NIE WYMYŚLAJ standardowych wartości.
-- Brak deklaracji czasu/dystansu przez świadka = brak niespójności.
-
-TEST: jeśli musiałbyś użyć "standardowy", "typowy", "zazwyczaj zajmuje" → NIE pytaj o to.
-
-Jeśli wykryłeś PRAWDZIWĄ wewnętrzną niespójność → pytanie o nią ZASTĘPUJE deepening Typu B.
-Inaczej standardowe deepening Typu B.
+ZASADY PYTANIA:
+${QUESTION_DISCIPLINE}
 
 ZWRACANIE SIĘ: "${addressing}". Płeć ${ctx.target.gender === 'F' ? 'kobieca' : 'męska'}.
 Polski język prokuratorski, formalny. Max 2 zdania.
@@ -530,17 +685,16 @@ ODPOWIEDZ TYLKO TREŚCIĄ PYTANIA. Bez prefiksu, bez cudzysłowów, bez komentar
 
   try {
     const raw = await callLLM(system, userContent, 0.5, 250, MODEL_PROSECUTOR);
-    const v = validateQuestion(raw, ctx);
+    const v = await acceptQuestion(raw, ctx);
     if (v.ok === true) return { text: v.text, ...tracker };
 
-    // Ponowienie obsługuje KAŻDY powód odrzucenia, nie tylko zapętlenie. Wcześniej pytanie
-    // odrzucone za rejestr albo długość przepadało bez próby naprawy i tura schodziła na
-    // sztywny szablon — mimo że model dostaje konkretną wskazówkę i zwykle poprawia za drugim razem.
+    // Ponowienie obsługuje KAŻDY powód odrzucenia, nie tylko zapętlenie — model dostaje konkretną wskazówkę
+    // i zwykle poprawia pytanie za drugim razem.
     const retryWarning = buildRetryWarning(v.fail, ctx);
     if (retryWarning) {
       console.warn(`[Prosecutor extract] ${v.fail.reason}, ponawiam z ostrzeżeniem`);
       const raw2 = await callLLM(`${system}\n\n${retryWarning}`, userContent, 0.45, 250, MODEL_PROSECUTOR);
-      const v2 = validateQuestion(raw2, ctx);
+      const v2 = await acceptQuestion(raw2, ctx);
       if (v2.ok === true) return { text: v2.text, ...tracker };
     }
     return null;
@@ -600,13 +754,13 @@ ${prevBlock}
 ZADANIE: sformułuj JEDNO pytanie o fakt, który może potwierdzić lub obalić wersję ${accused.fullName}
 (zaobserwowane osoby, pojazdy, rozmowy, znajomości) — w granicach związku opisanego wyżej.
 NIE pytaj o to, co przesłuchiwany już zeznał. NIE cytuj dosłownie — parafrazuj.
+${QUESTION_DISCIPLINE}
 Zwracaj się do świadka: "${addressing}". Maksymalnie 2 zdania. Formalny język prokuratorski.
 
 ODPOWIEDZ TYLKO TREŚCIĄ PYTANIA. Bez prefiksu, bez cudzysłowów.`;
 
-  // Pytanie weryfikacyjne przechodzi przez tę samą bramkę co każde inne. Wcześniej sprawdzano
-  // tu wyłącznie długość, więc jedyną ścieżką, którą do protokołu trafiało pytanie na „ty",
-  // pytanie zapętlone albo przypisujące świadkowi cudze słowa, była właśnie ta funkcja.
+  // Pytanie weryfikacyjne przechodzi przez tę samą bramkę co każde inne (rejestr, zapętlenie, cudze słowa),
+  // nie tylko przez limit długości.
   const ctx: ProsecutorQuestionContext = {
     phase: 'konfrontacja',
     target,
@@ -619,14 +773,14 @@ ODPOWIEDZ TYLKO TREŚCIĄ PYTANIA. Bez prefiksu, bez cudzysłowów.`;
 
   try {
     const raw = await callLLM(system, userContent, 0.5, 250, MODEL_PROSECUTOR);
-    const v = validateQuestion(raw, ctx);
+    const v = await acceptQuestion(raw, ctx);
     if (v.ok === true) return v.text;
 
     const retryWarning = buildRetryWarning(v.fail, ctx);
     if (retryWarning) {
       console.warn(`[Prosecutor verification] ${v.fail.reason}, ponawiam z ostrzeżeniem`);
       const raw2 = await callLLM(`${system}\n\n${retryWarning}`, userContent, 0.45, 250, MODEL_PROSECUTOR);
-      const v2 = validateQuestion(raw2, ctx);
+      const v2 = await acceptQuestion(raw2, ctx);
       if (v2.ok === true) return v2.text;
     }
     return null;
@@ -651,12 +805,12 @@ export async function generateProsecutorQuestion(
     ? { focusKind: 'evidence', focusRef: ctx.citedEvidence.id }
     : {};
 
-  const userContent = `Sformułuj następne pytanie prokuratora do podejrzanego ${ctx.target.id} (${ctx.target.fullName}).`;
+  const userContent = `Sformułuj następne pytanie prokuratora do świadka ${ctx.target.id} (${ctx.target.fullName}).`;
 
   try {
     const system1 = buildSystemPrompt(ctx, coverage);
     const raw1 = await callLLM(system1, userContent, 0.5, 300, MODEL_PROSECUTOR);
-    const v1 = validateQuestion(raw1, ctx);
+    const v1 = await acceptQuestion(raw1, ctx);
     if (v1.ok === true) return { text: v1.text, ...tracker };
 
     const fail1 = v1.fail;
@@ -665,7 +819,7 @@ export async function generateProsecutorQuestion(
       console.warn(`[Prosecutor] ${fail1.reason} detected, retrying with hard warning`);
       const system2 = buildSystemPrompt(ctx, coverage, retryWarning);
       const raw2 = await callLLM(system2, userContent, 0.45, 300, MODEL_PROSECUTOR);
-      const v2 = validateQuestion(raw2, ctx);
+      const v2 = await acceptQuestion(raw2, ctx);
       if (v2.ok === true) return { text: v2.text, ...tracker };
     }
 

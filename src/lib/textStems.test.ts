@@ -1,17 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { quoteAppearsInText, sharesStem } from './textLabels';
-
-describe('sharesStem', () => {
-  it('łączy odmiany tego samego słowa', () => {
-    expect(sharesStem('Skradziony laptop ofiary', 'Zabranie laptopa i gotówki')).toBe(true);
-    expect(sharesStem('Odcisk na statuetce', 'Statuetka z krwią')).toBe(true);
-  });
-
-  it('nie łączy słów, które mają tylko wspólny przedrostek', () => {
-    expect(sharesStem('Przyjęcie w biurze', 'Przyjazd taksówką')).toBe(false);
-    expect(sharesStem('Rozmowa z ofiarą', 'Rozmieszczenie gości')).toBe(false);
-  });
-});
+import { quoteAppearsInText } from './textLabels';
 
 describe('quoteAppearsInText', () => {
   const answer = 'Nie planowałem tego. To wymknęło się spod kontroli, uderzyłem go statuetką.';

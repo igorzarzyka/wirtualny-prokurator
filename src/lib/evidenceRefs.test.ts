@@ -43,7 +43,7 @@ describe('humanizeRefs — w prozie nie zostaje żaden identyfikator', () => {
     expect(humanizeRefs('Kamil Grabowski [S2] skłamał.', caseData)).toBe('Kamil Grabowski skłamał.');
   });
 
-  it('przypadki z raportu testera: dopełniacz po rzeczowniku, biernik po czasowniku', () => {
+  it('dopełniacz po rzeczowniku, biernik po czasowniku', () => {
     expect(humanizeRefs('Alibi S2 nie jest potwierdzone.', caseData)).toBe('Alibi Kamila Grabowskiego nie jest potwierdzone.');
     expect(humanizeRefs('Odcisk palca S2 znajduje się na statuetce.', caseData)).toBe(
       'Odcisk palca Kamila Grabowskiego znajduje się na statuetce.'

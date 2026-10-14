@@ -3,7 +3,7 @@ import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import { ChevronRight, ChevronLeft } from 'lucide-react';
 import L from 'leaflet';
 import { CaseData, GeoLocation, LocationMention } from '../../types';
-import { geocodeLocation, geocodeMention } from '../../agents/Geocoder';
+import { resolveLocation, resolveMention } from '../../agents/Geocoder';
 import { crimeSceneEvidence } from '../../lib/caseAccess';
 import { countLabel, pluralize } from '../../lib/plural';
 import {
@@ -21,8 +21,9 @@ import {
 } from '../../lib/mapMarkers';
 import { EmptyStateOverlay } from '../common/EmptyStateOverlay';
 import { cn } from '../../lib/cn';
+import { useLegendOpen } from '../../lib/legendState';
 
-// Fix default marker icon paths (Vite/Leaflet interop).
+// Ścieżki domyślnych ikon znaczników Leafleta (po zbudowaniu przez Vite lokalne ścieżki się gubią).
 delete (L.Icon.Default.prototype as any)._getIconUrl;
 L.Icon.Default.mergeOptions({
   iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
@@ -83,18 +84,20 @@ function coloredIcon(color: string, prominence: Prominence, shift: { dx: number;
 
 /** Promień korpusu ikony w pikselach — do wykrywania kolizji na ekranie. */
 function iconRadius(prominence: Prominence): number {
-  return prominence === 'crime' ? 15 : prominence === 'cited' ? 16 : 14;
+  // Znacznik miejsca znalezienia ciała jest duży (romb ~40 px) — przy promieniu 15 px rozsuwanie
+  // zostawiało sąsiednią pinezkę (np. kawiarnia dwa budynki dalej) częściowo pod nim.
+  return prominence === 'crime' ? 24 : prominence === 'cited' ? 16 : 14;
 }
 
 /** O ile pikseli środek korpusu leży NAD punktem geograficznym. Romb miejsca zbrodni siedzi na
- *  punkcie środkiem, zwykła pinezka dotyka go szpicem — to właśnie ta różnica kotwic sprawiała,
- *  że romb lądował dokładnie na korpusie sąsiedniej pinezki. */
+ *  punkcie środkiem, zwykła pinezka dotyka go szpicem — przez tę różnicę kotwic romb może wylądować
+ *  dokładnie na korpusie sąsiedniej pinezki. */
 function iconCentreDy(prominence: Prominence): number {
   return prominence === 'crime' ? 0 : -iconRadius(prominence);
 }
 
-/** Miniatura znacznika miejsca znalezienia ciała — TA SAMA kompozycja co pinezka na mapie (ciemny
- *  romb, czerwona obwódka, biały ✖). Wcześniej legenda pokazywała pusty romb, a mapa co innego. */
+/** Miniatura znacznika miejsca znalezienia ciała — TA SAMA kompozycja co pinezka na mapie (ciemny romb, czerwona
+ *  obwódka, biały ✖). */
 function CrimeGlyph({ size = 12 }: { size?: number }) {
   return (
     <span
@@ -154,7 +157,7 @@ const FlyToSelected: React.FC<{
  *
  *  Scalanie geograficzne (60 m) rozwiązuje inny problem — ten sam budynek geokodowany dwa razy.
  *  Tu chodzi o dwa RÓŻNE adresy, słusznie nie scalone, które przy oddaleniu mapy zajmują ten sam
- *  punkt ekranu: romb miejsca zbrodni (kotwiczony środkiem) lądował wtedy na korpusie sąsiedniej
+ *  punkt ekranu: romb miejsca zbrodni (kotwiczony środkiem) ląduje wtedy na korpusie sąsiedniej
  *  pinezki (kotwiczonej szpicem, więc leżącym NAD swoim punktem). Przeliczamy przy każdej zmianie
  *  widoku, bo kolizja zależy od zoomu, a nie od odległości w metrach. */
 const SpreadShifts: React.FC<{
@@ -190,9 +193,37 @@ const SpreadShifts: React.FC<{
   return null;
 };
 
+/** Ile razy wracamy do adresu, na który usługa geokodowania nie odpowiedziała, i po jakim czasie.
+ *  Limit jest po to, żeby trwała awaria sieci nie zamieniła się w pętlę zapytań. */
+const GEO_MAX_RETRIES = 3;
+const GEO_RETRY_MS = 4000;
+
+/** Dowody z adresem, które mają się pojawić na mapie, a nie mają jeszcze rozstrzygnięcia.
+ *  Kolejność jest STAŁA (po identyfikatorze) — ta sama sprawa pyta usługę zawsze tak samo,
+ *  więc wynik nie zależy od tego, która odpowiedź wróciła pierwsza. */
+function pendingEvidence(
+  caseData: CaseData,
+  citedTargets: Record<string, string>,
+  mentionEvidence: Record<string, string>,
+  evidenceGeo: Record<string, GeoLocation | null>
+): CaseData['keyEvidence'] {
+  const sceneId = crimeSceneEvidence(caseData)?.id;
+  const wanted = new Set(Object.values(mentionEvidence));
+  return (caseData.keyEvidence ?? [])
+    .filter(
+      (e) =>
+        !e.location &&
+        (e.address ?? '').trim() !== '' &&
+        (e.id in citedTargets || e.id === sceneId || wanted.has(e.id)) &&
+        evidenceGeo[e.id] === undefined
+    )
+    .sort((a, b) => a.id.localeCompare(b.id));
+}
+
 export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMentions, onMarkerHover }) => {
   const [selectedMarkerId, setSelectedMarkerId] = useState<string | null>(null);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
+  const [legendOpen, setLegendOpen] = useLegendOpen('map');
   const [markerShifts, setMarkerShifts] = useState<Map<string, { dx: number; dy: number }>>(new Map());
   const markerRefs = useRef<Map<string, L.Marker>>(new Map());
   const suspectById = useMemo(() => new Map(caseData.suspects.map((s) => [s.id as string, s])), [caseData]);
@@ -218,55 +249,78 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
   // renderze, a efekt restartowany co render przerywałby geokodowanie w połowie.
   const [evidenceGeo, setEvidenceGeo] = useState<Record<string, GeoLocation | null>>({});
   const citedKey = Object.keys(citedTargets).sort().join('|');
+  // Ponowienia po awarii usługi, liczone OSOBNO DLA KAŻDEGO adresu. Wspólny budżet wyczerpałby
+  // się na pierwszych kilku nieudanych zapytaniach i reszta adresów nie dostałaby już ani jednej
+  // próby — liczba pinezek różniłaby się między uruchomieniami tej samej sprawy.
+  const [geoAttempt, setGeoAttempt] = useState(0);
+  const retriesLeft = useRef(new Map<string, number>());
+  const scheduleRetry = (key: string) => {
+    const left = retriesLeft.current.get(key) ?? GEO_MAX_RETRIES;
+    if (left <= 0) return;
+    retriesLeft.current.set(key, left - 1);
+    window.setTimeout(() => setGeoAttempt((n) => n + 1), GEO_RETRY_MS);
+  };
   useEffect(() => {
-    const sceneId = crimeSceneEvidence(caseData)?.id;
-    const wanted = new Set(Object.values(mentionEvidence));
-    const pending = (caseData.keyEvidence ?? []).filter(
-      (e) =>
-        !e.location &&
-        (e.address ?? '').trim() !== '' &&
-        (e.id in citedTargets || e.id === sceneId || wanted.has(e.id)) &&
-        evidenceGeo[e.id] === undefined
-    );
+    // Stała kolejność zapytań: ta sama sprawa pyta usługę zawsze o to samo i w tej samej
+    // kolejności, więc wynik nie zależy od tego, co akurat przyszło pierwsze.
+    const pending = pendingEvidence(caseData, citedTargets, mentionEvidence, evidenceGeo);
     if (pending.length === 0) return;
     let cancelled = false;
     (async () => {
       for (const e of pending) {
-        const loc = await geocodeLocation(e.address as string, caseData.mapConfig?.center);
+        const res = await resolveLocation(e.address as string, caseData.mapConfig?.center);
         if (cancelled) return;
-        setEvidenceGeo((prev) => ({ ...prev, [e.id]: loc }));
+        // Awaria usługi NIE jest odpowiedzią „nie znaleziono" — zostawiamy adres nierozstrzygnięty
+        // i wracamy do niego, zamiast trwale gubić pinezkę.
+        if (res.kind === 'retry') {
+          scheduleRetry(`ev:${e.id}`);
+          return;
+        }
+        setEvidenceGeo((prev) => ({ ...prev, [e.id]: res.kind === 'located' ? res.location : null }));
       }
     })();
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [caseData, citedKey, mentionEvidenceKey]);
+  }, [caseData, citedKey, mentionEvidenceKey, geoAttempt]);
 
   // Wolne nazwy z zeznań (bez dowodu, który by je opisywał) — geokodowane WYŁĄCZNIE w obszarze
   // sprawy. Bez środka sprawy czekamy (np. aż ustali się miejsce znalezienia ciała), zamiast
   // szukać po całym świecie. `undefined` = jeszcze nie sprawdzone, `null` = nie znaleziono.
+  // Czy jakikolwiek adres z akt czeka jeszcze na rozstrzygnięcie — dopóki czeka, środek sprawy
+  // może się jeszcze zmienić.
+  const evidencePending = pendingEvidence(caseData, citedTargets, mentionEvidence, evidenceGeo).length > 0;
   const centre = caseCentre(caseData, evidenceGeo);
   const centreKey = centre ? `${centre.lat.toFixed(4)},${centre.lng.toFixed(4)}` : '';
   const [geocoded, setGeocoded] = useState<Record<string, GeoLocation | null>>({});
   useEffect(() => {
-    if (!centre) return;
+    // Środek sprawy musi być USTALONY, zanim zaczniemy szukać wolnych nazw: obszar wyszukiwania
+    // liczy się od niego, a liczony w trakcie geokodowania dowodów bywał inny w każdym
+    // uruchomieniu — stąd różna liczba znalezionych miejsc dla tych samych danych.
+    if (!centre || evidencePending) return;
     const known = caseData.knownLocations ?? {};
-    const pending = mentionNames.filter((name) => !known[name] && !mentionEvidence[name] && geocoded[name] === undefined);
+    const pending = mentionNames
+      .filter((name) => !known[name] && !mentionEvidence[name] && geocoded[name] === undefined)
+      .sort();
     if (pending.length === 0) return;
     let cancelled = false;
     (async () => {
       for (const name of pending) {
-        const loc = await geocodeMention(name, centre);
+        const res = await resolveMention(name, centre);
         if (cancelled) return;
-        setGeocoded((prev) => ({ ...prev, [name]: loc }));
+        if (res.kind === 'retry') {
+          scheduleRetry(`name:${name}`);
+          return;
+        }
+        setGeocoded((prev) => ({ ...prev, [name]: res.kind === 'located' ? res.location : null }));
       }
     })();
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mentionNames, mentionEvidenceKey, centreKey, caseData]);
+  }, [mentionNames, mentionEvidenceKey, centreKey, caseData, evidencePending, geoAttempt]);
 
   // Wzmianki, dla których nie ma ani dowodu z adresem, ani wyniku w obszarze sprawy — wymienione
   // jawnie zamiast pinezki postawionej na ślepo w innym kraju.
@@ -303,29 +357,65 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
   const citedCount = markers.reduce((sum, m) => sum + m.contributions.filter((c) => c.kind === 'cited').length, 0);
   const mentionedCount = markers.reduce((sum, m) => sum + m.mentions.length, 0);
   const hexOf = (id: string) => SUSPECT_HEX[suspectById.get(id)?.color ?? ''] ?? SHARED_HEX;
+  const pinnedSuspects = caseData.suspects.filter((s) => markers.some((m) => m.people.includes(s.id)));
+  // Dowody przedstawione w przesłuchaniu (bez miejsca znalezienia ciała, które jest kontekstem).
+  const presentedCount = Object.keys(citedTargets).filter((id) => id !== crimeSceneEvidence(caseData)?.id).length;
 
   return (
     <div className="w-full h-full bg-slate-950/50 rounded-lg border border-slate-800 relative overflow-hidden">
-      <div className="absolute top-3 left-4 z-[1000] pointer-events-none">
-        <h3 className="text-[10px] font-bold text-slate-300 uppercase tracking-widest flex items-center gap-2 font-mono bg-slate-950/80 px-2 py-1 rounded">
-          <div className="w-2 h-2 rounded-full bg-cyan-500 animate-pulse" />
-          Mapa Sprawy — {countLabel(markers.length, 'miejsce', 'miejsca', 'miejsc')} •{' '}
-          {citedCount} {pluralize(citedCount, 'przedstawiony dowód', 'przedstawione dowody', 'przedstawionych dowodów')} •{' '}
-          {mentionedCount} {pluralize(mentionedCount, 'wzmianka', 'wzmianki', 'wzmianek')}
-          {unresolvedCount > 0 && <span className="text-amber-400"> • {unresolvedCount} bez współrzędnych</span>}
+      {/* Nagłówek mieści się obok panelu listy (zawija się zamiast uciekać pod przycisk) i mówi,
+          ile z przedstawionych dowodów MA lokalizację — „10 przedstawionych" obok „11/11" nie mówiło,
+          że jeden dowód (np. SMS) po prostu adresu nie ma. */}
+      <div
+        className={cn('absolute top-3 left-14 z-[1000] pointer-events-none', panelCollapsed ? 'right-16' : 'right-[320px]')}
+      >
+        <h3 className="text-[10px] font-bold text-slate-300 uppercase tracking-widest flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono bg-slate-950/80 px-2 py-1 rounded w-fit max-w-full">
+          <span className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-cyan-500 animate-pulse" />
+            {countLabel(markers.length, 'miejsce', 'miejsca', 'miejsc')}
+          </span>
+          <span className="text-slate-500 normal-case">
+            ({markers.filter((mk) => mk.contributions.length > 0).length} z akt
+            {markers.some((mk) => mk.contributions.length === 0)
+              ? `, ${markers.filter((mk) => mk.contributions.length === 0).length} tylko ze wzmianek`
+              : ''}
+            )
+          </span>
+          <span>
+            • {citedCount} z {presentedCount} {pluralize(presentedCount, 'przedstawionego dowodu', 'przedstawionych dowodów', 'przedstawionych dowodów')} ma lokalizację
+          </span>
+          <span>• {countLabel(mentionedCount, 'wzmianka', 'wzmianki', 'wzmianek')} w zeznaniach</span>
+          {unresolvedCount > 0 && <span className="text-amber-400">• {unresolvedCount} bez współrzędnych</span>}
         </h3>
       </div>
 
-      {/* Legenda opisuje DOKŁADNIE regułę z `buildMapMarkers` — jeden kolor = jedno znaczenie. */}
-      <div className="absolute bottom-3 left-4 z-[1000] pointer-events-none flex flex-col gap-1 bg-slate-950/85 px-2.5 py-2 rounded text-[9px] font-mono uppercase tracking-widest max-w-[260px]">
+      {/* Legenda opisuje DOKŁADNIE regułę z `buildMapMarkers` — jeden kolor = jedno znaczenie.
+          Zwijana jednym kliknięciem (stan zapamiętany) — rozwinięta przykrywała lewy dolny róg mapy. */}
+      <button
+        type="button"
+        onClick={() => setLegendOpen(!legendOpen)}
+        className={cn(
+          'absolute bottom-3 left-4 z-[1001] border rounded px-2 py-1 text-[9px] font-mono uppercase tracking-widest shadow',
+          legendOpen ? 'bg-cyan-600 border-cyan-500 text-white' : 'bg-slate-950/90 border-slate-700 text-slate-300'
+        )}
+        title="Pokaż / zwiń legendę mapy"
+      >
+        Legenda
+      </button>
+      {legendOpen && (
+      <div className="absolute bottom-10 left-4 z-[1000] pointer-events-none flex flex-col gap-1 bg-slate-950/85 px-2.5 py-2 rounded text-[9px] font-mono uppercase tracking-widest max-w-[260px]">
         <span className="flex items-center gap-1.5 text-slate-300">
           <CrimeGlyph size={13} /> {CRIME_SCENE_LABEL}
         </span>
-        <span className="text-slate-400 normal-case tracking-normal leading-snug">
-          Kolor pinezki = osoba, której przedstawiono dowód albo która wspomniała miejsce:
-        </span>
+        {/* Legenda wymienia tylko osoby, które MAJĄ pinezkę na mapie — lista wszystkich osób sprawy
+            sugerowała miejsca, których nie ma. */}
+        {pinnedSuspects.length > 0 && (
+          <span className="text-slate-400 normal-case tracking-normal leading-snug">
+            Kolor pinezki = osoba, której przedstawiono dowód albo która wspomniała miejsce:
+          </span>
+        )}
         <span className="flex flex-wrap gap-x-2 gap-y-0.5 text-slate-300 normal-case tracking-normal">
-          {caseData.suspects.map((s) => (
+          {pinnedSuspects.map((s) => (
             <span key={s.id} className="flex items-center gap-1">
               <span className="w-2 h-2 rounded-full" style={{ background: hexOf(s.id) }} />
               {s.fullName.split(/\s+/).slice(-1)[0]}
@@ -336,6 +426,7 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
           <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: SHARED_HEX }} /> Kilka osób w jednym miejscu
         </span>
       </div>
+      )}
 
       {markers.length === 0 && unlocatedEvidence.length === 0 && unlocatedMentions.length === 0 && (
         <EmptyStateOverlay variant="pill">Oczekiwanie na wskazanie miejsc w zeznaniach…</EmptyStateOverlay>
@@ -385,17 +476,28 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
                   <div className="text-[9px] text-slate-500 pl-3.5 leading-snug break-words line-clamp-2">{m.displayAddress}</div>
                   {m.contributions.length > 0 && (
                     <div className="pl-3.5 mt-1 space-y-0.5">
+                      {/* Osoba przy KAŻDYM dowodzie osobno. Suma osób pod całą pinezką sugerowała, że
+                          dowód bez przypisania (np. miejsce znalezienia ciała) dotyczy osób, którym
+                          przedstawiono INNE dowody spod tego samego adresu. */}
                       {m.contributions.map((c, i) => (
                         <div key={i} className="text-[9px] text-slate-400 leading-snug break-words">
                           • {c.label}
                           {c.time ? ` (${c.time})` : ''}
+                          {c.personId && (
+                            <span className="inline-flex items-center gap-1 ml-1 text-slate-500">
+                              <span className="w-1.5 h-1.5 rounded-full inline-block" style={{ background: hexOf(c.personId) }} />
+                              {suspectById.get(c.personId)?.fullName.split(/\s+/).slice(-1)[0] ?? c.personId}
+                            </span>
+                          )}
                         </div>
                       ))}
                     </div>
                   )}
-                  {m.people.length > 0 && (
+                  {/* Kto wspomniał to miejsce w zeznaniach — tylko osoby ze wzmianek. */}
+                  {m.mentions.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 pl-3.5 mt-1">
-                      {m.people.map((id) => (
+                      <span className="text-[9px] text-slate-500">Wspomnieli:</span>
+                      {Array.from(new Set(m.mentions.map((mn) => mn.suspectId))).map((id) => (
                         <span key={id} className="flex items-center gap-1 text-[9px] text-slate-400">
                           <span className="w-1.5 h-1.5 rounded-full" style={{ background: hexOf(id) }} />
                           {suspectById.get(id)?.fullName.split(/\s+/).slice(-1)[0] ?? id}
