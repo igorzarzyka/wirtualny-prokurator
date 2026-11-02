@@ -1,4 +1,4 @@
-/** Dane pomocnicze do testów silnika faktów — NIE jest importowany przez kod aplikacji. */
+/** Dane pomocnicze do testów silnika faktów (nieużywane w aplikacji). */
 
 import type { CaseData } from '../types';
 import type { CaseRegistry, Fact } from './facts';

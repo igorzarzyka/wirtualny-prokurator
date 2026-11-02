@@ -21,14 +21,10 @@ interface PrintableProtocolProps {
   onClose: () => void;
 }
 
-/** Pełnoekranowy, jasny widok do druku/PDF — appka nie ma trybu jasnego nigdzie indziej,
- *  więc to jedyny komponent pisany od zera w jasnej palecie (druk ciemnego UI marnowałby
- *  tusz i wyglądałby źle). Dane pochodzą wyłącznie z tego, co App.tsx już trzyma w stanie —
- *  zero nowej logiki domenowej, tylko nowa prezentacja tego, co już zebrane.
- *
- *  Świadomie NIE renderujemy tu grafu Cytoscape ani mapy Leaflet: canvas grafu i asynchronicznie
- *  ładowane kafle mapy są notorycznie niestabilne w silnikach druku przeglądarek — miejsca i
- *  powiązania pokazujemy więc jako zwykły tekst. */
+/**
+ * Jasny widok do druku i PDF. Korzysta tylko z danych, które App.tsx już ma. Graf i mapę pokazujemy tekstem, bo
+ * canvas i kafle mapy źle się drukują.
+ */
 export function PrintableProtocol({
   caseData,
   messages,
@@ -59,7 +55,7 @@ export function PrintableProtocol({
   }, [messages, caseData]);
 
   const contradictions = getCrossWitnessCache();
-  // Ta sama lista ustaleń co w oknie werdyktu: każdy wpis z treścią i podstawą.
+  // Ta sama lista ustaleń co w oknie werdyktu.
   const contradictionList = useMemo(() => caseContradictions(sessionFindings(), caseData), [caseData, verdictReasoning]);
 
   const coverage = useMemo(() => computeEvidenceCoverage(caseData, messages), [caseData, messages]);
@@ -89,10 +85,9 @@ export function PrintableProtocol({
   );
 
   return (
-    // Na ekranie — nakładka z własnym przewijaniem; przy druku zwykły blok w treści strony. Nakładka `fixed`
-    // z przewijaniem drukuje się jako jedno okno, więc PDF miałby tylko pierwszą stronę protokołu.
+    // Na ekranie nakładka z przewijaniem, przy druku zwykły blok (inaczej PDF miałby jedną stronę).
     <div className="fixed inset-0 z-[400] bg-white text-slate-900 overflow-y-auto print:static print:inset-auto print:z-auto print:overflow-visible print:h-auto">
-      {/* Pasek narzędzi — ukryty przy druku via print:hidden */}
+      {/* Pasek narzędzi (ukryty przy druku) */}
       <div className="print:hidden sticky top-0 z-10 bg-slate-900 text-white px-6 py-3 flex items-center justify-between shadow-md">
         <p className="text-xs font-bold uppercase tracking-widest">Podgląd protokołu przesłuchania</p>
         <div className="flex items-center gap-2">
@@ -162,8 +157,7 @@ export function PrintableProtocol({
           )}
         </section>
 
-        {/* Ocena każdej przesłuchiwanej osoby osobno — protokół musi powiedzieć, co ustalono
-            wobec KAŻDEJ z nich, także wtedy, gdy prokurator nikogo nie wskazał. */}
+        {/* Ocena każdej przesłuchiwanej osoby. */}
         <section className="mb-8 break-inside-avoid-page">
           <h2 className="text-sm font-bold uppercase tracking-widest border-b border-slate-300 pb-1 mb-3">
             Ocena przesłuchiwanych
@@ -184,7 +178,7 @@ export function PrintableProtocol({
           </ul>
         </section>
 
-        {/* Przywołane dowody — z mianownikiem, żeby brak części materiału był widoczny. */}
+        {/* Przywołane dowody z liczbą wszystkich. */}
         {(citedEvidence.length > 0 || coverage.planned.length > 0) && (
           <section className="mb-8 break-inside-avoid-page">
             <h2 className="text-sm font-bold uppercase tracking-widest border-b border-slate-300 pb-1 mb-3">
@@ -233,7 +227,7 @@ export function PrintableProtocol({
           </section>
         )}
 
-        {/* Miejsca i powiązania — tekstowo zamiast mapy/grafu (patrz komentarz nad komponentem) */}
+        {/* Miejsca i powiązania w formie tekstu */}
         {(places.length > 0 || relations.length > 0) && (
           <section className="mb-8 break-inside-avoid-page">
             <h2 className="text-sm font-bold uppercase tracking-widest border-b border-slate-300 pb-1 mb-3">
@@ -286,8 +280,7 @@ export function PrintableProtocol({
                   kłamstw obalonych dowodami.
                 </p>
               )}
-              {/* Uzasadnienie prozą i motyw — bez nich protokół zawierał wyłącznie listy
-                  ustaleń i nigdy nie mówił, DLACZEGO prokurator doszedł do wniosku. */}
+              {/* Uzasadnienie i motyw. */}
               {verdictReasoning.justification && (
                 <div>
                   <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">
@@ -334,14 +327,26 @@ export function PrintableProtocol({
                   <ul className="list-disc pl-4 space-y-0.5">
                     {(verdictReasoning.admissions ?? []).map((a, i) => (
                       <li key={i}>
-                        {/* Przyznanie do samego czynu i do elementu pobocznego (zacieranie śladów)
-                            muszą się różnić także w protokole — to nie jest ten sam ciężar. */}
+                        {/* Przyznanie do czynu i do elementu są oznaczone inaczej. */}
                         <span className="font-bold">{suspectName(a.suspectId)}</span>
                         <span className="uppercase tracking-widest text-[9px] text-slate-600"> ({a.scope === 'element' ? 'element czynu' : 'do czynu'})</span>
-                        : „{a.statement}”
+                        {a.scope === 'element' && a.label ? ` — ${a.label}` : ''}: „{a.statement}”
                       </li>
                     ))}
                   </ul>
+                  {/* Przyznanie potwierdzone dowodami. */}
+                  {(verdictReasoning.corroborations ?? []).length > 0 && (
+                    <>
+                      <p className="text-[10px] text-slate-500 mt-1.5 mb-0.5">Przyznanie potwierdzają dowody:</p>
+                      <ul className="list-disc pl-4 space-y-0.5">
+                        {(verdictReasoning.corroborations ?? []).map((c, i) => (
+                          <li key={i}>
+                            „{c.said}” — {evidenceLabel(caseData, c.evidenceId)}: {c.basis}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
                 </div>
               )}
               {verdictReasoning.establishedFacts.length > 0 && (
@@ -360,7 +365,7 @@ export function PrintableProtocol({
                   </ul>
                 </div>
               )}
-              {/* Kłamstwa każdej osoby osobno — także oczyszczonej i także z zerem. */}
+              {/* Kłamstwa każdej osoby, także zerowe. */}
               <div>
                 <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">Wykryte kłamstwa</p>
                 <ul className="list-disc pl-4 space-y-1">

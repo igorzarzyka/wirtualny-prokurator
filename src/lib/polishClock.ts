@@ -1,23 +1,17 @@
-/** Godziny wypowiedziane SŁOWAMI — „o dziewiętnastej trzydzieści", „do dwudziestej drugiej pięć",
- *  „za kwadrans siódma", „kwadrans po ósmej", „tuż przed dziewiątą".
- *
- *  Cała maszyneria czasu w silniku (sprzeczność godzin, istotność dla zarzutu, okno zgonu, oś czasu)
- *  liczy na minutach, a świadek mówiący naturalnie podaje godzinę słowami. Bez tego modułu prawdziwe
- *  kłamstwo o godzinie przyjścia byłoby dla silnika niewidzialne, a zdanie o tej samej godzinie
- *  zapisane cyframi traktowane zupełnie inaczej. Godzina, której ten moduł nie rozpozna, jest dla
- *  silnika godziną, która „nie padła": fakt traci czas, a zaprzeczenie z taką godziną odpada w całości
- *  („do rana nie ruszałem się z domu" po „byłem w domu za dziesięć ósma" zniknęłoby niewykryte).
- *
- *  Reguła jest językowa (polskie liczebniki porządkowe w trzech przypadkach i konstrukcje zegarowe),
- *  nie zna żadnej sprawy. */
+/**
+ * Godziny podane słowami („o dziewiętnastej trzydzieści”, „za kwadrans siódma”, „kwadrans po ósmej”) zamieniane
+ * na minuty. Godzina, której moduł nie rozpozna, dla silnika nie padła — fakt traci czas.
+ */
 
 const LETTER = 'a-ząćęłńóśźż';
 
-/** Przypadek liczebnika godziny: miejscownik/dopełniacz („o dziewiątej", „do dziewiątej", „po dziewiątej"),
- *  mianownik („za kwadrans siódma", „była dziewiąta") albo narzędnik („przed dziewiątą"). */
+/**
+ * Przypadek liczebnika godziny: miejscownik/dopełniacz („o dziewiątej”), mianownik („za kwadrans siódma”) albo
+ * narzędnik („przed dziewiątą”).
+ */
 type HourCase = 'loc' | 'nom' | 'ins';
 
-/** Liczebniki porządkowe 1–20 w trzech przypadkach; 21–24 składają się z „dwudziest-" i jednostki. */
+/** Liczebniki porządkowe 1–20 w trzech przypadkach; 21–24 to „dwudziest-” i jednostka. */
 const UNIT_FORMS: Array<[number, string, string, string]> = [
   [1, 'pierwszej', 'pierwsza', 'pierwszą'],
   [2, 'drugiej', 'druga', 'drugą'],
@@ -43,8 +37,7 @@ const UNIT_FORMS: Array<[number, string, string, string]> = [
 
 const CASE_INDEX: Record<HourCase, 1 | 2 | 3> = { loc: 1, nom: 2, ins: 3 };
 
-/** Wzorce godzin: najpierw złożone („dwudziestej drugiej"), potem proste — przy tym samym początku
- *  wygrywa dłuższe dopasowanie. */
+/** Wzorce godzin: najpierw złożone, potem proste (dłuższe dopasowanie wygrywa). */
 const HOUR_FORMS: Array<{ source: string; hour: number; kase: HourCase }> = (['loc', 'nom', 'ins'] as const).flatMap((kase) => {
   const i = CASE_INDEX[kase];
   const twenty = UNIT_FORMS[19][i];
@@ -54,10 +47,7 @@ const HOUR_FORMS: Array<{ source: string; hour: number; kase: HourCase }> = (['l
   ];
 });
 
-/** Liczebniki główne minut (1–59) w mianowniku i w dopełniaczu („około dwudziestu po ósmej"), także
- *  złożone („dwadzieścia trzy"), z opcjonalnym „minut" („pięć minut po ósmej"). Klasa zamknięta języka,
- *  nie słownik zeznań: bez niej „dwanaście po siódmej" znaczyło dla silnika 19:00, a godzina 19:12 z faktu
- *  „nie padła" i fakt tracił czas. */
+/** Liczebniki główne minut (1–59) w mianowniku i dopełniaczu, także złożone, z opcjonalnym „minut”. */
 const UNITS: Array<[string, number]> = [
   ['jeden', 1], ['jedna', 1], ['dwa', 2], ['dwie', 2], ['trzy', 3], ['cztery', 4],
   ['pięć', 5], ['sześć', 6], ['siedem', 7], ['osiem', 8], ['dziewięć', 9],
@@ -86,14 +76,14 @@ const alt = (list: Array<[string, number]>) =>
     .sort((a, b) => b.length - a.length)
     .map((w) => `${w}${END}`)
     .join('|');
-/** Liczebnik minut — najpierw złożony, potem nastki, potem jednostki (dłuższe dopasowanie wygrywa). */
+/** Liczebnik minut: złożony, potem nastki, potem jednostki. */
 const CARDINAL =
   `(?:(?:${alt(TENS)})(?:\\s+(?:${alt(UNITS)}))?|${alt(TEENS)}|${alt(UNITS)}` +
   `|(?:${alt(TENS_GEN)})(?:\\s+(?:${alt(UNITS_GEN)}))?|${alt(TEENS_GEN)}|${alt(UNITS_GEN)}|${alt(QUARTER)})`;
-/** Minuty przed godziną („dwanaście po", „za pięć", „za dziesięć minut") — z opcjonalnym „minut". */
+/** Minuty przed godziną („dwanaście po”, „za pięć”), z opcjonalnym „minut”. */
 const MINUTE_SOURCE = `${CARDINAL}(?:\\s+minut[aęy]?${END})?`;
 
-/** Wartość liczebnika minut („dwadzieścia trzy", „kwadrans", „pięć minut") — `null`, gdy to nie liczebnik. */
+/** Wartość liczebnika minut; `null`, gdy to nie liczebnik. */
 function minuteValue(phrase: string): number | null {
   const words = phrase.trim().toLowerCase().split(/\s+/).filter((w) => !/^minut[aęy]?$/.test(w));
   if (words.length === 0 || words.length > 2) return null;
@@ -106,28 +96,28 @@ function minuteValue(phrase: string): number | null {
   return total > 0 && total < 60 ? total : null;
 }
 
-/** Minuty PO godzinie podanej słowami („dziewiętnastej dwanaście", „dwudziestej trzydzieści pięć").
- *  Sama jednostka (1–9) liczy się tylko na końcu frazy — „o ósmej dwie osoby" to nie 8:02. */
+/** Minuty po godzinie słownej („dwudziestej siedemnaście”). Sama jednostka (1–9) tylko na końcu frazy. */
 const TAIL_FULL = new RegExp(`^([\\s,]*(?:(?:${alt(TENS)})(?:\\s+(?:${alt(UNITS)}))?|${alt(TEENS)}|zero\\s+(?:${alt(UNITS)})))`);
 const TAIL_UNIT = new RegExp(`^([\\s,]*(?:${alt(UNITS)}))(?=\\s*(?:[^\\s${LETTER}]|$))`);
 
-/** „wpół do dziewiątej" / „w pół do dziewiątej" — pół godziny przed. */
+/** „wpół do dziewiątej” — pół godziny przed. */
 const HALF_BEFORE = /w\s?pół\s+do\s*$/;
-/** „kwadrans po ósmej", „dwanaście po dziewiątej" — minuty po godzinie podane PRZED nią. */
+/** „kwadrans po ósmej”, „siedemnaście po dziewiątej”. */
 const PAST_BEFORE = new RegExp(`(?<![${LETTER}])(${MINUTE_SOURCE})\\s+po\\s*$`);
-/** „za kwadrans siódma", „za dwanaście jedenasta" — tyle minut przed pełną godziną. */
+/** „za kwadrans siódma” — tyle minut przed pełną godziną. */
 const TO_BEFORE = new RegExp(`(?<![${LETTER}])za\\s+(${MINUTE_SOURCE})\\s*$`);
-/** Mianownik jest godziną tylko w kontekście zegara („była już dziewiąta", „godzina dziewiąta") — bez
- *  niego „druga wersja" i „pierwsza osoba" byłyby godzinami. */
+/** Mianownik jest godziną tylko w kontekście zegara („była już dziewiąta”). */
 const NOM_BEFORE = new RegExp(
   `(?<![${LETTER}])(?:godzina|godz\\.?|była|jest|było|wybiła)(?:\\s+już)?(?:\\s+(?:około|koło|prawie|dokładnie|chyba))?\\s*$`
 );
-/** Narzędnik jest godziną po „przed" i w „między ósmą a dziewiątą". */
+/** Narzędnik jest godziną po „przed” i w „między ósmą a dziewiątą”. */
 const INS_BEFORE = new RegExp(
   `(?<![${LETTER}])(?:przed|między|pomiędzy)\\s*$|(?<![${LETTER}])(?:między|pomiędzy)\\s+[${LETTER}]+(?:\\s+[${LETTER}]+)?\\s+a\\s*$`
 );
-/** Po narzędniku „pierwszą/drugą/trzecią" w roli przymiotnika stoi rzeczownik („przed drugą rozmową");
- *  w roli godziny — koniec zdania, minuty albo słowo z tej zamkniętej klasy (spójniki, pory dnia). */
+/**
+ * Po narzędniku w roli przymiotnika stoi rzeczownik („przed drugą rozmową”); w roli godziny — koniec zdania,
+ * minuty albo słowo z tej klasy.
+ */
 const AFTER_HOUR_OK = new RegExp(
   `^\\s*(?:[^\\s${LETTER}]|$)|^\\s+(?:a|i|lub|albo|czy|w|we|rano|wieczorem|po|przed|do|jak|kiedy|gdy|już)(?![${LETTER}])`
 );
@@ -140,7 +130,7 @@ function clock(hour: number, minutes: number): string {
   return `${pad(((hour % 24) + 24) % 24)}:${pad(minutes)}`;
 }
 
-/** Minuty podane po godzinie („dziewiętnastej trzydzieści") — długość dopasowania i wartość. */
+/** Minuty po godzinie — długość dopasowania i wartość. */
 function tailMinutes(tail: string): { minutes: number; length: number } {
   const hit = TAIL_FULL.exec(tail) ?? TAIL_UNIT.exec(tail);
   if (!hit) return { minutes: 0, length: 0 };
@@ -149,23 +139,18 @@ function tailMinutes(tail: string): { minutes: number; length: number } {
   return minutes === null ? { minutes: 0, length: 0 } : { minutes, length: hit[1].length };
 }
 
-/** Godziny podane słowami, zwrócone w zapisie „HH:MM" — w kolejności wystąpienia w tekście.
- *
- *  Dopasowania nie mogą na siebie zachodzić: „dwudziestej drugiej" to JEDNA godzina (22), a nie
- *  „dwudziesta" i „druga" osobno. Dlatego zbieramy kandydatów, a potem bierzemy najdłuższe
- *  niezachodzące na siebie, idąc od początku tekstu. Mianownik i narzędnik liczą się wyłącznie
- *  w konstrukcji zegarowej — bez niej to zwykły liczebnik porządkowy i nie zajmuje miejsca. */
+/**
+ * Godziny podane słowami jako „HH:MM”, w kolejności w tekście. Bierzemy najdłuższe niezachodzące dopasowania
+ * („dwudziestej drugiej” to jedna godzina).
+ */
 export function spelledClockTimes(text: string): string[] {
   const out: string[] = [];
   for (const m of spelledClockMentions(text)) if (!out.includes(m.time)) out.push(m.time);
   return out;
 }
 
-/** Godziny podane słowami razem z miejscem w tekście — indeks POCZĄTKU całej konstrukcji („dwanaście po
- *  siódmej", „za pięć ósma", „wpół do dziewiątej"), a nie samego liczebnika godziny. Tekst przed wzmianką
- *  decyduje, czy godzina jest granicą („po dziewiątej", „przed ósmą"): liczony od liczebnika godziny
- *  widziałby „po" z „pięć po szóstej" i chwila przyjścia znikała jako „granica". */
-function spelledClockMentions(text: string): Array<{ time: string; index: number }> {
+/** Godziny słowne z indeksem początku całej konstrukcji („kwadrans po dziewiątej”), a nie samego liczebnika. */
+function spelledClockMentions(text: string): Array<{ time: string; index: number; end: number }> {
   const source = (text ?? '').toLowerCase();
   const candidates: Array<{ at: number; length: number; hour: number; kase: HourCase }> = [];
   for (const { source: form, hour, kase } of HOUR_FORMS) {
@@ -176,10 +161,11 @@ function spelledClockMentions(text: string): Array<{ time: string; index: number
   }
   candidates.sort((a, b) => a.at - b.at || b.length - a.length);
 
-  const out: Array<{ time: string; index: number }> = [];
+  const out: Array<{ time: string; index: number; end: number }> = [];
   let at = 0;
-  const push = (time: string, start = at) => out.push({ time, index: start });
-  /** Początek konstrukcji, której końcem jest `before` (dopasowanie wyrażenia zakotwiczonego na końcu). */
+  // Koniec wzmianki = koniec dopasowania (`consumedTo`).
+  const push = (time: string, start = at) => out.push({ time, index: start, end: consumedTo });
+  /** Początek konstrukcji kończącej się w `before`. */
   const startOf = (match: RegExpExecArray, before: string) => at - (before.length - match.index);
   let consumedTo = -1;
   for (const candidate of candidates) {
@@ -191,8 +177,7 @@ function spelledClockMentions(text: string): Array<{ time: string; index: number
     const tail = tailMinutes(after.slice(0, 24));
 
     if (kase === 'loc') {
-      // „Wpół do dwudziestej" znaczy 19:30, a nie 20:00 — bez tego godzina wychodziłaby o pół
-      // godziny za późno.
+      // „Wpół do dwudziestej” to 19:30.
       const half = HALF_BEFORE.exec(before);
       if (half) {
         consumedTo = at + length;
@@ -226,7 +211,7 @@ function spelledClockMentions(text: string): Array<{ time: string; index: number
       continue;
     }
 
-    // Narzędnik: „przed dziewiątą", „między ósmą a dziewiątą".
+    // Narzędnik: „przed dziewiątą”, „między ósmą a dziewiątą”.
     if (!INS_BEFORE.test(before)) continue;
     if (hour <= 3 && tail.length === 0 && !AFTER_HOUR_OK.test(after)) continue;
     consumedTo = at + length + tail.length;
@@ -235,21 +220,21 @@ function spelledClockMentions(text: string): Array<{ time: string; index: number
   return out;
 }
 
-/** Minuty słowami przy godzinie cyframi: „kwadrans po 20" → 20:15, „za kwadrans 21" → 20:45. */
+/** Minuty słowami przy godzinie cyframi: „kwadrans po 20” → 20:15. */
 const PAST_DIGIT = new RegExp(`(?<![${LETTER}])(${MINUTE_SOURCE})\\s+po\\s+([01]?\\d|2[0-3])(?![\\d:]|\\.\\d)`, 'gi');
 const TO_DIGIT = new RegExp(`(?<![${LETTER}])za\\s+(${MINUTE_SOURCE})\\s+([01]?\\d|2[0-4])(?![\\d:]|\\.\\d)`, 'gi');
 
-/** Godziny z minutami słowami przy godzinie cyframi — z miejscem początku konstrukcji. */
-function mixedClockMentions(text: string): Array<{ time: string; index: number }> {
-  const out: Array<{ time: string; index: number }> = [];
+/** To samo z indeksem początku konstrukcji. */
+function mixedClockMentions(text: string): Array<{ time: string; index: number; end: number }> {
+  const out: Array<{ time: string; index: number; end: number }> = [];
   const source = (text ?? '').toLowerCase();
   for (const m of source.matchAll(PAST_DIGIT)) {
     const minutes = minuteValue(m[1]);
-    if (minutes !== null) out.push({ time: clock(parseInt(m[2], 10), minutes), index: m.index ?? 0 });
+    if (minutes !== null) out.push({ time: clock(parseInt(m[2], 10), minutes), index: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
   }
   for (const m of source.matchAll(TO_DIGIT)) {
     const minutes = minuteValue(m[1]);
-    if (minutes !== null) out.push({ time: clock(parseInt(m[2], 10) - 1, 60 - minutes), index: m.index ?? 0 });
+    if (minutes !== null) out.push({ time: clock(parseInt(m[2], 10) - 1, 60 - minutes), index: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
   }
   return out.sort((a, b) => a.index - b.index);
 }
@@ -260,24 +245,22 @@ function mixedClockTimes(text: string): string[] {
 
 const DIGIT_CLOCK = /(?<![\d:])(?:[01]?\d|2[0-3]):[0-5]\d(?![\d:])/g;
 
-/** Wszystkie godziny tekstu — zapisane cyframi ORAZ wypowiedziane słowami, w postaci „HH:MM". */
+/** Wszystkie godziny tekstu (cyframi i słowami) jako „HH:MM”. */
 export function allClockTimes(text: string): string[] {
   const digits = ((text ?? '').match(DIGIT_CLOCK) ?? []).map((t) => t.padStart(5, '0'));
   const spelled = [...spelledClockTimes(text), ...mixedClockTimes(text)].filter((t) => !digits.includes(t));
   return [...digits, ...Array.from(new Set(spelled))];
 }
 
-/** „21.30" — zapis godziny z kropką. */
+/** „21.30” — godzina z kropką. */
 const DOTTED_CLOCK = /(?<![\d:.])([01]?\d|2[0-3])\.([0-5]\d)(?![\d.])/g;
-/** Sama pełna godzina po przyimku albo słowie „godzina" — „o 21", „koło 22", „godz. 8". */
+/** Pełna godzina po przyimku albo „godzina”: „o 21”, „koło 22”, „godz. 8”. */
 const BARE_HOUR = new RegExp(
   `(?<![${LETTER}])(?:o|od|do|około|koło|ok\\.|po|przed|godz\\.?|godzin[aęiy])\\s+([01]?\\d|2[0-3])(?![\\d:.])`,
   'gi'
 );
 
-/** Każda wzmianka o godzinie w tekście, w minutach od północy — cyframi (także „21.30" i samo
- *  „o 21"), słowami, „północ", „południe". Służy do SPRAWDZENIA, czy godzina, którą model wpisał do
- *  faktu, naprawdę padła w źródle; nie do wyłuskiwania faktów. */
+/** Każda wzmianka o godzinie w minutach od północy. Służy do sprawdzenia, czy godzina z faktu padła w źródle. */
 export function mentionedClockMinutes(text: string): number[] {
   const source = text ?? '';
   const out = new Set<number>();
@@ -292,29 +275,27 @@ export function mentionedClockMinutes(text: string): number[] {
   return [...out];
 }
 
-/** Wzmianki o godzinach razem z miejscem w tekście (indeks znaku) — do rozstrzygnięcia, przy którym
- *  ruchu w zdaniu godzina stoi. Cyframi (także „21.30" i „o 21") i słowami. */
-export function clockMentions(text: string): Array<{ minutes: number; index: number }> {
+/** Wzmianki o godzinach z indeksem w tekście. */
+export function clockMentions(text: string): Array<{ minutes: number; index: number; end: number }> {
   const source = text ?? '';
-  const out: Array<{ minutes: number; index: number }> = [];
-  const add = (minutes: number, index: number) => {
-    if (!out.some((m) => m.index === index)) out.push({ minutes: ((minutes % 1440) + 1440) % 1440, index });
+  const out: Array<{ minutes: number; index: number; end: number }> = [];
+  const add = (minutes: number, index: number, end: number) => {
+    if (!out.some((m) => m.index === index)) out.push({ minutes: ((minutes % 1440) + 1440) % 1440, index, end });
   };
   for (const m of source.matchAll(DIGIT_CLOCK)) {
     const [h, mm] = m[0].split(':');
-    add(parseInt(h, 10) * 60 + parseInt(mm, 10), m.index ?? 0);
+    add(parseInt(h, 10) * 60 + parseInt(mm, 10), m.index ?? 0, (m.index ?? 0) + m[0].length);
   }
-  for (const m of source.matchAll(DOTTED_CLOCK)) add(parseInt(m[1], 10) * 60 + parseInt(m[2], 10), m.index ?? 0);
-  for (const m of source.matchAll(BARE_HOUR)) add(parseInt(m[1], 10) * 60, (m.index ?? 0) + m[0].length - m[1].length);
+  for (const m of source.matchAll(DOTTED_CLOCK)) add(parseInt(m[1], 10) * 60 + parseInt(m[2], 10), m.index ?? 0, (m.index ?? 0) + m[0].length);
+  for (const m of source.matchAll(BARE_HOUR)) add(parseInt(m[1], 10) * 60, (m.index ?? 0) + m[0].length - m[1].length, (m.index ?? 0) + m[0].length);
   for (const m of [...spelledClockMentions(source), ...mixedClockMentions(source)]) {
     const [h, mm] = m.time.split(':');
-    add(parseInt(h, 10) * 60 + parseInt(mm, 10), m.index);
+    add(parseInt(h, 10) * 60 + parseInt(mm, 10), m.index, m.end);
   }
   return out.sort((a, b) => a.index - b.index);
 }
 
-/** Czy godzina (minuty od północy) padła w tekście. Zgodność modulo 12 h: „o ósmej" wieczorem to
- *  20:00, a słowo jest to samo co rano. */
+/** Czy godzina padła w tekście (zgodność modulo 12 h). */
 export function clockMentioned(minutes: number, text: string): boolean {
   const target = ((minutes % 1440) + 1440) % 1440;
   return mentionedClockMinutes(text).some((m) => m % 720 === target % 720);

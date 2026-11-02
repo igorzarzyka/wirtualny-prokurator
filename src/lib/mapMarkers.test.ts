@@ -228,7 +228,7 @@ describe('spreadOverlapping — ikony nie zachodzą na siebie na ekranie', () =>
 });
 
 describe('buildMapMarkers — różne adresy to różne pinezki', () => {
-  // Rzeczywiste współrzędne z OpenStreetMap: numery 44 i 46 leżą ok. 34 m od siebie, bliżej niż próg scalania.
+  // Współrzędne z OpenStreetMap: numery 44 i 46 leżą ok. 34 m od siebie.
   const galeria = {
     id: 'ev-miejsce',
     label: 'Magazyn galerii',
@@ -291,7 +291,7 @@ describe('matchMentionToEvidence — sama ulica', () => {
     const scene = { id: 'ev-scena', label: 'Miejsce znalezienia ciała', type: 'location', kind: 'scene', description: 'ciało w magazynie', address: 'ul. Polna 5, Kraków', suspectIds: [] };
     const ride = { id: 'ev-taxi', label: 'Kurs taksówki', type: 'evidence', description: 'koniec przy ul. Polnej 3, ok. 80 m od bramy hali', address: 'ul. Polna 3, Kraków', suspectIds: ['S2'] };
     const data = { keyEvidence: [scene, ride], suspects: [] } as unknown as CaseData;
-    // Ulica w zeznaniu stoi w innym przypadku niż w adresie („przy Polnej").
+    // Ulica w zeznaniu w innym przypadku niż w adresie.
     expect(matchMentionToEvidence('hala przy Polnej', data)?.id).toBe('ev-scena');
   });
 });

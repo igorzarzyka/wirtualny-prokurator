@@ -1,10 +1,7 @@
-/** Czy wzmianka o miejscu jest NAZWĄ albo ADRESEM — reguła formatu, bez listy słów.
- *
- *  Ogólnik („dom", „biuro", „parking") wysłany do geokodera dostałby pinezkę w przypadkowym punkcie
- *  miasta. Nazwa własna i adres mają cechę, którą widać
- *  w samym zapisie wypowiedzi: numer („Różana 11b") albo wielką literę, która NIE wynika z początku
- *  zdania („w Trattorii Nova", „na Podchorążych"). Wzmianka musi też paść w odpowiedzi dosłownie —
- *  nazwa z pytania prokuratora albo dopisana przez model nie jest wzmianką świadka. */
+/**
+ * Czy wzmianka o miejscu jest nazwą albo adresem: ma numer albo wielką literę nie na początku zdania. Musi też
+ * paść dosłownie w odpowiedzi.
+ */
 
 const SENTENCE_END = /[.!?…]/;
 

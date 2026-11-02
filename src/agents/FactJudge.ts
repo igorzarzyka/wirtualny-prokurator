@@ -5,7 +5,7 @@ export interface FactJudgeResult {
   [key: string]: { answered: boolean; evidence: string };
 }
 
-/** Ocenia semantycznie czy fakty z listy zostały już wymienione przez świadka. */
+/** Ocenia, czy fakty z listy zostały już wymienione przez świadka. */
 export async function judgeFactCoverage(
   factSpecs: FactSpec[],
   messages: Message[],
@@ -18,7 +18,7 @@ export async function judgeFactCoverage(
     .map((m, i) => `Wypowiedź ${i + 1}: "${m.text}"`)
     .join('\n');
 
-  if (!priorText.trim()) return {}; // brak wypowiedzi targetu → wszystko unknown
+  if (!priorText.trim()) return {};  // brak wypowiedzi → wszystko unknown
 
   const factsList = factSpecs.map((f) => `  - key="${f.key}": ${f.label}`).join('\n');
 
@@ -45,7 +45,7 @@ Odpowiadaj WYŁĄCZNIE surowym JSON w formacie:
 
   try {
     const parsed = await callLLMJson<FactJudgeResult>(system, userContent, 0.1, 400, MODEL_PROSECUTOR, {});
-    // Walidacja: każdy wpis musi mieć pola answered i evidence; klucze spoza listy faktów odpadają.
+    // Każdy wpis musi mieć answered i evidence; klucze spoza listy odpadają.
     const result: FactJudgeResult = {};
     const validKeys = new Set(factSpecs.map((f) => f.key));
     for (const [k, v] of Object.entries(parsed)) {

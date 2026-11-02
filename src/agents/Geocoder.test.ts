@@ -53,8 +53,7 @@ describe('simplifyAddress', () => {
 });
 
 describe('normalizeAddress — przedrostek „ul." nigdy nie trafia do geokodera', () => {
-  // Nominatim zwraca ZERO wyników dla „ul. Mokotowska 12, Warszawa", a znajduje budynek dla
-  // „Mokotowska 12, Warszawa". Tak pisze adres każdy polski użytkownik.
+  // Nominatim nie znajduje adresu z „ul.”, a bez niego znajduje budynek.
   it('usuwa „ul." ze spacją i bez, w dowolnej wielkości liter', () => {
     expect(normalizeAddress('ul. Mokotowska 12, Warszawa')).toBe('Mokotowska 12, Warszawa');
     expect(normalizeAddress('ul.Mokotowska 12, Warszawa')).toBe('Mokotowska 12, Warszawa');
@@ -202,8 +201,7 @@ describe('pickBestResult', () => {
   });
 
   it('woli konkretny adres od jednostki administracyjnej, nawet gdy ta druga jest bliżej', () => {
-    // Bliskość do środka sprawy nie rozstrzyga samodzielnie — inaczej "Katowice" przegrywałyby
-    // z byle czym pod Warszawą.
+    // Bliskość do środka sprawy sama nie rozstrzyga.
     const best = pickBestResult([wojewodztwoMazowieckie, konkretnyAdresWKatowicach], warszawa);
     expect(best?.display_name).toBe('ul. Testowa 5, Katowice');
   });
@@ -242,8 +240,7 @@ describe('resolveLocation / resolveMention — awaria usługi to nie brak miejsc
   ];
 
   it('odmowa usługi prosi o ponowienie, zamiast trwale kasować pinezkę', async () => {
-    // Chwilowy błąd usługi nie może wrócić jako „nie znaleziono" — wołający zapisałby ten brak na stałe
-    // i liczba pinezek różniłaby się między uruchomieniami tej samej sprawy.
+    // Chwilowy błąd usługi to nie „nie znaleziono”.
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 429, json: async () => [] })));
     const out = await resolveLocation('Testowa-Odmowa 9, Warszawa');
     expect(out.kind).toBe('retry');

@@ -1,4 +1,4 @@
-/** Komunikat stanu nie może udawać nazwy przepisu w zdaniu raportu. */
+/** Komunikat stanu nie udaje nazwy przepisu. */
 
 import { describe, expect, it } from 'vitest';
 import { CHARGE_UNSETTLED, namesLegalArticle } from './chargeText';
@@ -10,7 +10,7 @@ describe('namesLegalArticle', () => {
   });
 
   it('komunikat stanu nie jest kwalifikacją', () => {
-    // Te dwa teksty wstawia siatka bezpieczeństwa, gdy analiza nie powstała.
+    // Teksty wstawiane, gdy analiza nie powstała.
     expect(namesLegalArticle('Brak rozstrzygnięcia — odpowiedź modelu była niekompletna.')).toBe(false);
     expect(namesLegalArticle('Kwalifikacja do ustalenia — zarejestrowano przyznanie się do czynu')).toBe(false);
     expect(namesLegalArticle('')).toBe(false);

@@ -1,5 +1,4 @@
-/** Wiersz rozbieżności nazywa SPORNĄ KWESTIĘ. Nazwisko osoby, która nie składała wyjaśnień,
- *  sugerowało trzecie, nieistniejące źródło sprzeczności. */
+/** Wiersz rozbieżności nazywa sporną kwestię. */
 
 import { describe, expect, it } from 'vitest';
 import type { CaseData, CrossWitnessContradiction } from '../types';

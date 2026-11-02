@@ -1,41 +1,31 @@
-/** Odczyt i zapis biblioteki spraw użytkownika w pamięci przeglądarki. Cienka warstwa nad
- *  localStorage — całą naprawę danych robi `caseMigrations`, tutaj jest wyłącznie obsługa
- *  awarii I/O, bez cichych trybów utraty pracy:
- *
- *  1. Uszkodzony wpis (albo obcięty JSON) wypada sam, a niedająca się sparsować całość jest
- *     najpierw KOPIOWANA do klucza zapasowego — dopiero potem zwracamy pustą listę. Jeden zły
- *     wpis nie może skasować użytkownikowi całej listy spraw.
- *  2. Niepowodzenie zapisu (przepełnione quota) wraca do wołającego jako wynik, zamiast trafić
- *     tylko do konsoli, gdy interfejs melduje sukces.
- *  3. Sam dostęp do `localStorage` potrafi RZUCIĆ (tryb prywatny, zablokowane pliki cookie,
- *     iframe z ograniczeniami) — i to już przy odczycie właściwości, nie przy wywołaniu
- *     metody. Dlatego każde dotknięcie pamięci jest w osobnym try/catch.
+/**
+ * Odczyt i zapis biblioteki spraw w localStorage. Naprawę danych robi `caseMigrations`; tutaj jest obsługa
+ * błędów: uszkodzony wpis odpada sam, nieczytelna całość trafia najpierw do kopii zapasowej, a błąd zapisu
+ * wraca do wołającego. Każdy dostęp do pamięci jest w try/catch.
  */
 
 import type { CaseData } from '../types';
 import { migrateCase } from './caseMigrations';
 import { countLabel } from './plural';
 
-/** Klucz biblioteki. NIE zmieniać — pod nim leżą sprawy zapisane przez wcześniejsze wersje. */
+/** Klucz biblioteki — nie zmieniać, są pod nim starsze zapisy. */
 const STORAGE_KEY = 'wp_custom_cases';
 
-/** Prefiks kopii ratunkowej zrobionej przed odrzuceniem nieczytelnej zawartości. */
+/** Prefiks kopii zapasowej. */
 const BACKUP_PREFIX = 'wp_custom_cases_backup_';
 
 export interface LoadResult {
   cases: CaseData[];
-  /** Komunikat o awarii odczytu — `null` gdy odczyt się udał (także gdy nic nie było zapisane). */
+  /** Komunikat o błędzie odczytu; `null`, gdy odczyt się udał. */
   error: string | null;
-  /** Co migracja zmieniła w danych; do pokazania użytkownikowi, nie do logu. */
+  /** Zmiany z migracji — do pokazania użytkownikowi. */
   notes: string[];
 }
 
-/** Wynik zapisu. Wariant udany deklaruje `message?: undefined` celowo: projekt kompiluje się
- *  bez `strictNullChecks`, a w tym trybie TypeScript nie zawęża unii po dyskryminatorze
- *  logicznym, więc `if (!r.ok) r.message` byłoby błędem kompilacji u każdego wołającego. */
+/** Wynik zapisu. `message?: undefined` w wariancie udanym, bo bez `strictNullChecks` unia nie zawęża się po `ok`. */
 export type PersistResult = { ok: true; message?: undefined } | { ok: false; message: string };
 
-/** Uchwyt do pamięci albo `null`. Samo sięgnięcie po właściwość bywa wyjątkiem, stąd try. */
+/** Dostęp do pamięci albo `null` (samo odczytanie właściwości może rzucić). */
 function storage(): Storage | null {
   try {
     const s = (globalThis as unknown as { localStorage?: Storage }).localStorage;
@@ -50,9 +40,10 @@ function describeError(e: unknown): string {
   return String(e);
 }
 
-/** Zapisuje surową, nieczytelną zawartość pod kluczem zapasowym i zwraca jego nazwę.
- *  Sufiks rozstrzyga kolizję w tej samej milisekundzie — kopia ratunkowa nie może nadpisać
- *  wcześniejszej kopii ratunkowej, bo to byłaby dokładnie ta strata, której unikamy. */
+/**
+ * Zapisuje nieczytelną zawartość pod kluczem zapasowym i zwraca jego nazwę. Sufiks zapobiega nadpisaniu
+ * wcześniejszej kopii.
+ */
 function backupRawContent(raw: string): string | null {
   const store = storage();
   if (!store) return null;
@@ -64,15 +55,14 @@ function backupRawContent(raw: string): string | null {
       store.setItem(key, raw);
       return key;
     } catch {
-      // Brak miejsca albo zablokowany zapis — kopii nie będzie, ale oryginał zostaje nietknięty
-      // (nic tu nie kasujemy), więc użytkownik wciąż może odzyskać dane ręcznie.
+      // Brak miejsca — kopii nie będzie, ale oryginał zostaje.
       return null;
     }
   }
   return null;
 }
 
-/** Komunikat o nieudanym odczycie/parsowaniu — zawsze mówi, gdzie leży kopia, albo że jej nie ma. */
+/** Komunikat o nieudanym odczycie, z informacją o kopii. */
 function corruptedMessage(backupKey: string | null): string {
   const where = backupKey
     ? `Kopia poprzedniej zawartości leży w pamięci przeglądarki pod kluczem „${backupKey}".`
@@ -80,8 +70,7 @@ function corruptedMessage(backupKey: string | null): string {
   return `Zapis własnych spraw jest uszkodzony i nie dało się go odczytać. ${where}`;
 }
 
-/** Wczytuje bibliotekę spraw. Nigdy nie rzuca: awaria wraca jako `error`, a częściowe
- *  odzyskanie danych (część wpisów uszkodzona) jako lista `cases` + `notes`. */
+/** Wczytuje bibliotekę spraw. Nie rzuca: błąd wraca jako `error`, częściowe odzyskanie jako `cases` i `notes`. */
 export function loadCustomCases(): LoadResult {
   const notes: string[] = [];
   const store = storage();
@@ -101,8 +90,7 @@ export function loadCustomCases(): LoadResult {
   try {
     parsed = JSON.parse(raw);
   } catch {
-    // Uszkodzonej całości nie da się naprawić po kawałku, ale nie wolno jej też po cichu
-    // zgubić — najpierw kopia, dopiero potem pusta lista.
+    // Nieczytelną całość najpierw kopiujemy, potem zwracamy pustą listę.
     return { cases: [], error: corruptedMessage(backupRawContent(raw)), notes };
   }
   if (!Array.isArray(parsed)) {
@@ -112,8 +100,7 @@ export function loadCustomCases(): LoadResult {
   const cases: CaseData[] = [];
   let dropped = 0;
   for (const entry of parsed) {
-    // try/catch wokół KAŻDEGO wpisu osobno: nieoczekiwany kształt jednej sprawy nie może
-    // zabrać ze sobą pozostałych.
+    // try/catch dla każdego wpisu osobno.
     try {
       const migrated = migrateCase(entry);
       if (!migrated) {
@@ -133,16 +120,14 @@ export function loadCustomCases(): LoadResult {
   return { cases, error: null, notes };
 }
 
-/** Etykieta sprawy do komunikatów — tytuł, a gdy go brak, sygnatura. */
+/** Nazwa sprawy do komunikatów — tytuł albo sygnatura. */
 function caseLabel(c: CaseData): string {
   if (typeof c.caseTitle === 'string' && c.caseTitle.trim() !== '') return c.caseTitle.trim();
   if (typeof c.caseCode === 'string' && c.caseCode.trim() !== '') return c.caseCode.trim();
   return 'Sprawa bez tytułu';
 }
 
-/** Rozpoznaje przepełnienie pamięci. Przeglądarki nazywają ten sam błąd na cztery sposoby,
- *  a Firefox oddaje wyłącznie kod liczbowy — sprawdzanie samej nazwy przepuszczałoby awarię
- *  jako „nieznany błąd" i użytkownik nie wiedziałby, że wystarczy zwolnić miejsce. */
+/** Rozpoznaje przepełnienie pamięci (przeglądarki zgłaszają je różnie, Firefox samym kodem). */
 function isQuotaError(e: unknown): boolean {
   if (!e || typeof e !== 'object') return false;
   const name = (e as any).name;
@@ -155,15 +140,13 @@ function isQuotaError(e: unknown): boolean {
   );
 }
 
-/** Zapisuje bibliotekę spraw. Niepowodzenie WRACA do wołającego — interfejs nie ma prawa
- *  zameldować „zapisano", kiedy przeglądarka odmówiła. */
+/** Zapisuje bibliotekę spraw. Błąd zapisu wraca do wołającego. */
 export function persistCustomCases(cases: CaseData[]): PersistResult {
   let payload: string;
   try {
     payload = JSON.stringify(cases ?? []);
   } catch (e) {
-    // Cykl w danych albo wartość nie do zserializowania — pamięci nawet nie dotykamy,
-    // żeby nie podmienić poprawnego zapisu na połowiczny.
+    // Dane nie do zserializowania — nie ruszamy zapisu.
     return { ok: false, message: `Nie udało się przygotować spraw do zapisu (${describeError(e)}). Poprzedni zapis pozostał nietknięty.` };
   }
 

@@ -27,9 +27,7 @@ describe('nodeRole', () => {
   });
 
   it('POTWIERDZONE ALIBI nie jest sprzecznością, choć ma status contradiction', () => {
-    // `status` i `polarity` to dwie różne osie. Alibi potwierdzone przez innego świadka przeczy
-    // cudzej wersji (status), ale działa NA KORZYŚĆ tej osoby (polarity). Malowanie go na czerwono
-    // obciążałoby człowieka dowodem, który go oczyszcza.
+    // `status` i `polarity` są niezależne — potwierdzone alibi nie jest czerwone.
     expect(nodeRole(node({ status: 'contradiction', polarity: 'exculpatory' }), caseData)).toBe('supporting');
   });
 

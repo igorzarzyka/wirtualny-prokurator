@@ -1,11 +1,7 @@
-/** Części faktyczne raportu składane przez SILNIK z ustaleń — nie przez model.
- *
- *  Ustalone fakty, tok rozumowania i opisy osób są RZUTEM ustaleń: fakty to cytaty z akt, tok
- *  rozumowania to ustalone kłamstwa, przyznania i potwierdzenia, opis osoby to jej materiał. Nie da
- *  się ich napisać niezgodnie z licznikami, bo liczą z tej samej listy. Proza modelu filtrowana
- *  listami słów nie byłaby szczelna — każda sprawa przynosi sformułowanie spoza listy.
- *
- *  Model odpowiada za to, co jest OCENĄ: wskazanie, kwalifikację i uzasadnienie. */
+/**
+ * Części faktyczne raportu składane z ustaleń silnika: ustalone fakty, tok rozumowania i opisy osób. Liczą z
+ * tej samej listy co liczniki. Model odpowiada tylko za ocenę: wskazanie, kwalifikację i uzasadnienie.
+ */
 
 import type { CaseData, SuspectId, VerdictReasoning } from '../types';
 import { quotedWithClock } from './findings';
@@ -45,16 +41,17 @@ function evidenceLabel(id: string, caseData: CaseData): string {
   return caseData.keyEvidence.find((e) => e.id === id)?.label ?? id;
 }
 
-/** Ustalone fakty: cytaty z akt, uszeregowane według znaczenia dla sprawy — najpierw fakty, które
- *  obaliły czyjąś wersję w sprawie czynu, potem pozostałe obalające, potem potwierdzające, na końcu
- *  pozostałe fakty z akt o osobach sprawy. Każdy fakt ma jako źródło dowód, z którego pochodzi. */
+/**
+ * Ustalone fakty — cytaty z akt według znaczenia: najpierw obalające wersję o czyn, potem pozostałe obalające,
+ * potwierdzające i reszta faktów o osobach sprawy. Każdy z dowodem źródłowym.
+ */
 export function establishedFactsFrom(
   findings: Findings | undefined,
   evidenceFacts: Fact[] = [],
   limit = FACT_LIMIT,
-  /** Godzina początku osi sprawy — chronologia przez północ. */
+  /** Godzina początku osi (chronologia przez północ). */
   axisStartHour?: number,
-  /** Dane sprawy — do dopisania, KOGO dotyczy fakt, gdy cytat z akt tej osoby nie wymienia. */
+  /** Dane sprawy — do dopisania, kogo dotyczy fakt. */
   caseData?: CaseData
 ): EstablishedFact[] {
   const byId = new Map(evidenceFacts.filter((f) => f.origin.kind === 'evidence').map((f) => [f.id, f]));
@@ -67,7 +64,7 @@ export function establishedFactsFrom(
   for (const l of lies.filter((l) => l.relevance !== 'charge')) push(l.basisFactId);
   for (const c of findings?.confirmations ?? []) push(c.evidenceFactId);
   for (const f of byId.values()) if (/^S[1-4]$/.test(f.subject) || f.subject === 'victim') push(f.id);
-  // Wybór — po znaczeniu dla sprawy; kolejność na liście — chronologiczna (fakty bez godziny na końcu).
+  // Wybór według znaczenia, kolejność chronologiczna (bez godziny na końcu).
   const clock = (f: Fact) => f.time?.from ?? f.time?.to;
   const axisStart = (axisStartHour ?? 0) * 60;
   const onTimeline = (m: number) => (m - axisStart + 1440) % 1440;
@@ -89,8 +86,7 @@ export function establishedFactsFrom(
     });
 }
 
-/** Osoba, której dotyczy fakt z akt, przed cytatem — gdy cytat jej nie wymienia. „Stolik otwarty
- *  o 20:50." i „Koniec o 21:40 przy ul. Długiej 3." nie mówiły, czyj stolik i czyj przejazd. */
+/** Osoba przed cytatem, gdy cytat jej nie wymienia. */
 function withSubject(text: string, f: Fact, caseData: CaseData | undefined): string {
   if (!caseData || !f.subject || f.subject.startsWith('other:')) return text;
   const people = [...caseData.suspects, ...(caseData.victim ? [caseData.victim] : [])];
@@ -99,8 +95,7 @@ function withSubject(text: string, f: Fact, caseData: CaseData | undefined): str
   return `${person.fullName} — ${text.charAt(0).toLocaleLowerCase('pl-PL')}${text.slice(1)}`;
 }
 
-/** Godzina faktu przed cytatem, gdy cytat jej nie podaje — fakt z akt bez godziny nie mówi, KIEDY
- *  coś zaszło, choć dowód to ustala (godzina bywa w osobnym polu dowodu, nie w opisie). */
+/** Godzina przed cytatem, gdy cytat jej nie podaje. */
 function withClock(text: string, f: Fact): string {
   const from = f.time?.from;
   const to = f.time?.to;
@@ -121,13 +116,13 @@ export interface ChainInput {
   caseData: CaseData;
   /** Rejestr sprawy — nazwa miejsca zdarzenia. */
   registry?: CaseRegistry;
-  /** Osoby, które złożyły wyjaśnienia — każda ma w toku rozumowania swój krok. */
+  /** Osoby, które złożyły wyjaśnienia. */
   interrogated?: SuspectId[];
-  /** Jawne „wcześniej nie mówiłem prawdy" — ten sam materiał, który trafia do podstawy wskazania. */
+  /** Jawne „wcześniej nie mówiłem prawdy”. */
   retractions?: Array<{ suspectId: string; quote: string }>;
 }
 
-/** Miejsce zdarzenia jako MIEJSCE: nazwa z rejestru sprawy albo adres dowodu miejsca zdarzenia. */
+/** Miejsce zdarzenia: nazwa z rejestru albo adres dowodu miejsca zdarzenia. */
 export function scenePlaceName(caseData: CaseData, registry?: CaseRegistry): string {
   const names = (registry?.scenePlaces ?? [])
     .map((key) => registry?.places.find((p) => p.key === key)?.name)
@@ -136,7 +131,7 @@ export function scenePlaceName(caseData: CaseData, registry?: CaseRegistry): str
   return crimeSceneEvidence(caseData)?.location?.address?.trim() ?? '';
 }
 
-/** Tok rozumowania od materiału do wniosku — każdy krok to jedno ustalenie z cytatem. */
+/** Tok rozumowania — każdy krok to jedno ustalenie z cytatem. */
 export function logicalChainFrom({ findings, admissions, accusedId, caseData, registry, interrogated = [], retractions = [] }: ChainInput): string[] {
   const steps: string[] = [];
   const deathTime = caseData.victim?.deathTime?.trim();
@@ -146,9 +141,7 @@ export function logicalChainFrom({ findings, admissions, accusedId, caseData, re
   }
 
   const lies = findings?.lies ?? [];
-  // Łańcuch uzasadniający wskazanie zawiera WYŁĄCZNIE kroki o wskazanej osobie — ustalenia o innych
-  // świadkach mają swoje miejsce na ich kartach. Bez wskazania łańcuch obejmuje każdą osobę z
-  // ustaleniami przeciwko niej.
+  // Łańcuch dotyczy tylko wskazanej osoby. Bez wskazania obejmuje każdego z ustaleniami przeciwko sobie.
   const liars = Array.from(new Set([...lies.map((l) => l.suspectId), ...retractions.map((r) => r.suspectId as SuspectId)]));
   const focus = accusedId ? [accusedId] : liars;
   const mentioned = new Set<string>();
@@ -158,6 +151,11 @@ export function logicalChainFrom({ findings, admissions, accusedId, caseData, re
     const before = steps.length;
     for (const a of admissions.filter((x) => x.suspectId === who).slice(0, 1)) {
       steps.push(`${nameOf(who, caseData)} ${f ? 'przyznała' : 'przyznał'} się ${a.scope === 'element' ? 'do elementu czynu' : 'do czynu'}: „${a.statement}".`);
+      // Przyznanie potwierdzone niezależnymi dowodami.
+      const confirming = Array.from(new Set((findings?.corroborations ?? []).filter((c) => c.suspectId === who).map((c) => c.evidenceId)));
+      if (confirming.length > 0) {
+        steps.push(`Przyznanie potwierdzają dowody: ${confirming.map((id) => inQuotes(evidenceLabel(id, caseData))).join(', ')}.`);
+      }
     }
     const own = lies.filter((l) => l.suspectId === who);
     const ordered = [...own.filter((l) => l.relevance === 'charge'), ...own.filter((l) => l.relevance !== 'charge')];
@@ -205,7 +203,7 @@ export function logicalChainFrom({ findings, admissions, accusedId, caseData, re
     );
   }
 
-  // Każda przesłuchana osoba ma krok — pominięcie kogoś wyglądałoby jak zgubienie jej wyjaśnień.
+  // Każda przesłuchana osoba ma swój krok.
   for (const who of accusedId ? [] : interrogated) {
     if (mentioned.has(who)) continue;
     mentioned.add(who);
@@ -215,8 +213,7 @@ export function logicalChainFrom({ findings, admissions, accusedId, caseData, re
     steps.push(`${nameOf(accusedId, caseData)}: w protokole brak przyznania, twierdzeń obalonych dowodem i sprzeczności.`);
   }
 
-  // Wniosek musi wynikać z kroków: wskazanie bez żadnego ustalenia przeciwko tej osobie jest
-  // nazwane wprost jako ocena bez podstawy w protokole.
+  // Wskazanie bez żadnego ustalenia jest nazwane oceną bez podstawy w protokole.
   const conclusion = accusedId
     ? accusedMaterial > 0
       ? `Wniosek: ustalenia powyżej wskazują osobę — ${nameOf(accusedId, caseData)}.`
@@ -225,7 +222,7 @@ export function logicalChainFrom({ findings, admissions, accusedId, caseData, re
   return [...steps.slice(0, CHAIN_LIMIT - 1), conclusion];
 }
 
-/** Opis osoby z jej materiału — liczby z tej samej listy, co liczniki na karcie. */
+/** Opis osoby z jej materiału. */
 export function summaryFor(
   suspectId: SuspectId,
   standing: Standing,
@@ -283,17 +280,16 @@ export interface MaterialInput {
   suspectId: SuspectId;
   findings: Findings | undefined;
   admissions: Admission[];
-  /** Jawne „wcześniej nie mówiłem prawdy" tej osoby — akt mowy z cytatem. */
+  /** Jawne „wcześniej nie mówiłem prawdy” tej osoby. */
   retractions?: Array<{ suspectId: string; quote: string }>;
   caseData: CaseData;
 }
 
-/** Materiał obciążający osobę — zdania z cytatami, każde z jednego ustalenia silnika.
- *
- *  Wskazanie sprawcy nie może stać w raporcie bez podstawy ani na ogólniku modelu („całokształt
- *  materiału wskazuje…"). Podstawa wskazania jest składana z ustaleń: przyznania, twierdzenia obalone
- *  dowodem, zmiany i niespójności wersji, jawne przyznanie do nieprawdy, rozbieżności z innymi
- *  świadkami. Pusta lista mówi wprost, że materiału obciążającego nie ustalono. */
+/**
+ * Materiał obciążający osobę — zdania z cytatami, każde z jednego ustalenia: przyznania, twierdzenia obalone
+ * dowodem, zmiany wersji, przyznanie do nieprawdy, rozbieżności z innymi świadkami. Pusta lista oznacza brak
+ * takiego materiału.
+ */
 export function materialAgainst({ suspectId, findings, admissions, retractions, caseData }: MaterialInput): string[] {
   const name = nameOf(suspectId, caseData);
   const f = isFemale(suspectId, caseData);
@@ -317,8 +313,7 @@ export function materialAgainst({ suspectId, findings, admissions, retractions, 
   for (const r of (retractions ?? []).filter((x) => x.suspectId === suspectId).slice(0, 1)) {
     out.push(`${name} ${f ? 'sama przyznała' : 'sam przyznał'}, że wcześniej nie ${f ? 'mówiła' : 'mówił'} prawdy: „${cleanQuote(r.quote)}".`);
   }
-  // Do podstawy wskazania trafiają wyłącznie rozbieżności istotne dla zarzutu (dotyczące czynu) —
-  // cudze, poboczne spory nie uzasadniają zarzutu wobec tej osoby.
+  // Do podstawy wskazania trafiają tylko rozbieżności dotyczące czynu.
   for (const c of (findings?.crossWitness ?? [])
     .filter((x) => (x.statementA.suspectId === suspectId || x.statementB.suspectId === suspectId) && x.severity === 'high')
     .slice(0, 2)) {

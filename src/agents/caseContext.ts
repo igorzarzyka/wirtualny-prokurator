@@ -1,12 +1,6 @@
 import { CaseData, CharacterBrief } from '../types';
 
-/** Kontekst sprawy podawany modelom w promptach.
- *
- *  `caseData.synopsis`, `CharacterBrief.publicProfile` i `caseData.historicalTimeline` wypełnia
- *  autor w formularzu. Bez nich prokurator znałby wyłącznie imię i rolę świadka i nie miałby jak
- *  zapytać o relację z ofiarą ani o interes w sprawie. Wpięcie tych pól nie łamie zasady „autor nie
- *  deklaruje sprawcy" — to są jawne fakty sprawy, znane przed przesłuchaniem, a nie odpowiedź na
- *  pytanie kto zabił. */
+/** Kontekst sprawy dla promptów: opis sprawy, profile osób i chronologia wpisane przez autora w formularzu. */
 
 const SYNOPSIS_LIMIT = 900;
 const PROFILE_LIMIT = 400;
@@ -18,8 +12,7 @@ function trim(text: string | undefined, limit: number): string {
   return t.length > limit ? `${t.slice(0, limit - 1)}…` : t;
 }
 
-/** Blok kontekstu do wklejenia w prompt. `target` (gdy podany) dostaje własną sekcję,
- *  bo to o jego relacji z ofiarą prokurator ma umieć zapytać. */
+/** Buduje blok kontekstu sprawy do promptu. Gdy podano `target`, dostaje on osobną sekcję. */
 export function buildCaseContextBlock(caseData: CaseData, target?: CharacterBrief): string {
   const lines: string[] = [];
 
@@ -60,9 +53,7 @@ export function buildCaseContextBlock(caseData: CaseData, target?: CharacterBrie
   return lines.join('\n');
 }
 
-/** Czy z danych sprawy wynika JAKAKOLWIEK relacja świadka z ofiarą, o którą da się zapytać.
- *  Gdy autor nie napisał nic poza imieniem, pytanie o motyw byłoby zmyślaniem — wtedy
- *  prokurator ma wybrać inny wątek. */
+/** Czy dane sprawy opisują jakąś relację świadka z ofiarą, o którą można zapytać. */
 export function hasRelationshipContext(caseData: CaseData, target: CharacterBrief): boolean {
   const material = `${target.role} ${target.publicProfile ?? ''} ${caseData.synopsis ?? ''}`.trim();
   return material.length >= 30;

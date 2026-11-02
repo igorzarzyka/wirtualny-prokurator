@@ -5,18 +5,17 @@ import type { EngineLie } from '../lib/findings';
 import { sessionFindings } from './sessionFacts';
 import { hasRelationshipContext } from './caseContext';
 
-/** Na czym ma się skupić pytanie pogłębiające.
- *
- *  Ranking idzie po tym, co NIEWYJAŚNIONE, a nie po tym, co niedopowiedziane: osoba, której centralne
- *  kłamstwo nie zostało jeszcze ruszone, ma dostać pytanie o nie, a nie o nazwę restauracji czy numer
- *  domu. Sama „ogólnikowość" ostatniej odpowiedzi nie wystarcza do wyboru tematu. */
+/**
+ * Temat pytania pogłębiającego. Ranking według tego, co niewyjaśnione — najpierw kłamstwa i sprzeczności, a nie
+ * ogólnikowe szczegóły.
+ */
 export type FollowUpFocus =
   | { kind: 'cross_witness'; ref: string; contradiction: CrossWitnessContradiction }
   | { kind: 'evidence'; ref: string; evidence: CaseData['keyEvidence'][number] }
   | { kind: 'motive'; ref: string }
   | { kind: 'missing_fact'; ref: string; fact: FactSpec }
   | { kind: 'evasive'; ref: string; question: string; answer: string }
-  /** `quote` — słowa przyznania, gdy wątek odtworzono z ustaleń tej odpowiedzi. */
+  /** `quote` — słowa przyznania. */
   | { kind: 'admission_gap'; ref: string; quote?: string }
   /** Sprzeczność w odpowiedzi `ref`: z dowodem (`evidence`) albo z inną wersją tej osoby (`basis`). */
   | { kind: 'contradiction'; ref: string; claim: string; evidence?: CaseData['keyEvidence'][number]; basis?: string }
@@ -28,14 +27,11 @@ export interface FollowUpInput {
   caseData: CaseData;
   crossWitness?: CrossWitnessContradiction[];
   unknownFacts?: FactSpec[];
-  /** Czy nieprzedstawiony dowód może być tematem. `false` w pytaniach szczegółowych: dowody
-   *  i tak przedstawi faza konfrontacji, a gdyby wygrywały tu ranking, osoba z dowodami nigdy
-   *  nie dostałaby pytania o relację z ofiarą i motyw. */
+  /** Czy nieprzedstawiony dowód może być tematem (`false` w pytaniach szczegółowych). */
   includeEvidence?: boolean;
 }
 
-/** Wątki już podjęte przy tym świadku — czytane z deterministycznego trackera na wiadomości,
- *  nigdy przez dopasowywanie tekstu pytania. */
+/** Wątki już podjęte przy tym świadku. */
 function raisedRefs(messages: Message[], targetId: string, kind: FollowUpFocus['kind']): Set<string> {
   const refs = new Set<string>();
   for (const m of messages) {
@@ -50,7 +46,7 @@ function involves(c: CrossWitnessContradiction, suspectId: string): boolean {
   return c.statementA.suspectId === suspectId || c.statementB.suspectId === suspectId;
 }
 
-/** Pytanie prokuratora, na które padła dana odpowiedź świadka. */
+/** Pytanie, na które padła odpowiedź. */
 function precedingQuestion(messages: Message[], answer: Message): string {
   const idx = messages.findIndex((m) => m.id === answer.id);
   for (let i = idx - 1; i >= 0; i--) {
@@ -64,11 +60,10 @@ function evasiveFocus(messages: Message[], answer: Message): FollowUpFocus {
   return { kind: 'evasive', ref: answer.id, question: precedingQuestion(messages, answer), answer: answer.text };
 }
 
-/** Sprzeczność odsłonięta przez KONKRETNĄ odpowiedź — ustalenie silnika faktów, a nie
- *  porównanie tekstu odpowiedzi z opisem dowodu. Zero wywołań modelu.
- *
- *  Pierwszeństwo ma dowód okazany w pytaniu, na które padła odpowiedź; potem inny dowód z akt;
- *  na końcu zmiana albo niespójność własnej wersji tej osoby (bez dowodu). */
+/**
+ * Sprzeczność odsłonięta przez odpowiedź, z ustaleń silnika. Najpierw dowód okazany w pytaniu, potem inny
+ * dowód, na końcu zmiana własnej wersji.
+ */
 export function contradictionInAnswer(
   messages: Message[],
   caseData: CaseData,
@@ -100,8 +95,7 @@ export function contradictionInAnswer(
   return versions ? { claim: versions.statement, basis: versions.basis } : null;
 }
 
-/** Wybiera temat kolejnego pytania. Deterministyczne, działa również dla sprawy BEZ żadnych
- *  danych skryptowych — wtedy po prostu schodzi niżej w priorytetach aż do fallbacku. */
+/** Wybiera temat kolejnego pytania. Działa także dla sprawy bez danych skryptowych. */
 export function pickFollowUpFocus(input: FollowUpInput): FollowUpFocus | null {
   const { target, messages, caseData } = input;
   const crossWitness = input.crossWitness ?? [];
@@ -110,11 +104,11 @@ export function pickFollowUpFocus(input: FollowUpInput): FollowUpFocus | null {
   const raisedCross = raisedRefs(messages, target.id, 'cross_witness');
   const mine = crossWitness.filter((c) => involves(c, target.id) && !raisedCross.has(c.id));
 
-  // 1. Sprzeczność krzyżowa wysokiej wagi — najmocniejszy sygnał, że wersja się nie spina.
+  // 1. Rozbieżność między świadkami o wysokiej wadze.
   const high = mine.find((c) => c.severity === 'high');
   if (high) return { kind: 'cross_witness', ref: high.id, contradiction: high };
 
-  // 2. Dowód wskazujący na tę osobę, którego jeszcze jej nie przedstawiono.
+  // 2. Dowód tej osoby, którego jeszcze jej nie przedstawiono.
   const cited = new Set(
     messages.filter((m) => m.sender === 'prosecutor' && m.citedEvidenceId).map((m) => m.citedEvidenceId!)
   );
@@ -128,40 +122,36 @@ export function pickFollowUpFocus(input: FollowUpInput): FollowUpFocus | null {
         );
   if (pending) return { kind: 'evidence', ref: pending.id, evidence: pending };
 
-  // 2b. Odpowiedź wymijająca tej osoby, której jeszcze nie dociśnięto — żądanie konkretu.
+  // 2b. Odpowiedź wymijająca, której jeszcze nie dociśnięto.
   const pressed = raisedRefs(messages, target.id, 'evasive');
   const evasiveAnswer = [...messages]
     .reverse()
     .find((m) => m.sender === 'suspect' && m.suspectId === target.id && m.isEvasive && !pressed.has(m.id));
   if (evasiveAnswer) return evasiveFocus(messages, evasiveAnswer);
 
-  // 3. Motyw — raz na osobę i tylko wtedy, gdy z danych sprawy w ogóle wynika jakaś relacja.
-  //    Bez tego warunku prokurator zmyślałby relację, której autor nigdy nie opisał.
+  // 3. Motyw — raz na osobę i tylko przy relacji opisanej w danych sprawy.
   const motiveRaised = raisedRefs(messages, target.id, 'motive').size > 0;
   if (!motiveRaised && hasRelationshipContext(caseData, target)) {
     return { kind: 'motive', ref: target.id };
   }
 
-  // 4. Fakt, którego FactJudge nie uznał za ustalony (dotyczy tylko spraw ze skryptem).
+  // 4. Fakt, którego FactJudge nie uznał za ustalony (tylko sprawy ze skryptem).
   const raisedFacts = raisedRefs(messages, target.id, 'missing_fact');
   const missing = unknownFacts.find((f) => !raisedFacts.has(f.key));
   if (missing) return { kind: 'missing_fact', ref: missing.key, fact: missing };
 
-  // 5. Sprzeczność krzyżowa niższej wagi.
+  // 5. Rozbieżność niższej wagi.
   const lower = mine[0];
   if (lower) return { kind: 'cross_witness', ref: lower.id, contradiction: lower };
 
-  // 6. Fallback: heurystyka ogólnikowości. Zawsze dostępna, nigdy nie jest priorytetem —
-  //    sama prowadzi do pytań o adres zamiast o sedno sprawy.
+  // 6. Ogólnikowość odpowiedzi — zawsze dostępna, ostatnia.
   return { kind: 'vague_detail', ref: `${target.id}-vague` };
 }
 
-/** Odtwarza pełny temat z trackera (`focusKind` + `focusRef`), który wybrała maszyna stanów.
- *
- *  Po co: w fazie doprecyzowania wątek wskazuje maszyna stanów, a pytanie formułuje prokurator.
- *  Prokurator wybierający temat sam od nowa mógłby podjąć INNY wątek niż wskazany — a wtedy
- *  wskazany zostałby otwarty i wracał w kolejnej turze. Zwraca `null`, gdy wątku nie da się
- *  odtworzyć (np. sprzeczność zniknęła z ponownej analizy) — wołający wybiera wtedy sam. */
+/**
+ * Odtwarza temat z `focusKind` i `focusRef` wskazanych przez maszynę stanów, żeby prokurator podjął właśnie ten
+ * wątek. `null`, gdy się nie da.
+ */
 export function resolveFocus(
   kind: FocusKind,
   ref: string,
@@ -196,13 +186,12 @@ export function resolveFocus(
     case 'vague_detail':
       return { kind, ref };
     default:
-      // missing_fact wymaga pełnej specyfikacji faktu, której tracker nie przenosi.
+      // missing_fact wymaga pełnego opisu faktu.
       return null;
   }
 }
 
-/** Wiodąca instrukcja dla LLM zależna od wybranego wątku. Reszta promptu (adresowanie,
- *  kontekst sprawy, rejestr) zostaje wspólna — zmienia się wyłącznie CEL pytania. */
+/** Instrukcja dla modelu zależna od wątku; reszta promptu jest wspólna. */
 export function focusInstruction(focus: FollowUpFocus, caseData: CaseData, target: CharacterBrief): string {
   switch (focus.kind) {
     case 'cross_witness': {

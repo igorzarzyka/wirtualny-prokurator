@@ -1,10 +1,8 @@
-/** Pytanie trafia do przesłuchiwanego tylko wtedy, gdy da się je przeczytać i gdy nikomu nie
- *  podpisuje cudzych słów. Oba błędy wyszły w jednym pytaniu doprecyzowującym: sklejony ciąg
- *  „cytat+źródło" i cytat samego przesłuchiwanego podpisany nazwiskiem innego świadka. */
+/** Pytanie musi być czytelne i nie może przypisywać nikomu cudzych słów. */
 
 import { describe, expect, it } from 'vitest';
 import type { CaseData, CharacterBrief, Message } from '../types';
-import { looksGlued, looksMisformed, misattributedQuote, unquotedCitation, unsourcedQuote } from './Prosecutor';
+import { looksGlued, looksMisformed, misattributedQuote, repeatedEvidenceQuestion, unquotedCitation, unsourcedQuote } from './Prosecutor';
 import { alignNameForms } from '../lib/nameCases';
 import { evasiveFallback } from './pipeline';
 
@@ -166,5 +164,31 @@ describe('wątek odpowiedzi wymijającej', () => {
     expect(evasiveFallback(messages, 'a1')).toBe(
       'wracam do pytania: „o czym rozmawiał Pan z prezesem przez telefon o 18:05?". Proszę odpowiedzieć konkretnie — podać nazwiska, godziny i treść, o które w nim chodziło.'
     );
+  });
+});
+
+describe('to samo pytanie o ten sam dowód', () => {
+  const withEvidence = (): CaseData =>
+    ({ ...caseData(), keyEvidence: [{ id: 'ev-monitoring', label: 'Monitoring tylnego wejścia sklepu', description: '', suspectIds: [], type: 'evidence' }] }) as unknown as CaseData;
+  const asked = (text: string, citedEvidenceId?: string): Message =>
+    ({ id: `p-${text.length}`, sender: 'prosecutor', text, timestamp: new Date(), suspectId: 'S1', ...(citedEvidenceId ? { citedEvidenceId } : {}) }) as Message;
+  const first = asked('Panie Sowa, monitoring tylnego wejścia sklepu pokazuje, że o 22:16 ktoś wszedł do środka. Co Pan wtedy robił?', 'ev-monitoring');
+  const answer = said('S1', 'Byłem wtedy na zapleczu, nikogo nie widziałem.');
+
+  it('drugie pytanie o ten sam dowód i tę samą godzinę po odpowiedzi to powtórzenie', () => {
+    const again = 'Panie Sowa, w związku z nagraniem z monitoringu tylnego wejścia sklepu z 22:16, proszę opisać, co Pan wtedy robił.';
+    expect(repeatedEvidenceQuestion(again, { messages: [first, answer], caseData: withEvidence(), target: suspects[0] })).toBe(first.text);
+  });
+
+  it('pytanie o ten sam dowód, ale o inną godzinę, nie jest powtórzeniem', () => {
+    const other = 'Panie Sowa, monitoring tylnego wejścia sklepu nagrał też wyjście o 22:40. Gdzie Pan wtedy był?';
+    expect(repeatedEvidenceQuestion(other, { messages: [first, answer], caseData: withEvidence(), target: suspects[0] })).toBeNull();
+  });
+
+  it('dociśnięcie nowej sprzeczności z tym dowodem jest dozwolone', () => {
+    const press = 'Panie Sowa, monitoring tylnego wejścia sklepu pokazuje wejście o 22:16, a Pan mówi, że był na zapleczu. Proszę wyjaśnić.';
+    expect(
+      repeatedEvidenceQuestion(press, { messages: [first, answer], caseData: withEvidence(), target: suspects[0], forcedFocus: { kind: 'contradiction', ref: 'x' } })
+    ).toBeNull();
   });
 });

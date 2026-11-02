@@ -1,10 +1,7 @@
-/** Zamiana wewnętrznych identyfikatorów na nazwy w tekście czytanym przez człowieka.
- *
- *  Uzasadnienie werdyktu nie może zawierać kluczy w rodzaju „(ev-odcisk-palca-3)" czy „S2" —
- *  prokurator nie pisze ich w akcie oskarżenia. Prompt prosi o nazwy, ale model 70B i tak czasem
- *  wstawia identyfikator, więc to jest deterministyczna siatka
- *  bezpieczeństwa stosowana do KAŻDEGO pola prozy werdyktu. Identyfikatory zostają wyłącznie
- *  w polach technicznych (sourceEvidenceIds, evidenceId), gdzie służą do powiązań w UI. */
+/**
+ * Zamienia identyfikatory na nazwy w tekście dla człowieka. Stosowane do każdego pola prozy werdyktu; id
+ * zostają tylko w polach technicznych.
+ */
 
 import type { CaseData } from '../types';
 import { inQuotes } from './quoteParts';
@@ -14,7 +11,7 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Czy wszystkie nazwy padły już tuż przed nawiasem — wtedy nawias jest zbędnym powtórzeniem. */
+/** Czy wszystkie nazwy stoją już przed nawiasem (nawias jest wtedy zbędny). */
 function alreadyNamed(labels: string[], whole: string, offset: number): boolean {
   const before = whole.slice(Math.max(0, offset - 120), offset).toLowerCase();
   return labels.every((l) => before.includes(l.toLowerCase()));
@@ -26,27 +23,26 @@ export function humanizeRefs(text: string, caseData: CaseData): string {
 
   const evidence = [...(caseData?.keyEvidence ?? [])]
     .filter((e) => e.id)
-    .sort((a, b) => b.id.length - a.id.length); // najdłuższe najpierw: „ev-1-a" przed „ev-1"
+    .sort((a, b) => b.id.length - a.id.length);  // najdłuższe najpierw
   const labelOf = new Map(evidence.map((e) => [e.id.toLowerCase(), (e.label || e.id).trim()]));
   const idAlt = evidence.map((e) => escapeRe(e.id)).join('|');
 
   if (idAlt) {
-    // 1. Nawias z samymi identyfikatorami: „statuetka (ev-odcisk-3)", „[ev-1, ev-2]".
+    // 1. Nawias z samymi identyfikatorami.
     const group = new RegExp(`\\s*[(\\[]\\s*((?:${idAlt})(?:\\s*[,;/]\\s*(?:${idAlt}))*)\\s*[)\\]]`, 'gi');
     out = out.replace(group, (_m: string, ids: string, offset: number, whole: string) => {
       const labels = ids.split(/\s*[,;/]\s*/).map((id) => labelOf.get(id.toLowerCase()) ?? id);
       return alreadyNamed(labels, whole, offset) ? '' : ` (${labels.map((l) => `„${l}"`).join(', ')})`;
     });
-    // 2. Goły identyfikator w zdaniu.
+    // 2. Identyfikator w zdaniu.
     out = out.replace(new RegExp(`(?<![\\w-])(?:${idAlt})(?![\\w-])`, 'gi'), (id) => `${inQuotes(labelOf.get(id.toLowerCase()) ?? id)}`);
   }
 
-  // 3. Identyfikatory spoza katalogu (zmyślone przez model) znikają, zamiast straszyć w tekście.
+  // 3. Nieznane identyfikatory usuwamy.
   out = out.replace(/\s*[([]\s*ev-[\w-]+(?:\s*[,;/]\s*ev-[\w-]+)*\s*[)\]]/gi, '');
   out = out.replace(/(?<![\w-])ev-[\w-]+(?![\w-])/gi, '');
 
-  // 4. Identyfikatory osób → imię i nazwisko W PRZYPADKU, którego wymaga zdanie („Alibi S1" →
-  //    „Alibi Kamila Grabowskiego", nie „Alibi Kamil Grabowski").
+  // 4. Id osób → imię i nazwisko w odpowiednim przypadku.
   const people = caseData?.suspects ?? [];
   for (const s of people) {
     const id = escapeRe(s.id);
@@ -55,7 +51,7 @@ export function humanizeRefs(text: string, caseData: CaseData): string {
     );
   }
   out = replaceIdsWithNames(out, people);
-  // 5. Nazwisko wpisane przez model w mianowniku po słowie wymagającym innego przypadku.
+  // 5. Nazwisko w mianowniku tam, gdzie zdanie wymaga innego przypadku.
   out = declineNamesInText(out, people);
 
   return out
@@ -65,7 +61,7 @@ export function humanizeRefs(text: string, caseData: CaseData): string {
     .trim();
 }
 
-/** Nazwa dowodu do wyświetlenia zamiast jego identyfikatora. */
+/** Nazwa dowodu zamiast id. */
 export function evidenceLabel(caseData: CaseData, id: string): string {
   return (caseData?.keyEvidence ?? []).find((e) => e.id === id)?.label?.trim() || 'dowód spoza katalogu';
 }

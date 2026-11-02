@@ -7,13 +7,13 @@ import { assignLanes, assignRangeRows, clampToRange, isInRange, laneGeometry, pl
 import { eventTimesDiffer, rangeTimesDiffer } from '../../lib/timelineMerge';
 import { countLabel } from '../../lib/plural';
 
-/** Dymek z opisem renderowany do document.body — ucieka spod overflow-hidden korzenia
- *  aplikacji, więc nigdy nie zostaje ucięty niezależnie od tego, gdzie na osi (który pas,
- *  jak blisko dolnej krawędzi stopki) znajduje się hoverowany element. Pozycja liczona
- *  z realnego rect elementu, klamrowana do widocznego obszaru w obu osiach. */
+/**
+ * Dymek renderowany do document.body, żeby nie ucinał go overflow-hidden. Pozycja z rect elementu, ograniczona
+ * do widocznego obszaru.
+ */
 function TooltipPortal({ rect, children }: { rect: DOMRect; children: ReactNode }) {
   const GAP = 8;
-  const HALF_WIDTH = 200; // połowa przybliżonej szerokości dymka, do klamrowania poziomego
+  const HALF_WIDTH = 200;  // połowa szerokości dymka
   const left = Math.max(HALF_WIDTH + 8, Math.min(rect.left + rect.width / 2, window.innerWidth - HALF_WIDTH - 8));
   const spaceAbove = rect.top;
   const spaceBelow = window.innerHeight - rect.bottom;
@@ -39,16 +39,15 @@ export interface TimelineEvent {
   label: string;
   color: 'cyan' | 'amber' | 'rose' | 'slate' | 'violet' | 'emerald';
   description?: string;
-  /** Kto zeznał to zdarzenie (id osób). Ten sam fakt od kilku osób = jedna kropka. */
+  /** Kto zeznał to zdarzenie. Ten sam fakt od kilku osób to jedna kropka. */
   witnesses?: string[];
-  /** Godzina podana przez każdego świadka — różnica godzin to materiał sprzeczności. */
+  /** Godzina podana przez każdego świadka. */
   variants?: Array<{ witness: string; time: string }>;
-  /** Skąd wpis: z zeznania (domyślnie) czy z akt (godzina dowodu). Wpis z akt nie jest twierdzeniem
-   *  świadka, więc nie może zostać „obalony". */
+  /** Źródło wpisu: zeznanie (domyślnie) albo akta. Wpis z akt nie może zostać „obalony”. */
   source?: 'testimony' | 'evidence';
-  /** Fakty, z których wpis powstał (wpis z zeznań). */
+  /** Fakty, z których powstał wpis. */
   factIds?: string[];
-  /** Kogo wpis dotyczy poza świadkami (osoby z dowodu z akt, podmiot cudzego zeznania). */
+  /** Kogo wpis dotyczy poza świadkami. */
   people?: string[];
 }
 
@@ -58,7 +57,7 @@ function involves(entry: { witnesses?: string[]; suspectId?: string; people?: st
   return (entry.witnesses ?? []).includes(id) || entry.suspectId === id || (entry.people ?? []).includes(id);
 }
 
-/** Godziny pasma z otwartym końcem: „…–22:05" zamiast początku dopisanego z granicy osi. */
+/** Godziny pasma z otwartym końcem, np. „…–22:05”. */
 function rangeSpanText(r: { startTime: string; endTime: string; openStart?: boolean; openEnd?: boolean }): string {
   return `${r.openStart ? '…' : r.startTime}–${r.openEnd ? '…' : r.endTime}`;
 }
@@ -67,22 +66,21 @@ interface CaseTimelineProps {
   events: TimelineEvent[];
   ranges?: TimelineRange[];
   config: TimelineConfig;
-  /** Aktywne podświetlenie z zewnątrz (hover na grafie) — elementy spoza zbiorów są przyciemniane. */
+  /** Podświetlenie z zewnątrz (hover na grafie) — reszta jest przyciemniana. */
   highlightActive?: boolean;
   highlightedEventIds?: Set<string>;
   highlightedRangeIds?: Set<string>;
-  /** Id osoby → imię i nazwisko, do dymków z wersjami godzin różnych świadków. */
+  /** Id osoby → imię i nazwisko. */
   suspectNames?: Record<string, string>;
   /** Id wpisu → twierdzenie obalone albo sporne (z powodem). */
   refutations?: Record<string, import('../../lib/timelineFromFacts').Refutation>;
-  /** Osoba z aktywnej zakładki — klaster zwiniętych zdarzeń pokazuje na wierzchu JEJ zdarzenie. */
+  /** Osoba z aktywnej zakładki — jej zdarzenie stoi na wierzchu klastra. */
   focusWitnessId?: string;
-  /** Wpisy istotne dla zarzutu (kłamstwo o czyn, przyznanie, potwierdzone alibi) — większe
-   *  i zawsze na wierzchu grupy; reszta wycofuje się w tło. */
+  /** Wpisy istotne dla zarzutu — większe i na wierzchu. */
   important?: Set<string>;
 }
 
-/** Dopisek w dymku: twierdzenie obalone (materiał mu przeczy) albo sporne (inny świadek mówi inaczej). */
+/** Dopisek w dymku: twierdzenie obalone albo sporne. */
 function RefutationNote({ refutation }: { refutation: import('../../lib/timelineFromFacts').Refutation }) {
   return (
     <div
@@ -101,15 +99,13 @@ function shortLabel(label: string, max = 48): string {
   return label.slice(0, max - 1) + '…';
 }
 
-/** Etykieta zdarzenia to godzina + JEDNA linia opisu. 30 znaków fontu 10 px mieści się w 200 px szerokości etykiety,
- *  więc etykieta ma stałą wysokość i pasy mogą ją zagwarantować. Pełna treść jest w dymku po najechaniu. */
+/** Etykieta to godzina i jedna linia opisu (do 30 znaków), więc ma stałą wysokość. Pełna treść jest w dymku. */
 const EVENT_LABEL_CHARS = 30;
 const EVENT_LABEL_HEIGHT_PX = 34;
 const RANGE_LABEL_CHARS = 26;
 const RANGE_SLOT_PX = 18;
 
-// Czas osi (zawijanie przez północ, krańce osi) liczy JEDNA implementacja z `lib/timelineLanes` —
-// lokalna kopia tych funkcji w komponencie rozjechałaby się z biblioteką.
+// Czas osi liczy `lib/timelineLanes`.
 
 const dotColorMap: Record<string, string> = {
   cyan: 'bg-cyan-500 shadow-[0_0_10px_rgba(6,182,212,0.9)] ring-2 ring-cyan-500/30',
@@ -120,8 +116,7 @@ const dotColorMap: Record<string, string> = {
   emerald: 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.9)] ring-2 ring-emerald-500/30',
 };
 
-// Tło etykiety jest PEŁNE (kolor niesie ramka i tekst). Przy półprzezroczystym tle etykiety,
-// które nachodzą na pasma albo na siebie, przenikałyby się w nieczytelną plamę.
+// Pełne tło etykiety, żeby nachodzące elementy się nie przenikały.
 const labelBoxMap: Record<string, string> = {
   cyan: 'border-cyan-500/60 bg-slate-950 text-cyan-200',
   amber: 'border-amber-500/60 bg-slate-950 text-amber-200',
@@ -140,7 +135,7 @@ const tickColorMap: Record<string, string> = {
   emerald: 'bg-emerald-500/60',
 };
 
-// Pasma są delikatnym tłem — pierwszy plan należy do zdarzeń i okna zbrodni.
+// Pasma są tłem — na pierwszym planie zdarzenia i okno zbrodni.
 const rangeBgMap: Record<string, string> = {
   cyan: 'bg-gradient-to-b from-cyan-500/15 to-cyan-500/5 border-l border-r border-cyan-400/40',
   amber: 'bg-gradient-to-b from-amber-500/15 to-amber-500/5 border-l border-r border-amber-400/40',
@@ -162,12 +157,12 @@ const rangeLabelText: Record<string, string> = {
 interface LaidEvent extends TimelineEvent {
   xPercent: number;
   laneOffset: number;
-  /** Prostokąt etykiety policzony przez rozkład pasów — rysujemy DOKŁADNIE ten. */
+  /** Prostokąt etykiety z rozkładu pasów. */
   labelLeftPx: number;
   labelWidthPx: number;
-  /** Ustawione, gdy zdarzenie zostało zwinięte pod inne (klaster) — wtedy nie rysujemy etykiety. */
+  /** Zdarzenie zwinięte pod inne — bez etykiety. */
   clusterAnchorId?: string;
-  /** Na kotwicy klastra: ile zdarzeń reprezentuje (łącznie z sobą). */
+  /** Na kotwicy klastra: ile zdarzeń reprezentuje (z nią samą). */
   clusterSize?: number;
 }
 
@@ -184,17 +179,16 @@ export function CaseTimeline({
   important,
 }: CaseTimelineProps) {
   const isImportant = (id: string) => important?.has(id) ?? false;
-  // Położenie „+N zdarzeń" rozwiniętej grupy — lista rysowana w warstwie nad całą stroną.
+  // Położenie rozwiniętej grupy „+N zdarzeń”.
   const [expandedRect, setExpandedRect] = useState<DOMRect | null>(null);
   const witnessName = (id: string) => suspectNames[id] ?? id;
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [hoveredRangeId, setHoveredRangeId] = useState<string | null>(null);
-  // Rect hoverowanego elementu — zasila TooltipPortal, żeby dymek nigdy nie był ucięty.
+  // Rect elementu pod kursorem dla TooltipPortal.
   const [hoverRect, setHoverRect] = useState<DOMRect | null>(null);
   const [expandedCluster, setExpandedCluster] = useState<string | null>(null);
   const plotRef = useRef<HTMLDivElement | null>(null);
-  // Domyślne wymiary dobrane tak, żeby pierwszy render (przed pomiarem) dawał sensowny układ
-  // i nie było widocznego przeskoku po zmierzeniu kontenera.
+  // Domyślne wymiary na pierwszy render, przed pomiarem kontenera.
   const [plotSize, setPlotSize] = useState({ w: 900, h: 200 });
   const { startHour, endHour, displayDate, crimeWindow } = config;
 
@@ -217,14 +211,11 @@ export function CaseTimeline({
     return () => ro.disconnect();
   }, []);
 
-  // Rozwinięty klaster zamykamy, gdy zmieni się zestaw zdarzeń — inaczej wskazywałby na kotwicę,
-  // która po przeliczeniu pasów może już nie istnieć.
+  // Przy zmianie zdarzeń zamykamy rozwinięty klaster.
   useEffect(() => setExpandedCluster(null), [events]);
 
-  // Zawęża (nigdy nie rozszerza) skonfigurowane okno do godzin, w których faktycznie coś
-  // się dzieje — z marginesem i twardą gwarancją objęcia okna zbrodni. Puste dane → oryginalne
-  // okno bez zmian. Liczone w przestrzeni "godziny od startHour" via istniejące, już
-  // wrap-świadome timeToPercent/isInRange, żeby nie duplikować logiki zawijania przez północ.
+  // Zawęża okno osi do godzin, w których coś się dzieje (z marginesem), zawsze z oknem zbrodni. Bez danych
+  // zostaje okno z ustawień.
   const { effStartHour, effEndHour } = useMemo(() => {
     const totalH = endHour <= startHour ? endHour + 24 - startHour : endHour - startHour;
     const offsets: number[] = [];
@@ -281,10 +272,8 @@ export function CaseTimeline({
         endPct: timeToPercent(clampedEnd, effStartHour, effEndHour),
       };
     });
-    // Podpis przedziału jest przycinany do szerokości WŁASNEGO paska, a rzędy przydzielane po
-    // nakładaniu się samych pasków. Dzięki temu dwa widoczne podpisy nigdy się nie nakładają ani nie
-    // zlewają w jeden napis. Pasek bez wolnego rzędu (albo za wąski na tekst) zostaje bez podpisu;
-    // pełna treść jest w dymku.
+    // Podpis przedziału jest przycinany do szerokości paska, a rzędy przydzielane po nakładaniu się pasków.
+    // Pasek bez wolnego rzędu zostaje bez podpisu.
     const maxRows = Math.max(1, Math.min(4, Math.floor((plotSize.h * 0.3) / RANGE_SLOT_PX)));
     const toPx = (pct: number) => (pct / 100) * plotSize.w;
     const rows = assignRangeRows(
@@ -303,35 +292,29 @@ export function CaseTimeline({
     }));
   }, [ranges, effStartHour, effEndHour, plotSize.w, plotSize.h, focusWitnessId]);
 
-  // Górny pas zajęty przez podpisy przedziałów (albo sam napis „Okno zbrodni") — etykiety
-  // zdarzeń nie mogą w niego wchodzić.
+  // Górny pas zajmują podpisy przedziałów — etykiety zdarzeń tam nie wchodzą.
   const topReservedPx = useMemo(() => {
     const usedRows = visibleRanges.map((r) => r.labelRow).filter((row): row is number => row !== null);
     if (usedRows.length > 0) {
-      // Pasmo stoi 8 px od góry, podpis w nim 4 px niżej, każdy rząd ma 18 px.
+      // Pasmo 8 px od góry, podpis 4 px niżej, rząd 18 px.
       return 30 + Math.max(...usedRows) * RANGE_SLOT_PX;
     }
     return crimeWindow ? 20 : 4;
   }, [visibleRanges, crimeWindow]);
 
-  // Liczba i położenie pasów wynikają z REALNEJ wysokości panelu, liczone w pikselach.
-  // Kolizje poziome (assignLanes) też są w pikselach — inaczej tolerancja zależałaby od
-  // szerokości okna czasowego (14% z 3 h to ~25 min, a z 12 h już ~100 min).
+  // Pasy liczone w pikselach z wysokości panelu; kolizje też w pikselach.
   const geometry = useMemo(
     () => laneGeometry({ heightPx: plotSize.h, topReservedPx, labelHeightPx: EVENT_LABEL_HEIGHT_PX }),
     [plotSize.h, topReservedPx]
   );
-  // Pasy bierzemy z geometrii: gdy nad osią nie ma miejsca (podpisy przedziałów), lista zawiera
-  // wyłącznie pasy pod osią i etykiety zdarzeń nie wchodzą na te podpisy.
+  // Gdy nad osią nie ma miejsca, używamy tylko pasów pod osią.
   const laneOffsets = geometry.laneOffsets;
   const laneKey = laneOffsets.join(',');
 
   const laidOut = useMemo<LaidEvent[]>(() => {
     const byId = new Map(inRangeEvents.map((ev) => [ev.id, ev]));
-    // Szerokość liczona dla KAŻDEJ etykiety z jej tekstu (font 10 px ≈ 6,2 px/znak). Podłoga 19 znaków pokrywa
-    // najszerszy wariant PIERWSZEJ linii („20:30" + „+12 zdarzeń" ≈ 128 px), więc kotwica klastra nie potrzebuje
-    // osobnej rezerwacji: licznik stoi w linii z godziną, a ta jest krótsza od linii opisu. Dlatego niżej
-    // `clusterExtraPx: 0` — rezerwujemy dokładnie tyle, ile render zajmuje.
+    // Szerokość etykiety z jej tekstu (10 px ≈ 6,2 px/znak). Minimum 19 znaków mieści pierwszą linię z
+    // licznikiem klastra, więc `clusterExtraPx: 0`.
     const widthOf = (ev: TimelineEvent) => Math.min(200, Math.max(19, Math.min(ev.label.length, EVENT_LABEL_CHARS)) * 6.2 + 16);
     return assignLanes(
       inRangeEvents.map((ev) => ({
@@ -353,7 +336,7 @@ export function CaseTimeline({
         ...ev,
         xPercent: a.xPercent,
         laneOffset: a.lane,
-        // Szerokość z rozkładu pasów — ta sama, dla której policzono kolizje.
+        // Szerokość z rozkładu pasów.
         labelWidthPx: a.labelWidthPx ?? widthOf(ev),
         labelLeftPx: a.labelLeftPx ?? (a.xPercent / 100) * plotSize.w - widthOf(ev) / 2,
         clusterAnchorId: a.clusterAnchorId,
@@ -363,7 +346,7 @@ export function CaseTimeline({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inRangeEvents, effStartHour, effEndHour, plotSize.w, laneKey]);
 
-  /** Zdarzenia zwinięte pod daną kotwicę — do rozwinięcia po kliknięciu. */
+  /** Zdarzenia zwinięte pod kotwicę. */
   const clusterMembers = useMemo(() => {
     const map = new Map<string, LaidEvent[]>();
     for (const ev of laidOut) {
@@ -375,11 +358,10 @@ export function CaseTimeline({
     return map;
   }, [laidOut]);
 
-  /** Rysujemy tylko kotwice — zwinięte zdarzenia pokazuje dopiero rozwinięty klaster. */
+  /** Rysujemy tylko kotwice. */
   const placedEvents = useMemo(() => laidOut.filter((ev) => !ev.clusterAnchorId), [laidOut]);
 
-  // Godziny krańców rysujemy tylko dla podświetlonych przedziałów i tylko te, które nie wejdą na
-  // sąsiednie — przy kilku przedziałach jednej osoby naraz zlewałyby się w nieczytelny ciąg.
+  // Godziny krańców tylko dla podświetlonych przedziałów i tylko te, które nie nachodzą na sąsiednie.
   const edgeLabels = placeRangeEdgeLabels(
     visibleRanges
       .filter((r) => hoveredRangeId === r.id || (highlightActive && (highlightedRangeIds?.has(r.id) ?? false)))
@@ -387,7 +369,7 @@ export function CaseTimeline({
         id: r.id,
         startPx: (r.startPct / 100) * plotSize.w,
         endPx: (Math.max(r.endPct, r.startPct + 0.5) / 100) * plotSize.w,
-        // Na krańcu osi etykieta krawędzi nakładała się na godzinę osi („19:00" dwa razy → „89:00").
+        // Na krańcu osi etykieta krawędzi nachodziła na godzinę osi.
         startText: r.openStart || r.startPct <= 0.5 ? '' : r.startTime,
         endText: r.openEnd || r.endPct >= 99.5 ? '' : r.endTime,
       }))
@@ -398,7 +380,7 @@ export function CaseTimeline({
       <div className="flex items-center justify-between mb-1 px-0 shrink-0">
         <span className="text-[9px] font-mono text-slate-600 uppercase tracking-widest flex items-center gap-3">
           OŚ CZASU • {displayDate}
-          {/* Legenda osi: opis kreskowania i czerwonej strefy. */}
+          {/* Legenda: kreskowanie i czerwona strefa. */}
           <span className="flex items-center gap-2.5 normal-case tracking-normal text-slate-500">
             <span className="flex items-center gap-1">
               <span className="w-3 h-2 rounded-sm bg-rose-500/30 border border-rose-500/80" /> okno zbrodni
@@ -426,14 +408,14 @@ export function CaseTimeline({
         {events.length === 0 && ranges.length === 0 && (
           <EmptyStateOverlay>Oczekiwanie na zeznania…</EmptyStateOverlay>
         )}
-        {/* Pobyty z faktów zeznań (`timelineFromFacts`). */}
+        {/* Pobyty z faktów zeznań. */}
         {visibleRanges.map((r) => {
           const isHov = hoveredRangeId === r.id;
           const rangeLit = highlightActive && (highlightedRangeIds?.has(r.id) ?? false);
-          // Na karcie osoby jej wpisy są pełne, cudze — przygaszone (podświetlenie z grafu ma pierwszeństwo).
+          // Na karcie osoby jej wpisy są pełne, cudze przygaszone.
           const rangeDimmed = highlightActive ? !rangeLit : !involves(r, focusWitnessId);
           const emphasized = isHov || rangeLit;
-          // Otwarty koniec pasma wygasa zamiast kończyć się ostrą krawędzią w godzinie, której nikt nie podał.
+          // Otwarty koniec pasma wygasa.
           const fade =
             r.openStart && r.openEnd
               ? 'linear-gradient(to right, transparent, black 25%, black 75%, transparent)'
@@ -450,9 +432,8 @@ export function CaseTimeline({
                   rangeBgMap[r.color] ?? rangeBgMap.slate,
                   emphasized && 'border-l-2 border-r-2',
                   rangeDimmed && 'opacity-25',
-                  // Twierdzenie obalone materiałem — kreskowane, wygaszone i z przerywanym konturem:
-                  // nie może wyglądać jak pełnoprawny pobyt nachodzący na okno zbrodni. Na karcie INNEJ
-                  // osoby nie jest kreskowane — cudza obalona wersja nie może wyglądać jak tło osi.
+                  // Twierdzenie obalone: kreskowane, wygaszone, z przerywanym konturem. Na karcie innej osoby
+                  // bez kreskowania.
                   refutations[r.id]?.kind === 'refuted' && !rangeDimmed && 'outline outline-1 outline-dashed outline-rose-400/80 opacity-45',
                   rangeDimmed && 'opacity-10'
                 )}
@@ -473,8 +454,7 @@ export function CaseTimeline({
                   setHoverRect(null);
                 }}
               >
-                {/* Jedna linia w rzędzie przy górnej krawędzi pasma, przycięta do szerokości paska —
-                    pełna treść w dymku. */}
+                {/* Jedna linia przy górnej krawędzi pasma, przycięta do szerokości. */}
                 {r.labelRow !== null && r.barPx >= 40 && (
                   <div
                     className={cn(
@@ -500,8 +480,7 @@ export function CaseTimeline({
                     )}
                   </div>
                 )}
-                {/* Przy podświetleniu wartości graniczne przedziału stają na krawędziach pasma — tylko te,
-                    które według rozkładu nie nachodzą na sąsiednie; krótki pasek dostaje jedną etykietę. */}
+                {/* Przy podświetleniu godziny graniczne na krawędziach pasma (krótki pasek ma jedną). */}
                 {emphasized && edgeLabels.get(r.id)?.combined && (
                   <div
                     className={cn(
@@ -533,7 +512,7 @@ export function CaseTimeline({
                   </div>
                 )}
               </div>
-              {/* Custom tooltip z pełnym opisem — pokazuje się na najechaniu na cały pas. */}
+              {/* Dymek z pełnym opisem. */}
               {isHov && hoverRect && (r.description || r.label) && (
                 <TooltipPortal rect={hoverRect}>
                   <div className="bg-slate-900 border border-slate-700 rounded-lg p-3 text-[11px] text-slate-200 whitespace-normal leading-snug min-w-[300px] max-w-[440px] max-h-[220px] overflow-y-auto shadow-2xl">
@@ -555,8 +534,7 @@ export function CaseTimeline({
                         Ta sama osoba opisała ten czas także jako: {r.aliases!.join(', ')}
                       </div>
                     )}
-                    {/* Przy kilku świadkach to NIE jest „ta sama osoba" — wiersz łączy wtedy dwie różne
-                        relacje o tym samym pobycie. */}
+                    {/* Kilku świadków — wiersz łączy dwie relacje o tym samym pobycie. */}
                     {r.selfTimesDiffer && (
                       <div className="mt-1 text-[10px] text-amber-300">
                         {(r.witnesses?.length ?? 0) > 1
@@ -565,7 +543,7 @@ export function CaseTimeline({
                       </div>
                     )}
                     {refutations[r.id] && <RefutationNote refutation={refutations[r.id]} />}
-                    {/* Ten sam fakt od kilku świadków — każda wersja godzin zostaje widoczna. */}
+                    {/* Wersje godzin każdego świadka. */}
                     {(r.variants?.length ?? 0) > 1 && (
                       <div className="mt-2 pt-2 border-t border-slate-700 space-y-0.5">
                         <div className={cn('text-[9px] font-mono uppercase tracking-widest', rangeTimesDiffer(r) ? 'text-amber-400' : 'text-slate-500')}>
@@ -615,7 +593,7 @@ export function CaseTimeline({
               style={{ left: `${pct}%`, top: '50%', transform: 'translate(-50%, -50%)' }}
             >
               <div className="w-px h-3 bg-slate-500" />
-              {/* Nad kropkami zdarzeń i z tłem — inaczej kropka zasłaniała godzinę („21:00"). */}
+              {/* Nad kropkami, z tłem. */}
               <span className="relative z-30 text-[9px] font-mono text-slate-400 mt-2 whitespace-nowrap font-bold bg-slate-950/90 px-0.5 rounded">
                 {timeStr}
               </span>
@@ -626,9 +604,7 @@ export function CaseTimeline({
         {placedEvents.map((anchor) => {
           const anchorMembers = clusterMembers.get(anchor.id) ?? [];
           const isCluster = anchorMembers.length > 0;
-          // Na wierzchu klastra stoi zdarzenie osoby z aktywnej zakładki (gdy jest wśród zwiniętych) —
-          // kotwica wybrana przez rozkład pasów bywała cudzym zdarzeniem i podpis nie pasował do karty.
-          // Kolejność na wierzchu: ważne dla zarzutu i dotyczące osoby z karty → ważne → osoby z karty.
+          // Na wierzchu klastra: ważne dla zarzutu i osoby z karty, potem ważne, potem osoby z karty.
           const score = (m: LaidEvent) => (isImportant(m.id) ? 2 : 0) + (focusWitnessId && involves(m, focusWitnessId) ? 1 : 0);
           const best = isCluster ? [...anchorMembers].sort((a, b) => score(b) - score(a))[0] : undefined;
           const focused = best && score(best) > score(anchor) ? best : undefined;
@@ -638,17 +614,15 @@ export function CaseTimeline({
           const members = focused ? [anchor, ...anchorMembers.filter((m) => m.id !== focused.id)] : anchorMembers;
           const isExpanded = expandedCluster === ev.id;
           const isHovered = hoveredId === ev.id;
-          // Klaster świeci, gdy podświetlone jest którekolwiek ze zwiniętych pod nim zdarzeń —
-          // inaczej powiązanie z grafem gubiłoby się dla wszystkiego poza kotwicą.
+          // Klaster świeci, gdy podświetlone jest którekolwiek ze zwiniętych zdarzeń.
           const isLit =
             highlightActive &&
             (highlightedEventIds?.has(ev.id) || members.some((m) => highlightedEventIds?.has(m.id)) || false);
           const isDimmed = highlightActive ? !isLit : !(involves(ev, focusWitnessId) || members.some((m) => involves(m, focusWitnessId)));
           const labelTopPx = geometry.laneCenterPx(ev.laneOffset);
           const axisPx = plotSize.h / 2;
-          // Etykieta stoi DOKŁADNIE w prostokącie policzonym przez rozkład pasów: przy krawędzi
-          // przesunięta do wnętrza panelu, poza tym wyśrodkowana nad kropką. Liczenie kolizji
-          // i rysowanie używają tego samego prostokąta, więc etykiety nie wchodzą na siebie.
+          // Etykieta stoi w prostokącie z rozkładu pasów: przy krawędzi przesunięta do środka, poza tym nad
+          // kropką.
           const labelAlign =
             ev.labelLeftPx <= 0.5 ? 'flex-start' : ev.labelLeftPx + ev.labelWidthPx >= plotSize.w - 0.5 ? 'flex-end' : 'center';
 
@@ -709,8 +683,7 @@ export function CaseTimeline({
                 title={ev.label}
                 style={{ maxWidth: `${ev.labelWidthPx}px` }}
               >
-                {/* Licznik klastra stoi w linii z godziną, nie w trzeciej linii — etykieta ma
-                    stałą wysokość, którą gwarantuje rozmieszczenie pasów. */}
+                {/* Licznik klastra w linii z godziną. */}
                 <span className="whitespace-nowrap">
                   {ev.time}
                   {isCluster && (
@@ -722,7 +695,7 @@ export function CaseTimeline({
                         setExpandedCluster(isExpanded ? null : ev.id);
                       }}
                     >
-                      {/* Polski wymaga trzech form, nie dwóch: „5 zdarzenia" to potworek. */}
+                      {/* Trzy formy liczby mnogiej. */}
                       {isExpanded
                         ? '▾ zwiń'
                         : `+${countLabel(members.length, 'zdarzenie', 'zdarzenia', 'zdarzeń')}`}
@@ -736,17 +709,14 @@ export function CaseTimeline({
                   )}
                 >
                   {refutations[ev.id] ? '⚠ ' : ''}
-                  {/* Etykieta mieści się w prostokącie policzonym przez rozkład pasów — także gdy na
-                      wierzchu grupy stoi inne (dłuższe) zdarzenie niż to, dla którego liczono. */}
+                  {/* Etykieta mieści się w prostokącie także przy innym zdarzeniu na wierzchu. */}
                   {shortLabel(ev.label, Math.max(8, Math.min(EVENT_LABEL_CHARS, Math.floor((ev.labelWidthPx - 16) / 6.2))))}
                 </span>
               </div>
               </div>
 
-              {/* Rozwinięty klaster: zdarzenia, które nie zmieściły się na żadnym pasie. */}
-              {/* Rozwinięta grupa w warstwie nad całą stroną, otwierana tam, gdzie jest miejsce — oś
-                  stoi na dole ekranu, więc zwykle w górę. Rozwijana w dół wypadała poza widok albo
-                  chowała się pod elementami poniżej. */}
+              {/* Rozwinięty klaster: zdarzenia bez miejsca na pasie. */}
+              {/* Rozwinięta grupa nad całą stroną, otwierana tam, gdzie jest miejsce (zwykle w górę). */}
               {isCluster && isExpanded && expandedRect && (
                 <TooltipPortal rect={expandedRect}>
                   <div

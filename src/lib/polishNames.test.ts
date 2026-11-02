@@ -43,7 +43,7 @@ describe('suggestGender / genderSignal — płeć z formy imienia i nazwiska', (
   it('sprzeczność płci wykrywa tylko przy pewnym sygnale', () => {
     expect(genderConflict('Ewa Nowicka', 'M')).toBe(true);
     expect(genderConflict('Ewa Nowicka', 'F')).toBe(false);
-    // „Noemi", „Miriam" to kobiety — imię na spółgłoskę nie przesądza o niczym.
+    // Imię na spółgłoskę nie przesądza o płci.
     expect(genderConflict('Noemi Nowak', 'F')).toBe(false);
     expect(genderConflict('Kuba Nowak', 'M')).toBe(false);
   });

@@ -1,4 +1,4 @@
-/** Fakty z akt: model proponuje, kod sprawdza każdy slot. Testy na surowym JSON — bez modelu. */
+/** Fakty z akt: model proponuje, kod sprawdza. Testy na surowym JSON-ie. */
 
 import { describe, expect, it } from 'vitest';
 import type { CaseData } from '../types';

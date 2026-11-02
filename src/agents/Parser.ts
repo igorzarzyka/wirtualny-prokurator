@@ -13,22 +13,18 @@ import { sentenceIndexOf, sentencesOf } from '../lib/sentences';
 import { clockMentions } from '../lib/polishClock';
 import { ownWords } from '../lib/reportedSpeech';
 
-/** Parser zeznań — model CZYTA odpowiedź i zapisuje ją w zamkniętych kategoriach, kod sprawdza każdą
- *  z nich strukturalnie (cytat padł, godzina padła, kategoria jest ze słownika).
- *
- *  Z faktów powstają: relacje z dowodami, przyznania, oś czasu i graf. Parser nie zwraca już
- *  osobnych „encji" do grafu — graf jest rzutem faktów, więc jedna rzecz opisana dwoma słowami
- *  („przyjście" i „przyjazd" do galerii o 20:00) jest jednym węzłem, a kolor węzła wynika
- *  z ustaleń silnika, nie z oceny modelu w jednej turze. */
+/**
+ * Parser zeznań: model zapisuje odpowiedź jako fakty w zamkniętych kategoriach, a kod sprawdza każdy z nich
+ * (cytat padł, godzina padła, kategoria jest ze słownika). Z faktów powstają relacje z dowodami, przyznania, oś
+ * czasu i graf.
+ */
 
-/** Najwięcej faktów z jednej odpowiedzi (z pierwszego odczytu). Przyznanie z przebiegiem zdarzenia
- *  ma ich kilkanaście; zdania, których pierwszy odczyt nie objął, czyta jeszcze raz `readUncovered`. */
+/** Najwięcej faktów z jednej odpowiedzi przy pierwszym odczycie. Pominięte zdania czyta jeszcze raz `readUncovered`. */
 const CLAIMS_PER_ANSWER = 14;
-/** Ile surowych faktów czytamy, zanim wybierzemy najważniejsze — model bywa gadatliwy. */
+/** Ile surowych faktów czytamy, zanim wybierzemy najważniejsze. */
 const RAW_CLAIMS_READ = 20;
 
-/** Pierwszeństwo faktu przy przycinaniu do limitu: sam czyn, potem jego elementy, potem reszta. Decyduje kategoria
- *  faktu, nie jego pozycja — przyznanie na końcu długiej odpowiedzi nie może wypaść za limitem. */
+/** Kolejność przy przycinaniu do limitu: czyn, potem elementy czynu, potem reszta. */
 function claimPriority(c: Fact): number {
   if ((c.predicate === 'violence' && c.object === 'victim') || c.crimeLink === 'act') return 0;
   if (c.crimeLink === 'element') return 1;
@@ -37,8 +33,10 @@ function claimPriority(c: Fact): number {
 
 const MOTIVE_KINDS: readonly MotiveKind[] = ['conflict', 'reason'];
 
-/** Fakty z odpowiedzi — każdy slot sprawdzony kodem (`factNormalize.ts`). Fakty odrzucone przez
- *  drugie odczytanie przyznania (`ctx.rejectedClaimIds`) nie wracają. */
+/**
+ * Fakty z odpowiedzi, sprawdzone w `factNormalize.ts`. Fakty odrzucone przez drugie odczytanie przyznania nie
+ * wracają.
+ */
 export function normalizeClaims(raw: unknown, ctx: ParseContext): Fact[] {
   if (!ctx.facts) return [];
   const { answerText, suspectId, caseData, lastQuestion } = ctx;
@@ -47,7 +45,7 @@ export function normalizeClaims(raw: unknown, ctx: ParseContext): Fact[] {
     {
       origin: { kind: 'testimony', messageId: ctx.facts.messageId, speakerId: suspectId as SuspectId, seq: ctx.facts.seq },
       source: answerText,
-      // Godziny także z pytania: „mnie tam wtedy nie było" dotyczy czasu, o który pytano.
+      // Godziny także z pytania („mnie tam wtedy nie było”).
       timeSource: `${answerText} ${lastQuestion ?? ''}`,
       placeSource: `${answerText} ${lastQuestion ?? ''}`,
       groundingText: `${answerText} ${lastQuestion ?? ''}`,
@@ -73,21 +71,28 @@ export function normalizeClaims(raw: unknown, ctx: ParseContext): Fact[] {
   const cleaned = kept.map((c) => {
     const withoutManner = noManner.has(c.id) ? { ...c, manner: undefined, mannerQuote: undefined } : c;
     if (!notElement.has(c.id)) return withoutManner;
-    // Drugie odczytanie: ta czynność nie jest ani ukryciem, ani zabraniem (np. pomoc, ratowanie) — fakt zostaje
-    // w protokole, ale z kategorią, która nie czyni go elementem czynu.
+    // Drugie odczytanie uznało czynność za coś innego niż ukrycie czy zabranie — fakt zostaje, ale nie jest
+    // elementem czynu.
     const { crimeLink: _link, ...rest } = withoutManner;
     void _link;
     return { ...rest, actionType: 'other' as const };
   });
-  return ownSentenceClock(cleaned, answerText);
+  return ownSentenceClock(withoutAttackEchoes(cleaned), answerText);
 }
 
-/** Jedna godzina w zdaniu z kilkoma faktami należy do faktu, przy którym stoi — reguła na budowie zdania,
- *  bez słów. „Wyszłam około 20:10 i pojechałam do domu": godzina dotyczy wyjścia, a model daje ją też przyjazdowi
- *  do domu — i powstają „dwie wersje". „O 19:23 wyłączyłem czujnik, wybiłem szybę i zabrałem biżuterię":
- *  godzina dotyczy wyłączenia czujnika, a nie każdej czynności zdania. Cytat obejmujący cytaty innych faktów
- *  (całe zdanie przepisane jako cytat jednego faktu) nie wskazuje, przy czym godzina stoi, więc nie wygrywa.
- *  Fakt, który godziny nie dostał, zostaje bez niej (fakt jest, chwili nie znamy). */
+/** Czynność, której cytat mieści się w opisie ataku, to powtórzony opis ataku, a nie osobny element czynu. */
+export function withoutAttackEchoes(claims: Fact[]): Fact[] {
+  const attacks = claims.filter((c) => describesAttack(c) && c.polarity === 'affirmed');
+  const norm = (t: string) => t.toLowerCase().replace(/[^a-ząćęłńóśźż0-9]+/g, ' ').trim();
+  return claims.filter(
+    (c) => c.predicate !== 'action' || describesAttack(c) || !attacks.some((a) => a !== c && a.subject === c.subject && norm(a.quote).includes(norm(c.quote)))
+  );
+}
+
+/**
+ * Godzina w zdaniu z kilkoma faktami należy do faktu, przy którym stoi. Cytat obejmujący cytaty innych faktów
+ * nie wygrywa. Fakt bez godziny zostaje bez niej.
+ */
 export function ownSentenceClock(claims: Fact[], answerText: string): Fact[] {
   const sentences = sentencesOf(answerText);
   const groups = new Map<string, Fact[]>();
@@ -102,8 +107,15 @@ export function ownSentenceClock(claims: Fact[], answerText: string): Fact[] {
   }
   const untimed = new Set<string>();
   for (const [key, group] of groups) {
-    if (group.length < 2) continue;
-    // Dwa ruchy do tego samego miejsca (parafrazy jednego przyjścia) to nie dwa fakty jednego zdania.
+    if (group.length === 1) {
+      // Jeden fakt z godziną, która stoi przy innym członie zdania.
+      const [si, minutes] = key.split('|').map(Number);
+      const sentence = sentences[si] ?? '';
+      const hits = clockMentions(sentence).filter((m) => m.minutes % 720 === minutes % 720);
+      if (hits.length === 1 && clockOfOtherClause(sentence, hits[0], group[0].quote)) untimed.add(group[0].id);
+      continue;
+    }
+    // Dwa ruchy do tego samego miejsca to parafrazy jednego przyjścia.
     if (group.every((g) => LOCATION_PREDICATES.has(g.predicate)) && new Set(group.map((g) => g.place ?? '')).size < 2) continue;
     const [si, minutes] = key.split('|').map(Number);
     const sentence = sentences[si] ?? '';
@@ -136,8 +148,24 @@ export function ownSentenceClock(claims: Fact[], answerText: string): Fact[] {
   });
 }
 
-/** Odwołana treść w przyznaniu się do kłamstwa: od spójnika „że"/„iż" w cytacie przyznania do jego końca (albo do
- *  myślnika, średnika, dwukropka — dalej osoba mówi już o tym, jak było). Bez spójnika — nic (nie zgadujemy). */
+/**
+ * Czy godzina stoi przy innym członie niż cytat: nie pada w cytacie, a między nimi jest przecinek, średnik,
+ * myślnik albo spójnik współrzędny.
+ */
+export function clockOfOtherClause(sentence: string, clock: { index: number; end: number }, quote: string): boolean {
+  const lower = sentence.toLowerCase();
+  const lo = lower.indexOf((quote ?? '').toLowerCase());
+  if (lo < 0) return false;
+  const hi = lo + quote.length;
+  if (clock.index < hi && clock.end > lo) return false;
+  const between = clock.index < lo ? lower.slice(clock.end, lo) : lower.slice(hi, clock.index);
+  return /[,;—–]|(?<![a-ząćęłńóśźż])(?:i|a|oraz|potem|następnie|po czym)(?![a-ząćęłńóśźż])/.test(between);
+}
+
+/**
+ * Odwołana treść w przyznaniu się do kłamstwa: od „że”/„iż” do końca cytatu (albo do myślnika, średnika,
+ * dwukropka). Bez spójnika — nic.
+ */
 export function retractedSpan(lyingQuote: string | null, answerText: string): { from: number; to: number } | null {
   if (!lyingQuote) return null;
   const at = answerText.indexOf(lyingQuote);
@@ -149,7 +177,7 @@ export function retractedSpan(lyingQuote: string | null, answerText: string): { 
   return { from: at + start, to: at + (stop >= 0 ? start + stop : lyingQuote.length) };
 }
 
-/** Przyznania z faktów tej odpowiedzi: najwyżej jedno każdego zakresu, CZYN przed ELEMENTEM. */
+/** Przyznania z faktów odpowiedzi: najwyżej jedno każdego zakresu, czyn przed elementem. */
 function admissionsFromClaims(claims: Fact[], ctx: ParseContext): AdmissionFinding[] {
   if (!ctx.facts || claims.length === 0) return [];
   const rctx = relationContext(ctx.caseData, ctx.facts.registry);
@@ -163,11 +191,10 @@ function admissionsFromClaims(claims: Fact[], ctx: ParseContext): AdmissionFindi
   return out;
 }
 
-/** Cytat o okolicznościach ataku musi stać PRZY opisie ataku — reguła struktury zdań, bez słów:
- *  - w tym samym zdaniu albo najwyżej dwa zdania od niego,
- *  - i nie w zdaniu, które niesie inny fakt tej odpowiedzi (inną czynność).
- *  „W tamtym momencie, w panice, napisałem do niego" niesie fakt wysłania wiadomości — to opis tamtej
- *  czynności, a nie stanu w chwili uderzenia. */
+/**
+ * Cytat o okolicznościach ataku musi stać przy jego opisie: w tym samym zdaniu albo najwyżej dwa zdania dalej,
+ * i nie w zdaniu z innym faktem.
+ */
 export function mannerNearAct(violence: Fact, claims: Fact[], answerText: string): boolean {
   const vi = sentenceIndexOf(violence.quote, answerText);
   const mi = sentenceIndexOf(violence.mannerQuote ?? '', answerText);
@@ -176,8 +203,7 @@ export function mannerNearAct(violence: Fact, claims: Fact[], answerText: string
   return !claims.some((c) => c !== violence && c.predicate !== 'violence' && sentenceIndexOf(c.quote, answerText) === mi);
 }
 
-/** Cytat „okoliczności" to tylko powtórzony opis samego ataku („Pchnęłam go mocno obiema rękami") —
- *  nie mówi nic o stanie ani zamiarze, a raport podawał go jako dowód, że sprawca „nie chciał skutku". */
+/** Cytat „okoliczności”, który tylko powtarza opis ataku. */
 export function restatesAct(mannerQuote: string, actQuote: string): boolean {
   const norm = (t: string) => t.toLowerCase().replace(/[^a-ząćęłńóśźż0-9]+/g, ' ').trim();
   const m = norm(mannerQuote);
@@ -187,7 +213,7 @@ export function restatesAct(mannerQuote: string, actQuote: string): boolean {
   return a.includes(m) && m.length >= a.length * 0.8;
 }
 
-/** Cytat pola odpowiedzi — obiekt `{quote}` albo sam tekst — zakotwiczony dosłownie w odpowiedzi. */
+/** Cytat pola odpowiedzi (`{quote}` albo tekst), zakotwiczony w odpowiedzi. */
 function anchoredField(raw: unknown, answerText: string): string | null {
   const text =
     typeof raw === 'string' ? raw.trim() : raw && typeof raw === 'object' ? String((raw as any).quote ?? '').trim() : '';
@@ -201,8 +227,7 @@ function buildSystem(caseData: CaseData, suspectId: string, lastQuestion: string
       .map((p) => `  ${p.key}: ${p.name}${p.within ? ` (w: ${p.within})` : ''}${(p.homeOf ?? []).length > 0 ? ` (dom: ${(p.homeOf ?? []).join(', ')})` : ''}`)
       .join('\n') || '  (brak)';
   const objectList = registry.objects.map((o) => `  ${o.key}: ${o.name}`).join('\n') || '  (brak)';
-  // Rola z akt przy każdej osobie: odpowiedzi nazywają ludzi rolą („kierownik", „sąsiadka"), a bez niej model
-  // przypisywał rolę ofiary innej osobie sprawy.
+  // Rola z akt przy każdej osobie — odpowiedzi często nazywają ludzi rolą.
   const roleOf = (role: string | undefined) => (role?.trim() ? ` — ${role.trim()}` : '');
   const people = [
     ...caseData.suspects.map((s) => `  ${s.id}: ${s.fullName}${roleOf(s.role)}${s.id === suspectId ? ' (MÓWIĄCY)' : ''}`),
@@ -249,6 +274,7 @@ Odpowiadaj WYŁĄCZNIE surowym JSON:
   "extractedLocations": ["nazwa/adres miejsca dokładnie jak padł w zeznaniu"],
   "motive": [],
   "intent": null,
+  "planned": null,
   "admitsLying": null,
   "questionAsks": "specifics | other",
   "answerSpecifics": "some | none | refusal"
@@ -337,9 +363,9 @@ ZASADY FAKTÓW:
   „jak co dzień" ("o 17 wyszedłem z pracy, jak co dzień") to zdarzenie, nie zwyczaj — habitual pomiń.
 - To, co mówiący PRZYTACZA ze swoich WCZEŚNIEJSZYCH słów ("wcześniej powiedziałem, że…", "mówiłam wtedy, że…"), NIE jest
   nowym faktem — nie zapisuj go. Gdy mówi, że tamto było nieprawdą — wpisz to w admitsLying.
-- Gdy mówiący mówi, że coś WYMYŚLIŁ albo ZMYŚLIŁ ("napastnika wymyśliłem", "nie było żadnego włamywacza") — zapisz
+- Gdy mówiący mówi, że coś WYMYŚLIŁ albo ZMYŚLIŁ ("tę rozmowę wymyśliłam", "żadnego świadka nie było") — zapisz
   zaprzeczenie TEGO zmyślonego zdarzenia (np. violence ze zmyśloną osobą jako subject, denied). NIGDY zaprzeczenia
-  czynności, które naprawdę wykonał, a które w zmyślonej opowieści miały inny cel (jazda samochodem, rozmowa, wyjście).
+  czynności, które naprawdę wykonał, a które w zmyślonej opowieści miały inny cel (spacer, telefon, wyjście).
 - "u niego", "u niej", "u nich", "u Kowalskich" → dom tej osoby (tych osób): "dom:ID".
 - Mieszkanie mówiącego — jakkolwiek je nazwie ("u siebie", "w swoim mieszkaniu", nazwą swojej ulicy) — to "dom:self"
   albo klucz miejsca z dopiskiem (dom: ID mówiącego).
@@ -365,8 +391,12 @@ POLE "motive" — POWODY podane przez mówiącego SAMEGO; lista (najwyżej 2), p
   motyw. Samo „pokłóciliśmy się" — nie.
   Powód KŁAMSTWA, zatajenia albo zmiany zeznań ("ze strachu", "bo wydawało mi się bezpieczniejsze") to NIE motyw.
   Stan emocjonalny ("byłem zły", "byłam przerażona", "w panice") to NIE motyw — to okoliczność czynu (manner).
-  Motyw mówi, O CO chodziło (utrata pracy, dług, groźba ujawnienia).
+  Motyw mówi, O CO chodziło (utrata pracy, dług, groźba ujawnienia). To, że czyn zaplanował, to NIE motyw (pole "planned").
   Słowa INNEJ osoby przytoczone przez mówiącego ("mówił, że to moja wina") to NIE motyw mówiącego.
+
+POLE "planned" — gdy mówiący (w tej albo we wcześniejszej odpowiedzi przyznał się do ataku) mówi, że atak ZAPLANOWAŁ
+  albo PRZYGOTOWAŁ ("przygotowałam to dzień wcześniej", "zabrałem to ze sobą, żeby…") → {"quote": "DOSŁOWNY fragment"}; inaczej null.
+  Planowanie to NIE motyw — motyw mówi, DLACZEGO.
 
 POLE "intent" — gdy mówiący opisuje SWÓJ atak na ofiarę (w tej albo we wcześniejszej odpowiedzi) i mówi o swoim
   ZAMIARZE w tamtej chwili: że NIE chciał jej śmierci ani krzywdy albo że chciał czegoś innego niż ją skrzywdzić →
@@ -385,13 +415,11 @@ POLE "extractedLocations" — nazwa/adres KAŻDEGO konkretnego miejsca, które �
   dokładnie tak, jak padło. Ogólników bez nazwy ("dom", "biuro", "praca") NIE wpisuj. Jeśli brak — [].`;
 }
 
-/** Limit odpowiedzi modelu dla jednej wypowiedzi. Długie zeznanie (przyznanie z przebiegiem
- *  zdarzenia, kilkanaście faktów z cytatami) przekracza 2000 tokenów — przy mniejszym limicie JSON
- *  urywałby się, a odpowiedź przepadałaby w całości, bez śladu. */
+/** Limit odpowiedzi modelu. Długie zeznanie przekracza 2000 tokenów, a ucięty JSON przepada w całości. */
 const PARSER_MAX_TOKENS = 3600;
-/** Ile zdań na jedną część, gdy odpowiedź trzeba przeczytać w kawałkach. */
+/** Ile zdań na część przy czytaniu częściami. */
 const PART_SENTENCES = 4;
-/** Znacznik nieudanego odczytu — odróżnia „model nie zwrócił JSON-a" od „odpowiedź nie ma faktów". */
+/** Znacznik nieudanego odczytu (odróżnia brak JSON-a od braku faktów). */
 const FAILED = { __parseFailed: true, extractedLocations: [], claims: [] };
 
 const COMPACT_NUDGE = `
@@ -404,13 +432,12 @@ function failed(parsed: any): boolean {
   return !parsed || parsed.__parseFailed === true;
 }
 
-/** Odpowiedź, która ma treść do odczytania — nie samo „rozumiem". */
+/** Odpowiedź z treścią do odczytania (nie samo „rozumiem”). */
 function substantive(answerText: string): boolean {
   return (answerText ?? '').trim().length >= 60;
 }
 
-/** Zamienia odpowiedź świadka na fakty i kategorie. `lastQuestion` (pytanie prokuratora) służy do
- *  rozwiązywania odniesień w odpowiedzi ("byłem tam" → konkretne miejsce z pytania). */
+/** Zamienia odpowiedź świadka na fakty. `lastQuestion` pozwala rozwiązać odniesienia („byłem tam”). */
 export async function runParser(
   answerText: string,
   suspectId: string,
@@ -429,12 +456,12 @@ export async function runParser(
     });
 
   let parsed = await call(system, userContent, 0.25);
-  // Odczyt się nie udał (urwany JSON, przekroczony czas): najpierw krótsza wersja — najważniejsze fakty.
+  // Nieudany odczyt: najpierw krótsza wersja z najważniejszymi faktami.
   if (failed(parsed) && facts && substantive(answerText)) {
     console.warn('[Parser] odczyt nieudany — ponawiam w trybie skróconym');
     parsed = await call(`${system}${COMPACT_NUDGE}`, userContent, 0.15);
   }
-  // Nadal nic: odpowiedź czytana częściami (po kilka zdań), każda część osobno, wyniki scalone.
+  // Dalej nic: czytamy odpowiedź częściami i scalamy wyniki.
   if (failed(parsed) && facts && sentencesOf(answerText).length > PART_SENTENCES) {
     console.warn('[Parser] odczyt w trybie skróconym nieudany — czytam odpowiedź częściami');
     return parseInParts(answerText, ctx, system, reader, call);
@@ -443,8 +470,7 @@ export async function runParser(
     const empty = normalizeParseResult({}, ctx);
     return facts && substantive(answerText) ? { ...empty, factsMissing: true } : empty;
   }
-  // Odpowiedź z konkretami, z której nie wyszedł ani jeden fakt, to luka w ekstrakcji — jedna
-  // ponowna próba z wprost nazwanym brakiem. Tylko wtedy: zwykła tura kosztuje jedno wywołanie.
+  // Odpowiedź z konkretami bez żadnego faktu — jedna ponowna próba.
   if (facts && extractionGap(parsed, ctx)) {
     console.warn('[Parser] odpowiedź z konkretami bez żadnego faktu — ponawiam ekstrakcję');
     const retry = await call(
@@ -455,32 +481,37 @@ export async function runParser(
     if (!failed(retry) && normalizeClaims(retry?.claims, ctx).length > 0) parsed = retry;
   }
   const first = await confirmAdmissions(parsed, ctx, reader);
-  const result = facts ? await readUncovered(first, ctx, system, reader, call) : first;
+  const rawCount = Array.isArray(parsed?.claims) ? parsed.claims.length : 0;
+  const result = facts ? await readUncovered(first, ctx, system, reader, call, rawCount) : first;
   return facts && extractionGap(parsed, ctx) ? { ...result, factsMissing: true } : result;
 }
 
-/** Zdania odpowiedzi, z których nie powstał żaden fakt (co najmniej trzy słowa). */
+/** Zaprzeczony czasownik w 1. osobie czasu przeszłego. */
+const OWN_DENIAL = /(?<![a-ząćęłńóśźż])nie\s+(?:[a-ząćęłńóśźż]+\s+){0,2}?[a-ząćęłńóśźż]+(?:łem|łam|liśmy|łyśmy)(?![a-ząćęłńóśźż])/i;
+
+/** Zdania odpowiedzi (co najmniej trzy słowa), z których nie powstał fakt. */
 export function uncoveredSentences(answerText: string, claims: Fact[]): string[] {
   const covered = new Set(claims.map((c) => sentenceIndexOf(c.quote, answerText)).filter((i) => i >= 0));
   return sentencesOf(answerText).filter((s, i) => !covered.has(i) && s.trim().split(/\s+/).length >= 3);
 }
 
-/** Pierwszy odczyt doszedł do limitu faktów: zdania, z których nie powstał żaden fakt, czytamy jeszcze
- *  raz — tylko one, z całą odpowiedzią jako kontekstem. Długie przyznanie ma kilkanaście faktów, a limit
- *  odcinał to, co padło na końcu (przeniesienie ciała, powrót do domu). Jedno dodatkowe wywołanie i tylko
- *  wtedy, gdy limit został osiągnięty. */
+/** Gdy pierwszy odczyt doszedł do limitu, pominięte zdania czytamy jeszcze raz, z całą odpowiedzią jako kontekstem. */
 async function readUncovered(
   result: ParseResult,
   ctx: ParseContext,
   system: string,
   reader: AdmissionReader,
-  call: (sys: string, user: string, temperature: number) => Promise<any>
+  call: (sys: string, user: string, temperature: number) => Promise<any>,
+  rawCount = 0
 ): Promise<ParseResult> {
   const claims = result.claims ?? [];
-  if (claims.length < CLAIMS_PER_ANSWER) return result;
-  const rest = uncoveredSentences(ctx.answerText, claims);
+  // Limit liczymy z surowej odpowiedzi modelu, bo część faktów odpada przy sprawdzaniu.
+  const hitLimit = Math.max(claims.length, rawCount) >= CLAIMS_PER_ANSWER;
+  const uncovered = uncoveredSentences(ctx.answerText, claims);
+  // Zaprzeczenie mówiącego o sobie bez faktu czytamy jeszcze raz także poniżej limitu.
+  const rest = hitLimit ? uncovered : uncovered.filter((s) => OWN_DENIAL.test(s));
   if (rest.length === 0) return result;
-  console.warn(`[Parser] limit faktów osiągnięty — czytam jeszcze ${rest.length} zdań bez faktów`);
+  console.warn(`[Parser] ${hitLimit ? 'limit faktów osiągnięty' : 'zaprzeczenie bez faktu'} — czytam jeszcze ${rest.length} zdań`);
   const user = `PODEJRZANY: ${ctx.suspectId}\nCAŁA ODPOWIEDŹ (kontekst): ${ctx.answerText}\nFAKTY WYPISZ WYŁĄCZNIE Z TEGO FRAGMENTU: ${rest.join(' ')}`;
   const raw = await call(`${system}${COMPACT_NUDGE}`, user, 0.15);
   if (failed(raw)) return result;
@@ -503,10 +534,10 @@ async function readUncovered(
   };
 }
 
-/** Odczyt długiej odpowiedzi częściami: każda część (kilka kolejnych zdań) osobno, z całą odpowiedzią
- *  jako kontekstem do zaimków; fakty dostają osobne identyfikatory części, a przyznania liczone są
- *  na nowo z połączonych faktów. Gdy i to nie da ani jednego faktu — odpowiedź jest oznaczona jako
- *  „nie wyodrębniono faktów", zamiast cicho zniknąć. */
+/**
+ * Odczyt długiej odpowiedzi częściami. Każda część dostaje własne id faktów, a przyznania liczymy z połączonych
+ * faktów. Bez żadnego faktu odpowiedź jest oznaczona.
+ */
 async function parseInParts(
   answerText: string,
   ctx: ParseContext,
@@ -546,16 +577,15 @@ async function parseInParts(
   };
 }
 
-/** Luka w ekstrakcji: model sam ocenił, że odpowiedź podaje konkret, a nie przyszedł ani jeden
- *  poprawny fakt. */
+/** Model ocenił, że odpowiedź ma konkret, ale nie przyszedł żaden poprawny fakt. */
 function extractionGap(parsed: any, ctx: ParseContext): boolean {
   return parsed?.answerSpecifics === 'some' && normalizeClaims(parsed?.claims, ctx).length === 0;
 }
 
-/** Każde przyznanie — do czynu i do elementu — przechodzi przez DRUGIE, niezależne odczytanie
- *  (`AdmissionCheck`). Fakt, któremu drugie odczytanie przeczy (zaprzeczenie, hipoteza, cudzy czyn), odpada
- *  — i razem z nim przyznanie. Brak odczytu (awaria) zostawia pierwsze odczytanie: przyznanie z cytatem nie
- *  może zniknąć przez chwilowy błąd sieci. W tym samym etapie: zamiar (brak zamiaru zabicia) i motyw. */
+/**
+ * Każde przyznanie przechodzi przez drugie odczytanie (`AdmissionCheck`). Fakt, któremu ono przeczy, odpada
+ * razem z przyznaniem; przy awarii zostaje pierwsze odczytanie. W tym samym etapie sprawdzamy zamiar i motyw.
+ */
 export async function confirmAdmissions(parsed: any, ctx: ParseContext, reader: AdmissionReader): Promise<ParseResult> {
   const first = normalizeParseResult(parsed, ctx);
   if (!ctx.facts) return first;
@@ -566,14 +596,12 @@ export async function confirmAdmissions(parsed: any, ctx: ParseContext, reader: 
   const candidates = claims
     .map((c) => ({ c, adm: admissionFromFact(c, rctx, actAdmitted) }))
     .filter((x): x is { c: Fact; adm: NonNullable<ReturnType<typeof admissionFromFact>> } => !!x.adm);
-  // Parser wskazał zdanie o zamiarze: osobne pole „intent" albo cytat sposobu działania „no_intent".
+  // Parser wskazał zdanie o zamiarze („intent” albo sposób działania „no_intent”).
   const intentHinted = !!anchoredField(parsed?.intent, ctx.answerText) || claims.some((c) => c.manner === 'no_intent' && !!c.mannerQuote);
-  // O zamiar pytamy przy odpowiedzi z przyznaniem do ataku, a bez niego — gdy osoba przyznała się wcześniej
-  // i Parser wskazał tu zdanie o zamiarze („nie, nie chciałem jej skrzywdzić").
+  // O zamiar pytamy przy przyznaniu do ataku w tej albo we wcześniejszej odpowiedzi.
   const askIntent = actHere || (actAdmitted && intentHinted);
-  // Zabranie i ukrycie przez mówiącego — także takie, które elementem czynu staną się dopiero po jego przyznaniu do
-  // ataku w późniejszej odpowiedzi (ukrycie zwykłej rzeczy liczy się wtedy jako element). Rodzaj czynności trzeba
-  // sprawdzić od razu: „przetarłem sznur" (uwolnienie się) nie może wrócić po przyznaniu jako element czynu.
+  // Rodzaj każdego zabrania i ukrycia sprawdzamy od razu — może stać się elementem czynu po późniejszym
+  // przyznaniu.
   const kindTargets = claims.filter(
     (c) => c.predicate === 'action' && (c.actionType === 'take' || c.actionType === 'conceal') && c.polarity === 'affirmed' && c.subject === ctx.suspectId
   );
@@ -588,7 +616,7 @@ export async function confirmAdmissions(parsed: any, ctx: ParseContext, reader: 
         const at = sentenceIndexOf(c.quote, ctx.answerText);
         return reader({
           sentence: at >= 0 ? sentences[at] : c.quote,
-          // Dwa poprzednie zdania — „Zabiłem go" bez nich nie mówi, kogo.
+          // Dwa poprzednie zdania, żeby było wiadomo, o kim mowa.
           context: at > 0 ? sentences.slice(Math.max(0, at - 2), at).join(' ') : undefined,
           question,
           speakerName,
@@ -600,10 +628,8 @@ export async function confirmAdmissions(parsed: any, ctx: ParseContext, reader: 
       })
     )
   ).map(asReading);
-  // Przyznanie DO CZYNU odrzucone przy krótkim kontekście czytamy jeszcze raz z całą wcześniejszą
-  // częścią odpowiedzi — zaimek („go") bywa rozwiązany dopiero kilka zdań wcześniej. Zgubione
-  // prawdziwe przyznanie jest najgroźniejszym błędem raportu; kosztuje to jedno krótkie wywołanie
-  // i tylko przy niezgodności dwóch odczytań.
+  // Odrzucone przyznanie do czynu czytamy jeszcze raz z dłuższym kontekstem (zaimek bywa rozwiązany kilka zdań
+  // wcześniej).
   await Promise.all(
     candidates.map(async ({ c, adm }, i) => {
       if (adm.scope !== 'act' || readings[i].admits !== false) return;
@@ -627,9 +653,8 @@ export async function confirmAdmissions(parsed: any, ctx: ParseContext, reader: 
   for (const x of candidates.filter((y) => rejected.includes(y.c.id))) {
     console.warn('[Parser] drugie odczytanie nie potwierdziło przyznania — fakt odrzucony:', x.c.quote);
   }
-  // Element czynu stoi na kategorii czynności (ukrycie, zabranie), a tę model potrafił nadać pomocy czy ratowaniu
-  // ofiary. Rodzaj czynności czyta więc osobne, krótkie pytanie — przy każdym zabraniu i ukryciu mówiącego, które nie
-  // odpadło na wecie. Brak odczytu zostawia kategorię Parsera.
+  // Rodzaj czynności (ukrycie, zabranie) sprawdza osobne krótkie pytanie. Bez odpowiedzi zostaje kategoria
+  // Parsera.
   const kinds = await Promise.all(
     kindTargets.map(async (c) => {
       if (rejected.includes(c.id)) return null;
@@ -656,11 +681,9 @@ export async function confirmAdmissions(parsed: any, ctx: ParseContext, reader: 
   for (const x of candidates.filter((_x, i) => readings[i].mannerAtAct === false)) {
     console.warn('[Parser] cytat o okolicznościach nie opisuje chwili ataku — pominięty:', x.c.mannerQuote);
   }
-  // Cytat o okolicznościach, który drugie odczytanie POTWIERDZIŁO jako opis chwili ataku, liczy się
-  // także wtedy, gdy padł kilka zdań dalej („…Nie chciałam go zabić, byłam wściekła") — sama reguła
-  // odległości zdań odrzuciłaby jedyną okoliczność, która decyduje o kwalifikacji.
+  // Okoliczność potwierdzona przez drugie odczytanie liczy się także kilka zdań dalej.
   const confirmedManner = candidates.filter((_x, i) => readings[i].mannerAtAct === true).map((x) => x.c.id);
-  // Przyznanie do ataku obalone drugim odczytaniem — pytanie o zamiar nie ma czego dotyczyć.
+  // Przyznanie do ataku odrzucone — pytanie o zamiar odpada.
   const actStands = !actHere || candidates.some((x) => x.adm.scope === 'act' && !rejected.includes(x.c.id));
   const intentQuotes = askIntent && actStands ? await readIntent(ctx, reader, { speakerName, victimName, question }) : [];
   const changed = rejected.length + noManner.length + confirmedManner.length + intentQuotes.length + notElement.length > 0;
@@ -682,8 +705,7 @@ interface Who {
   question: string;
 }
 
-/** Brak zamiaru: fragment wskazany w CAŁEJ odpowiedzi osobnym, krótkim pytaniem (model 70B — patrz
- *  `AdmissionCheck`). Cytat musi paść dosłownie; wskazanie Parsera samo zamiaru nie ustala. */
+/** Brak zamiaru: fragment wskazany osobnym pytaniem do modelu. Cytat musi paść dosłownie. */
 async function readIntent(ctx: ParseContext, reader: AdmissionReader, who: Who): Promise<string[]> {
   const base = { question: who.question, speakerName: who.speakerName, victimName: who.victimName, claim: '', answer: ctx.answerText };
   const found = asReading(await reader({ ...base, sentence: '', scope: 'intent' })).noIntent;
@@ -696,35 +718,33 @@ export interface ParseContext {
   suspectId: string;
   caseData: CaseData;
   lastQuestion?: string;
-  /** Rejestr sprawy i tożsamość odpowiedzi — bez nich fakty nie powstają. `priorAct` — ta osoba
-   *  przyznała się do ataku we wcześniejszej odpowiedzi (wtedy liczy się też sam zamiar). */
+  /** Rejestr sprawy i dane odpowiedzi. `priorAct` — osoba przyznała się do ataku wcześniej. */
   facts?: { registry: CaseRegistry; messageId: string; seq: number; priorAct?: boolean };
   /** Fakty odrzucone przez drugie odczytanie przyznania. */
   rejectedClaimIds?: string[];
-  /** Fakty, których cytat o okolicznościach drugie odczytanie uznało za niedotyczący chwili ataku. */
+  /** Fakty z cytatem okoliczności, który nie dotyczy chwili ataku. */
   rejectedMannerIds?: string[];
-  /** Fakty, których cytat o okolicznościach drugie odczytanie POTWIERDZIŁO jako opis chwili ataku. */
+  /** Fakty z cytatem okoliczności potwierdzonym jako opis chwili ataku. */
   confirmedMannerIds?: string[];
-  /** Czynności, które drugie odczytanie uznało za coś innego niż ukrycie czy zabranie (np. pomoc) — nie
-   *  elementy czynu. */
+  /** Czynności uznane za coś innego niż ukrycie czy zabranie. */
   notElementIds?: string[];
-  /** Fragmenty, w których osoba mówi, że nie chciała śmierci ani krzywdy ofiary (potwierdzone). */
+  /** Fragmenty o braku zamiaru (potwierdzone). */
   intentQuotes?: string[];
-  /** Część długiej odpowiedzi czytanej kawałkami (albo `r` — ponowny odczyt pominiętych zdań) —
-   *  rozróżnia identyfikatory faktów. */
+  /** Część długiej odpowiedzi (albo `r` — ponowny odczyt pominiętych zdań), do id faktów. */
   part?: number | string;
-  /** Przesunięcie czytanej części w całej odpowiedzi — do pozycji cytatów. */
+  /** Przesunięcie części w całej odpowiedzi. */
   posOffset?: number;
 }
 
-/** Doprowadza surową odpowiedź modelu do bezpiecznego kształtu. Eksportowane do testów. Każda
- *  kategoria jest przyjmowana tylko ze słownika, każdy cytat — tylko gdy padł dosłownie. */
+/**
+ * Doprowadza surową odpowiedź modelu do bezpiecznej postaci: kategorie tylko ze słownika, cytaty tylko
+ * dosłowne. Eksportowane do testów.
+ */
 export function normalizeParseResult(parsed: any, ctx: ParseContext): ParseResult {
   const p = parsed && typeof parsed === 'object' ? parsed : {};
   const { answerText, suspectId, caseData, lastQuestion } = ctx;
 
-  // To, co osoba sama nazywa swoim kłamstwem („skłamałem, że nie wychodziłem z domu"), nie jest jej obecnym
-  // twierdzeniem: odwołana treść (zdanie po „że" w przyznaniu się do kłamstwa) nie daje faktu.
+  // Treść, którą osoba sama nazywa kłamstwem, nie daje faktu.
   const retracted = retractedSpan(anchoredField(p.admitsLying, answerText), answerText);
   const claims = normalizeClaims(p.claims, ctx).filter((c) => {
     if (!retracted) return true;
@@ -732,12 +752,10 @@ export function normalizeParseResult(parsed: any, ctx: ParseContext): ParseResul
     return at < retracted.from || at >= retracted.to;
   });
   const admissions = admissionsFromClaims(claims, ctx);
+  const plannedQuote = anchoredField(p.planned, answerText);
 
-  // Motywy w słowach samej osoby: cytat musi paść, a kategoria musi być powodem. Zdanie, które opisuje
-  // stan sprawcy przy ataku (cytat okoliczności czynu), nie jest motywem — „byłam wściekła
-  // i przestraszona" to nie „ustalony motyw". Fragment w cudzysłowie to słowa
-  // przytoczone (cudze), a cudze słowa przytoczone bez cudzysłowu („mówił, że…") odcina gramatyka
-  // mowy zależnej (`ownWords`) — z cytatu zostaje własna część zdania albo nic.
+  // Motyw: cytat musi paść, a kategoria musi być powodem. Opis stanu przy ataku nie jest motywem. Cudze słowa
+  // (w cudzysłowie albo w mowie zależnej) odcinamy.
   const mannerSentences = new Set(
     claims.filter((c) => c.mannerQuote).map((c) => sentenceIndexOf(c.mannerQuote!, answerText)).filter((i) => i >= 0)
   );
@@ -752,15 +770,15 @@ export function normalizeParseResult(parsed: any, ctx: ParseContext): ParseResul
     if (anchoredQuote && !quote) console.warn('[Parser] motyw to przytoczone słowa innej osoby — pominięty:', anchoredQuote);
     if (!quote || !kind || !MOTIVE_KINDS.includes(kind)) continue;
     if (mannerSentences.has(sentenceIndexOf(quote, answerText))) continue;
+    // Planowanie czynu to okoliczność, a nie motyw.
+    if (plannedQuote && sentenceIndexOf(quote, answerText) === sentenceIndexOf(plannedQuote, answerText)) continue;
     if (quotedParts.some((q) => q.includes(quote))) continue;
     if (motives.some((m) => m.quote === quote)) continue;
     motives.push({ quote, kind });
     if (motives.length === 3) break;
   }
 
-  // Okoliczności czynu biorą się WYŁĄCZNIE z faktu przemocy mówiącego o sobie — opisują chwilę
-  // ataku z definicji. Emocje przy innej czynności („w panice napisałem do niego") nie są
-  // okolicznością czynu i nie mogą uruchomić łagodniejszej kwalifikacji.
+  // Okoliczności czynu tylko z faktu przemocy mówiącego o sobie.
   const own = claims.find(
     (c) =>
       c.predicate === 'violence' &&
@@ -773,8 +791,12 @@ export function normalizeParseResult(parsed: any, ctx: ParseContext): ParseResul
       (mannerNearAct(c, claims, answerText) || (ctx.confirmedMannerIds ?? []).includes(c.id))
   );
   const circumstances: ActCircumstance[] = own ? [{ quote: own.mannerQuote!, kind: own.manner! }] : [];
-  // Zamiar potwierdzony drugim odczytaniem — osobna okoliczność obok emocji („nie chciałem jej skrzywdzić,
-  // byłem roztrzęsiony": i brak zamiaru, i nagłe emocje). Powtórzony opis samego ataku zamiarem nie jest.
+  // Przygotowanie czynu — tylko u osoby, która przyznała się do ataku.
+  const attackHere = claims.some((c) => c.subject === suspectId && c.polarity === 'affirmed' && describesAttack(c));
+  if (plannedQuote && (attackHere || !!ctx.facts?.priorAct) && !circumstances.some((c) => c.kind === 'planned')) {
+    circumstances.push({ quote: plannedQuote, kind: 'planned' });
+  }
+  // Brak zamiaru potwierdzony drugim odczytaniem — osobna okoliczność obok emocji.
   const actQuotes = claims.filter((c) => c.subject === suspectId && c.polarity === 'affirmed' && describesAttack(c)).map((c) => c.quote);
   for (const quote of ctx.intentQuotes ?? []) {
     if (circumstances.some((c) => c.quote === quote) || actQuotes.some((a) => restatesAct(quote, a))) continue;
@@ -784,8 +806,7 @@ export function normalizeParseResult(parsed: any, ctx: ParseContext): ParseResul
   const lyingQuote = anchoredField(p.admitsLying, answerText);
   const retraction: RetractionFinding | undefined = lyingQuote ? { quote: lyingQuote } : undefined;
 
-  // Sprawa może (opcjonalnie) mieć wpisane knownLocations — wtedy normalizujemy
-  // do kanonicznej nazwy, żeby trafić w szybką ścieżkę mapy bez sieci.
+  // Gdy sprawa ma knownLocations, zamieniamy nazwę na kanoniczną.
   const knownNames = Object.keys(caseData.knownLocations ?? {});
   const normLoc = (s: string) => s.toLowerCase().replace(/[^a-ząćęłńóśźż0-9]+/g, '');
   const knownNorm = knownNames.map((name) => ({ name, n: normLoc(name) }));
@@ -793,8 +814,7 @@ export function normalizeParseResult(parsed: any, ctx: ParseContext): ParseResul
     .slice(0, 6)
     .map((l: any) => String(l ?? '').trim())
     .filter((raw: string) => raw.length >= 4 && raw.length <= 60)
-    // Do mapy trafia wyłącznie nazwa albo adres, który padł w odpowiedzi — ogólnik („dom", „biuro")
-    // dostałby od geokodera pinezkę w przypadkowym punkcie miasta. Nazwy miejsc ze sprawy zostają.
+    // Do mapy trafia tylko nazwa albo adres, które padły w odpowiedzi — ogólnik dałby przypadkową pinezkę.
     .filter((raw: string) => knownNorm.some((k) => k.n === normLoc(raw)) || isNamedPlace(raw, answerText))
     .map((raw: string): string => {
       const rawN = normLoc(raw);

@@ -1,5 +1,4 @@
-/** Istotność dowodu dla zarzutu decyduje, czy kłamstwo trafia do raportu jako „istotne dla zarzutu",
- *  czy jako poboczne. Reguła musi działać dla dowolnej sprawy, a przy niepewności milczeć. */
+/** Okno zgonu sprawy; przy niepewności brak wyniku. */
 
 import { describe, expect, it } from 'vitest';
 import type { CaseData } from '../types';
@@ -43,5 +42,3 @@ describe('deathWindowMinutes — okno zgonu jest polem tekstowym, nie godziną',
     expect(deathWindowMinutes(caseData('późnym wieczorem'))).toBeNull();
   });
 });
-
-

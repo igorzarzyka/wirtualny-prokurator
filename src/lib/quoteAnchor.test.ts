@@ -1,9 +1,4 @@
-/** Gdy raport deklaruje „dosłowny cytat sprawdzony w protokole", cytat musi być dosłownym,
- *  CIĄGŁYM fragmentem JEDNEJ wypowiedzi.
- *
- *  Cytat złożony z kilku fragmentów oznaczonych wielokropkiem byłby twierdzeniem zlepionym
- *  z odpowiedzi na różne pytania, konfrontowanym potem z jednym dowodem. Żaden dowód nie odnosi
- *  się do takiego zlepka. */
+/** Cytat musi być ciągłym fragmentem jednej wypowiedzi. */
 
 import { describe, expect, it } from 'vitest';
 import { anchorInAnswers, anchorQuote, bestMatchingSentence } from './quoteAnchor';
@@ -40,7 +35,7 @@ describe('anchorInAnswers — kotwica w POJEDYNCZEJ odpowiedzi', () => {
   ];
 
   it('nie skleja fragmentów z trzech różnych odpowiedzi', () => {
-    // Cytat zbudowany z trzech momentów przesłuchania.
+    // Cytat z trzech momentów przesłuchania.
     const out = anchorInAnswers('Nie zaglądałem do magazynu klucz oddałem nikogo nie widziałem', answers);
     expect(out?.text).not.toContain('[…]');
     expect(answers).toContain(out?.text);

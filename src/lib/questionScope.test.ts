@@ -1,4 +1,4 @@
-/** O co wolno pytać świadka: bez domysłów i bez cudzych godzin przypisanych przesłuchiwanemu. */
+/** Bez domysłów i bez cudzych godzin przypisanych przesłuchiwanemu. */
 
 import { describe, expect, it } from 'vitest';
 import type { CaseData, Message } from '../types';

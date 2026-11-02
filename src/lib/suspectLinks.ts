@@ -1,16 +1,12 @@
-/** Związki między przesłuchiwanymi osobami wynikające z DANYCH sprawy (czysta logika).
- *
- *  Używane w dwóch miejscach: weryfikacja dynamiczna (pipeline) pyta tylko osobę, którą coś
- *  łączy z przesłuchiwanym, a werdykt dostaje listę powiązań, żeby motyw mógł objąć wątki
- *  ujawnione przez innych świadków (np. romans ofiary z inną przesłuchiwaną osobą). Związek musi
- *  wynikać z danych: wspólny dowód, rozbieżność między zeznaniami albo nazwisko jednej osoby
- *  padające w zeznaniach drugiej. Zbieżność godzin sama w sobie NIE jest związkiem. */
+/**
+ * Związki między przesłuchiwanymi wynikające z danych sprawy: wspólny dowód, rozbieżność albo nazwisko jednej
+ * osoby w zeznaniach drugiej. Używane przy pytaniach weryfikacyjnych i w werdykcie.
+ */
 
 import type { CaseData, CharacterBrief, CrossWitnessContradiction, Message } from '../types';
 
 import { inQuotes } from './quoteParts';
-/** Litery z polskimi znakami — JS-owe `\b` zna tylko ASCII, więc „Łukasz" nie ma dla niego
- *  granicy słowa. */
+/** Litery z polskimi znakami (`\b` w JS zna tylko ASCII). */
 const PL_WORD_CHAR = 'a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ0-9';
 
 function lastName(fullName: string): string {
@@ -18,10 +14,10 @@ function lastName(fullName: string): string {
   return parts[parts.length - 1] ?? fullName;
 }
 
-/** Czy wypowiedzi `speakerId` wymieniają nazwisko osoby `other`. Porównujemy rdzeń: nazwisko
- *  zakończone samogłoską traci ostatnią literę, bo w tym miejscu odmienia się przez przypadki
- *  („Nowicka" → „Nowickiej", „Duda" → „Dudy"). Wielkość liter ma znaczenie — nazwisko
- *  „Nowak" nie może trafić w słowo „nowa". */
+/**
+ * Czy wypowiedzi `speakerId` wymieniają nazwisko `other`. Nazwisko na samogłoskę porównujemy bez ostatniej
+ * litery (odmiana). Wielkość liter ma znaczenie.
+ */
 function mentionsSurname(messages: Message[], speakerId: string, other: CharacterBrief): boolean {
   const surname = lastName(other.fullName);
   if (surname.length < 3) return false;
@@ -31,8 +27,7 @@ function mentionsSurname(messages: Message[], speakerId: string, other: Characte
   return messages.some((m) => m.sender === 'suspect' && m.suspectId === speakerId && re.test(m.text));
 }
 
-/** Co w materiale sprawy łączy dwie osoby — albo `null`, gdy nic. Opis jest w konstrukcji bez
- *  przypadków zależnych (podmiot w mianowniku), więc jest poprawny dla każdego nazwiska. */
+/** Co łączy dwie osoby albo `null`. Opis w mianowniku, więc pasuje do każdego nazwiska. */
 export function suspectLink(
   aId: string,
   bId: string,
@@ -61,7 +56,7 @@ export function suspectLink(
   return null;
 }
 
-/** Wszystkie pary osób, które coś łączy — wejście dla werdyktu. */
+/** Wszystkie powiązane pary — do werdyktu. */
 export function allSuspectLinks(
   messages: Message[],
   caseData: CaseData,

@@ -4,9 +4,7 @@ import { loadCustomCases, persistCustomCases } from './caseStorage';
 const KEY = 'wp_custom_cases';
 const BACKUP_PREFIX = 'wp_custom_cases_backup_';
 
-/** Atrapa localStorage — środowisko testów to 'node', więc prawdziwej pamięci tu nie ma.
- *  `failOnSet` odtwarza dwie awarie, które w przeglądarce zdarzają się naprawdę: przepełnione
- *  quota i całkowicie zablokowany zapis. */
+/** Atrapa localStorage (środowisko 'node'). `failOnSet` symuluje przepełnienie i zablokowany zapis. */
 function fakeStorage(failOnSet?: () => never) {
   const data = new Map<string, string>();
   return {
@@ -130,7 +128,7 @@ describe('loadCustomCases', () => {
     const copies = backupKeys(store);
     expect(copies).toHaveLength(1);
     expect(store.data.get(copies[0])).toBe('[{"caseTitle":"Sprawa A"');
-    // Oryginał zostaje nietknięty — nic nie znika bez śladu.
+    // Oryginał zostaje nietknięty.
     expect(store.data.get(KEY)).toBe('[{"caseTitle":"Sprawa A"');
     expect(error).toContain(copies[0]);
   });

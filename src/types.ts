@@ -3,17 +3,19 @@ import type { Findings } from './lib/findings';
 
 export type SuspectId = 'S1' | 'S2' | 'S3' | 'S4';
 
-/** Wydźwięk faktu dla osoby, której dotyczy. Ortogonalny do `TestimonyNode.status`:
- *  potwierdzone alibi jest jednocześnie `confirmed` i `exculpatory`. */
+/**
+ * Wydźwięk faktu dla osoby, której dotyczy. Niezależny od `TestimonyNode.status` — potwierdzone alibi jest
+ * jednocześnie `confirmed` i `exculpatory`.
+ */
 export type NodePolarity = 'incriminating' | 'exculpatory' | 'neutral';
 
-/** Rola dowodu w sprawie. `scene` = miejsce/okoliczności znalezienia ciała: kontekst sprawy,
- *  a NIE materiał do konfrontacji. Brak pola znaczy `exhibit`. Deklarowane przez autora
- *  w formularzu — nigdy zgadywane z treści etykiety. */
+/**
+ * Rola dowodu. `scene` to miejsce i okoliczności znalezienia ciała — kontekst, a nie materiał do konfrontacji.
+ * Brak pola oznacza `exhibit`. Ustawia autor w formularzu.
+ */
 export type EvidenceKind = 'exhibit' | 'scene';
 
-/** Na czym skupia się pytanie prokuratora. Deterministyczny tracker wątku — tak samo jak
- *  `citedEvidenceId`, nigdy przez dopasowywanie tekstu. */
+/** Na czym skupia się pytanie prokuratora. */
 export type FocusKind =
   | 'evidence'
   | 'cross_witness'
@@ -21,16 +23,12 @@ export type FocusKind =
   | 'motive'
   | 'vague_detail'
   | 'evasive'
-  /** Osoba przyznała się do elementu pobocznego (zabranie rzeczy, zacieranie śladów), ale nikt
-   *  nie zapytał jej o sam przebieg zdarzenia — bez tego pytania przepada i motyw, i materiał
-   *  do kwalifikacji czynu. */
+  /** Osoba przyznała się do elementu czynu, ale nie była pytana o przebieg zdarzenia. */
   | 'admission_gap'
-  /** Sprzeczność, którą odsłoniła WŁAŚNIE udzielona odpowiedź: osoba zaprzeczyła okazanemu
-   *  dowodowi albo podała godzinę, której ten dowód przeczy. Pozwala dokończyć wątek przy tej
-   *  osobie, zamiast rotować rozmowę w chwili, w której dociskanie ma największy sens. */
+  /** Sprzeczność odsłonięta przez ostatnią odpowiedź — prokurator zostaje przy tej osobie. */
   | 'contradiction';
 
-/** Wspomnienie lokalizacji przez świadka — używane na mapie do kolorów markerów i cytatów w popupie. */
+/** Miejsce wspomniane przez świadka (kolory markerów i cytaty na mapie). */
 export interface LocationMention {
   name: string;
   suspectId: string;
@@ -46,49 +44,46 @@ export interface Message {
   isContradiction?: boolean;
   citedEvidenceId?: string;
   contradictionNote?: string;
-  /** Napomnienie prokuratora — nie zalicza się do liczników fazy. */
+  /** Napomnienie prokuratora — nie liczy się do limitów fazy. */
   isAdmonition?: boolean;
-  /** Indeks pytania weryfikacyjnego w tablicy verificationQuestions. */
+  /** Indeks w `verificationQuestions`. */
   verificationIdx?: number;
-  /** Wątek, który to pytanie podjęło — pozwala nie pytać dwa razy o to samo. */
+  /** Wątek podjęty przez to pytanie. */
   focusKind?: FocusKind;
   focusRef?: string;
-  /** Faza, w której padło to pytanie. Limit fazy doprecyzowania liczy WYŁĄCZNIE jej własne pytania —
-   *  oznaczony wątek mają też pytania szczegółowe i konfrontacje. */
+  /** Faza, w której padło pytanie. Limit fazy doprecyzowania liczy tylko jej pytania. */
   phase?: InterrogationPhase;
-  /** Odpowiedź świadka uznana za wymijającą: pytanie żądało konkretu, odpowiedź go nie ma.
-   *  Słaby sygnał — powód do dopytania i kontekst werdyktu, nigdy podstawa zarzutu. */
+  /** Odpowiedź wymijająca: pytanie żądało konkretu, odpowiedź go nie ma. Powód do dopytania, nigdy podstawa zarzutu. */
   isEvasive?: boolean;
-  /** Odpowiedź podawała konkrety, a silnik nie wyodrębnił z niej żadnego faktu — luka w materiale
-   *  pokazywana wprost, zamiast cichego braku węzłów i wpisów na osi. */
+  /** Odpowiedź miała konkrety, ale nie wyodrębniono z niej żadnego faktu. */
   factsMissing?: boolean;
 }
 
-/** Zakres przyznania: `act` — sam czyn (atak na ofiarę), `element` — jego element poboczny
- *  (zacieranie śladów, zabranie rzeczy, obecność na miejscu). Przyznanie do czynu jest
- *  najmocniejszym materiałem sprawy i zawsze ma pierwszeństwo. */
+/**
+ * Zakres przyznania: `act` — sam czyn, `element` — jego element (zacieranie śladów, zabranie rzeczy, obecność
+ * na miejscu).
+ */
 export type AdmissionScope = 'act' | 'element';
 
 export interface AdmissionFinding {
   /** Dosłowny cytat, sprawdzony w odpowiedzi. */
   quote: string;
   scope: AdmissionScope;
-  /** Fraza nominalna do węzła grafu („Uderzenie ofiary statuetką"). */
+  /** Fraza nominalna do węzła grafu. */
   label: string;
   relatedNodeId?: string;
 }
 
-/** Rodzaj powodu podanego przez osobę: konflikt z ofiarą albo powód samego czynu. Zamknięta
- *  kategoria nadawana przez model — cel ukrycia czynu („żeby nikt nie pomyślał") motywem nie jest. */
+/** Rodzaj powodu: konflikt z ofiarą albo powód samego czynu. Chęć ukrycia czynu nie jest motywem. */
 export type MotiveKind = 'conflict' | 'reason';
 
-/** Okoliczności czynu w słowach osoby, która się przyznała — materiał do kwalifikacji prawnej. */
+/** Okoliczności czynu w słowach osoby, która się przyznała. */
 export interface ActCircumstance {
   quote: string;
   kind: 'sudden_emotion' | 'no_intent' | 'planned';
 }
 
-/** Osoba sama przyznaje fakt, któremu wcześniej zaprzeczała — jej wcześniejsza wersja była nieprawdziwa. */
+/** Osoba przyznaje fakt, któremu wcześniej zaprzeczała. */
 export interface RetractionFinding {
   quote: string;
   earlierClaim?: string;
@@ -98,103 +93,90 @@ export interface ParseResult {
   extractedEntities: LLMResponse['extractedEntities'];
   /** Najwyżej jedno przyznanie każdego zakresu: najpierw czyn, potem element. */
   admissions?: AdmissionFinding[];
-  /** Powody konfliktu z ofiarą albo czynu — w słowach samej osoby (najwyżej dwa z jednej odpowiedzi). */
+  /** Powody konfliktu z ofiarą albo czynu w słowach osoby (najwyżej dwa z odpowiedzi). */
   motives?: Array<{ quote: string; kind?: MotiveKind }>;
-  /** Okoliczności czynu (nagłe wzburzenie, brak zamiaru, plan) — w słowach samej osoby; jedna
-   *  odpowiedź może opisać i emocje, i brak zamiaru. */
+  /** Okoliczności czynu (wzburzenie, brak zamiaru, plan) w słowach osoby. */
   circumstances?: ActCircumstance[];
   retraction?: RetractionFinding;
   extractedLocations?: string[];
   detectedContradiction: string | null;
-  /** Czy wykryta rozbieżność obciąża świadka, czy go oczyszcza. */
+  /** Czy rozbieżność obciąża świadka, czy go oczyszcza. */
   contradictionPolarity?: NodePolarity;
-  /** Odpowiedź wymijająca na pytanie o konkret (flaga modelu potwierdzona regułą w kodzie). */
+  /** Odpowiedź wymijająca na pytanie o konkret. */
   evasive?: boolean;
-  /** Fakty atomowe z odpowiedzi — sprawdzone kodem slot po slocie. Z nich silnik liczy relacje. */
+  /** Fakty atomowe z odpowiedzi, sprawdzone kodem. */
   claims?: Fact[];
-  /** Odpowiedź podawała konkrety, a nie wyodrębniono z niej żadnego faktu (także po ponowieniu). */
+  /** Odpowiedź miała konkrety, a nie wyodrębniono z niej faktu (także po ponowieniu). */
   factsMissing?: boolean;
 }
 
 export interface InsultCheckResult {
-  /** `refusal` — odmowa składania wyjaśnień: prawo przesłuchiwanego, nigdy powód do napomnienia. */
+  /** `refusal` — odmowa składania wyjaśnień; prawo przesłuchiwanego, a nie powód do napomnienia. */
   category: 'serious' | 'insult' | 'gibberish' | 'irrelevant' | 'refusal';
   reason: string;
 }
 
-/** Krzyżowa sprzeczność między dwoma świadkami. */
+/** Rozbieżność między dwoma świadkami. */
 export interface CrossWitnessContradiction {
   id: string;
   topic: string;
-  /** Wspólny przedmiot sporu — jedna nazwana osoba, miejsce lub zdarzenie, o którym mówią OBAJ.
-   *  Filtr kodowy odrzuca wpis, gdy przedmiotu nie da się wskazać u obu świadków — dwie osoby
-   *  robiące różne rzeczy w różnych miastach o tej samej godzinie to nie „sprzeczność". */
+  /** Wspólny przedmiot sporu — osoba, miejsce albo zdarzenie, o którym mówią obaj świadkowie. */
   subject?: string;
-  /** `time` — godzina faktu, gdy cytat jej nie zawiera (pokazywana obok cytatu, nie w nim). */
+  /** `time` — godzina faktu, gdy cytat jej nie zawiera. */
   statementA: { suspectId: SuspectId; text: string; time?: string };
   statementB: { suspectId: SuspectId; text: string; time?: string };
   severity: 'high' | 'medium' | 'low';
   reasoning: string;
-  /** Wszystkie fakty tej rozbieżności po scaleniu powtórzeń (wiele cytatów o jednym wątku). */
+  /** Wszystkie fakty tej rozbieżności po scaleniu powtórzeń. */
   factIds?: string[];
-  /** Pozostałe wypowiedzi tej samej rozbieżności — po scaleniu. */
+  /** Pozostałe wypowiedzi tej rozbieżności. */
   more?: Array<{ suspectId: SuspectId; text: string }>;
 }
 
-/** Strukturalny ślad rozumowania prokuratora w werdykcie.
- *  accusedId === null oznacza, że materiał dowodowy nie wskazał jednoznacznie sprawcy —
- *  to poprawny, uczciwy wynik, nie błąd (prokurator nie zna odpowiedzi z góry). */
+/** Rozumowanie prokuratora w werdykcie. `accusedId === null` oznacza, że materiał nie wskazał sprawcy. */
 export interface VerdictReasoning {
-  /** Podstawa wskazania — zdania z ustaleń silnika, każde osobno (do listy w raporcie). */
+  /** Podstawa wskazania — zdania z ustaleń silnika. */
   justificationBasis?: string[];
-  /** Ocena prokuratora — proza modelu, tylko gdy w całości ma pokrycie w materiale. */
+  /** Ocena prokuratora — tekst modelu, tylko gdy w całości ma pokrycie w materiale. */
   justificationAssessment?: string;
   charge: string;
-  /** Dlaczego ten przepis — odwołanie do okoliczności z przesłuchania (zamiar/plan albo nagłe
-   *  wzburzenie). Bez tego model kopiuje z szablonu najcięższą kwalifikację. */
+  /** Dlaczego ten przepis — okoliczności z przesłuchania (zamiar, plan albo nagłe wzburzenie). */
   chargeRationale?: string;
-  /** Przyznania się do czynu, z dosłownym cytatem. Najmocniejszy materiał w sprawie — osobne pole,
-   *  żeby nie zginął jako zwykła „encja z zeznań" między innymi wątkami. */
-  admissions?: Array<{ suspectId: SuspectId; statement: string; scope?: AdmissionScope }>;
+  /** Przyznania do czynu z dosłownym cytatem. */
+  admissions?: Array<{ suspectId: SuspectId; statement: string; scope?: AdmissionScope; label?: string }>;
+  /** Fakty z przyznania potwierdzone niezależnym dowodem. */
+  corroborations?: Array<{ suspectId: SuspectId; evidenceId: string; said: string; basis: string }>;
   accusedId: SuspectId | null;
   accusedName: string;
-  /** Czytelne uzasadnienie prozą (3-6 zdań) przywołujące konkretne dowody i sprzeczności.
-   *  Same etykiety i listy nie tłumaczą, DLACZEGO prokurator doszedł do takiego wniosku. */
+  /** Uzasadnienie w kilku zdaniach, z konkretnymi dowodami i sprzecznościami. */
   justification: string;
-  /** Motyw ustalony z materiału; `null` gdy przesłuchanie go nie ujawniło.
-   *  NIGDY dopisywany po to, żeby uzasadnić oskarżenie. */
+  /** Motyw ustalony z materiału; `null`, gdy przesłuchanie go nie ujawniło. */
   motive: string | null;
-  /** Skąd motyw: `own_words` — wskazana osoba sama podała powód (cytat w protokole); `inferred` —
-   *  wniosek z materiału. Raport nie może nazywać „ustalonym" motywu, którego nikt nie wypowiedział. */
+  /** Skąd motyw: `own_words` — osoba sama podała powód, `inferred` — wniosek z materiału. */
   motiveSource?: 'own_words' | 'inferred';
   establishedFacts: Array<{
     fact: string;
     sourceEvidenceIds: string[];
   }>;
   detectedLies: Array<{
-    /** Czyje kłamstwo — atrybucja od modelu; gdy jej brak, wyprowadzana z `evidenceId`. */
+    /** Czyje kłamstwo; gdy brak, ustalane z `evidenceId`. */
     suspectId?: SuspectId;
     statement: string;
     evidenceContradicting: string;
-    /** Id dowodu obalającego; pusty, gdy osoba sama odwołała twierdzenie pod naciskiem. */
+    /** Dowód obalający; pusty, gdy osoba sama odwołała twierdzenie. */
     evidenceId: string;
-    /** Skąd ustalenie: `engine` — reguła silnika wyprowadziła je z protokołu (odwołana wersja,
-     *  zaprzeczenie okazanemu dowodowi, sprzeczność godzin); `model` — wskazała analiza, a silnik
-     *  sprawdził, że twierdzenie padło i że dowód się do niego odnosi. Raport pokazuje to wprost,
-     *  bo to różnica między ustaleniem a oceną. */
+    /** Skąd ustalenie: `engine` — reguła silnika, `model` — wskazanie analizy sprawdzone przez silnik. */
     source?: 'engine' | 'model';
-    /** `charge` — kłamstwo o czynie, alibi lub obecności; `side` — o sprawach ubocznych. */
+    /** `charge` — kłamstwo o czynie, alibi albo obecności; `side` — o sprawach ubocznych. */
     relevance?: 'charge' | 'side';
   }>;
   crossWitnessSupport: Array<{
     fact: string;
     confirmedBy: SuspectId[];
-    /** Czyją wersję potwierdzono. Bez tego pola potwierdzenie liczyłoby się osobie POTWIERDZAJĄCEJ. */
+    /** Czyją wersję potwierdzono. */
     about?: SuspectId;
   }>;
-  /** Ocena KAŻDEJ przesłuchiwanej osoby osobno. Bez tego karty podejrzanych w raporcie byłyby
-   *  funkcją jednego globalnego `accusedId` — przy wyniku nierozstrzygniętym wszystkie pokazywałyby
-   *  identyczny tekst, niezależnie od tego, co ustalono o danej osobie. */
+  /** Ocena każdej przesłuchiwanej osoby osobno. */
   perSuspect: Array<{
     suspectId: SuspectId;
     standing: 'accused' | 'cleared' | 'unresolved';
@@ -202,23 +184,18 @@ export interface VerdictReasoning {
   }>;
   logicalChain: string[];
   legalBasis: string[];
-  /** Wykryta wątpliwość co do kwalifikacji czynu (np. okoliczności wskazujące na nagłe
-   *  wzburzenie). Silnik NIE wybiera przepisu za prokuratora, ale wątpliwość nie może być
-   *  samym dopiskiem w prozie — oznacza werdykt jako wymagający przeglądu kwalifikacji. */
+  /**
+   * Wątpliwość co do kwalifikacji (np. nagłe wzburzenie). Silnik nie wybiera przepisu, ale oznacza werdykt do
+   * przeglądu.
+   */
   chargeReview?: string;
-  /** Skąd wzięło się wskazanie: z analizy modelu, z twardej reguły przyznania się (model nikogo
-   *  nie wskazał, a do czynu przyznała się dokładnie jedna osoba) albo z awarii technicznej. */
+  /** Skąd wskazanie: analiza modelu, reguła przyznania (jedyna osoba przyznała się do czynu) albo awaria. */
   decisionSource?: 'model' | 'admission_rule' | 'technical';
-  /** Czy pełna analiza modelu w ogóle powstała. `decisionSource` mówi, SKĄD wzięło się
-   *  wskazanie; to pole mówi, czy było co oceniać. Awaria pipeline'u (błąd, przekroczony czas)
-   *  i uczciwy wynik „materiał niejednoznaczny" to dwa różne stany i UI musi je rozróżniać —
-   *  inaczej użytkownik zgaduje, czytając osobny baner. Ustawiane dla KAŻDEJ sprawy. */
+  /** Czy analiza modelu powstała. Awaria i wynik „materiał niejednoznaczny” to dwa różne stany. */
   analysisFailed?: boolean;
-  /** Rodzaj awarii: przekroczony czas, zły format odpowiedzi albo inny błąd usługi.
-   *  Raport nazywa przyczynę, zamiast pisać ogólnikowo „przyczyny techniczne". */
+  /** Rodzaj awarii: przekroczony czas, zły format odpowiedzi albo inny błąd. */
   analysisFailure?: 'timeout' | 'format' | 'error';
-  /** Czy fakty z akt były dostępne. `unavailable` — relacji dowód–zeznanie nie ustalono, więc
-   *  raport nie zawiera kłamstw opartych na dowodach i mówi to wprost. */
+  /** Czy fakty z akt były dostępne. Przy `unavailable` raport nie zawiera kłamstw opartych na dowodach. */
   relationAnalysis?: 'ok' | 'unavailable';
 }
 
@@ -228,35 +205,28 @@ export interface TestimonyNode {
   type: 'event' | 'person' | 'location' | 'evidence';
   suspects: string[];
   status: 'confirmed' | 'contradiction' | 'unverified';
-  /** Godzina zdarzenia (gdy węzeł powstał z encji czasowej) — używana do znajdowania
-   *  najbliższego czasowo węzła przy dowiązywaniu nowych faktów. */
+  /** Godzina zdarzenia (węzeł z encji czasowej). */
   time?: string;
-  /** Czy fakt obciąża osobę, której dotyczy, czy ją oczyszcza. Osobne pole od `status`,
-   *  bo to dwie różne osie: alibi potwierdzone przez świadka jest `confirmed` ORAZ
-   *  `exculpatory`. Domyślnie `neutral` — niepewność ma kosztować zero. */
+  /** Czy fakt obciąża osobę, czy ją oczyszcza. Domyślnie `neutral`. */
   polarity?: NodePolarity;
-  /** Przyznanie się mówiącego do czynu — osobna rola i kształt w grafie. */
+  /** Przyznanie mówiącego do czynu — osobna rola w grafie. */
   admission?: boolean;
   /** Dosłowny cytat (przy przyznaniu). */
   quote?: string;
-  /** Kto wszedł w sprzeczność z tym faktem albo go potwierdził. Licznik sprzeczności osoby liczy
-   *  po tym polu, a nie po `suspects` — dowód dotyczący dwóch osób, któremu przeczy jedna,
-   *  nie może obciążać obu. */
+  /** Kto wszedł w sprzeczność z faktem albo go potwierdził. Licznik sprzeczności osoby liczy po tym polu. */
   outcomeBy?: string[];
-  /** Kto to zeznał. Węzeł o jednej osobie wypowiedziany przez inną stoi na karcie tej pierwszej —
-   *  bez podpisu wyglądałby jak jej własne słowa. */
+  /** Kto to zeznał. */
   saidBy?: string[];
-  /** Zakres przyznania (przy węźle przyznania): czyn albo jego element. */
+  /** Zakres przyznania (przy węźle przyznania). */
   admissionScope?: AdmissionScope;
-  /** Osoby, których WŁASNĄ wcześniejszą wersję ten fakt obalił — także w sprawie ubocznej
-   *  (romans, kontakt z ofiarą). Oś wiarygodności, niezależna od tego, czy fakt obciąża w sprawie
-   *  zabójstwa: SMS-y obalające zaprzeczenie romansu nie obciążają, ale łapią na kłamstwie. */
+  /** Osoby, których wcześniejszą wersję ten fakt obalił — także w sprawie ubocznej. */
   refutesClaimOf?: string[];
-  /** Waga węzła dla zarzutu: `high` — przyznanie, kłamstwo o czyn, potwierdzone alibi (i dowody,
-   *  które je ustalają); `normal` — inne ustalenie; `low` — fakt bez żadnego ustalenia. */
+  /**
+   * Waga węzła: `high` — przyznanie, kłamstwo o czyn, potwierdzone alibi; `normal` — inne ustalenie; `low` —
+   * fakt bez ustalenia.
+   */
   weight?: 'high' | 'normal' | 'low';
-  /** Fakty, z których węzeł powstał — po nich graf koreluje się z osią czasu (te same fakty),
-   *  a nie po podobieństwie etykiet. */
+  /** Fakty, z których powstał węzeł (do powiązania z osią czasu). */
   factIds?: string[];
 }
 
@@ -278,13 +248,10 @@ export interface CharacterBrief {
   role: string;
   color: string;
   gender: 'M' | 'F';
-  /** Płeć wybrana przez autora w edytorze. Migracja poprawia płeć sprzeczną z imieniem
-   *  i nazwiskiem TYLKO wtedy, gdy nikt jej świadomie nie potwierdził. */
+  /** Płeć wybrana przez autora. Migracja poprawia ją tylko wtedy, gdy nikt jej nie potwierdził. */
   genderConfirmed?: boolean;
   publicProfile: string;
-  /** Scenariusz testowy AI (opcjonalny) — czyta go WYŁĄCZNIE Suspect.ts przy symulacji
-   *  odpowiedzi w trybie automatycznym. Prokurator i werdykt tego NIGDY nie czytają —
-   *  w prawdziwej sprawie te pola po prostu nie istnieją, bo nikt nie zna odpowiedzi z góry. */
+  /** Scenariusz testowy (opcjonalny) — czyta go tylko Suspect.ts w trybie Auto. Prokurator i werdykt go nie widzą. */
   scenarioTruthful?: boolean;
   scenarioNotes?: string;
 }
@@ -294,13 +261,11 @@ export type InterrogationPhase =
   | 'swobodna_wypowiedz'
   | 'pytania_szczegolowe'
   | 'konfrontacja'
-  /** Domykanie otwartych wątków przed werdyktem — nieskonfrontowane dowody i niepodniesione
-   *  sprzeczności. Bez tej fazy osoba, której nie dotyczy żaden dowód, dostałaby tylko 3 pytania,
-   *  choćby jej wersja była pełna dziur. */
+  /** Domykanie otwartych wątków przed werdyktem: nieskonfrontowane dowody i niepodjęte sprzeczności. */
   | 'doprecyzowanie'
   | 'werdykt';
 
-/** Przedział czasowy zaznaczany na osi czasu (np. "byłem w barze od 19:30 do 23:30"). */
+/** Przedział czasu na osi (np. „byłem w barze od 19:30 do 23:30”). */
 export interface TimelineRange {
   id: string;
   startTime: string;
@@ -309,21 +274,17 @@ export interface TimelineRange {
   color: 'amber' | 'cyan' | 'rose' | 'slate' | 'violet' | 'emerald';
   description?: string;
   suspectId?: SuspectId;
-  /** Kto zeznał ten przedział. Ten sam fakt od kilku osób to JEDEN pasek z listą świadków. */
+  /** Kto zeznał ten przedział. Ten sam fakt od kilku osób to jeden pasek. */
   witnesses?: SuspectId[];
-  /** Wersja godzin każdego świadka — zostaje, bo różnica godzin to materiał sprzeczności. */
+  /** Godziny podane przez każdego świadka. */
   variants?: Array<{ suspectId: SuspectId; startTime: string; endTime: string }>;
-  /** Inne opisy tego samego czasu przez tę samą osobę („Kolacja w restauracji" i „Pobyt
-   *  w Trattoria Nova"). Jedna osoba nie jest w dwóch miejscach naraz — to jeden pasek. */
+  /** Inne opisy tego samego czasu przez tę samą osobę — to jeden pasek. */
   aliases?: string[];
-  /** Ta sama osoba podała różne godziny tego samego pobytu (> TIME_DISCREPANCY_MIN) — materiał
-   *  sprzeczności w jej własnych zeznaniach, pokazywany jako ⚠. */
+  /** Ta sama osoba podała różne godziny tego samego pobytu (> TIME_DISCREPANCY_MIN). */
   selfTimesDiffer?: boolean;
-  /** Fakty, z których pasmo powstało — po nich (a nie po etykiecie) raport rozpoznaje, czy wpis
-   *  został obalony albo jest sporny. */
+  /** Fakty, z których powstało pasmo. */
   factIds?: string[];
-  /** Początek / koniec pobytu nie padł w zeznaniu — pasmo sięga granicy osi i jest rysowane jako
-   *  otwarte, a nie z godziną, której nikt nie podał. */
+  /** Początek albo koniec pobytu nie padł — pasmo sięga granicy osi i jest rysowane jako otwarte. */
   openStart?: boolean;
   openEnd?: boolean;
 }
@@ -336,14 +297,14 @@ export interface LLMResponse {
     type: 'event' | 'person' | 'location' | 'evidence';
     time?: string;
     suspectIds: string[];
-    /** Kogo wydarzenie DOTYCZY merytorycznie (podmiot). Używane do kolorowania osi czasu. */
+    /** Kogo wydarzenie dotyczy (do kolorów osi). */
     subjectSuspectIds?: string[];
     isContradiction: boolean;
     relatedNodeId?: string;
-    /** Wydźwięk faktu dla podmiotu — obciąża, oczyszcza, czy obojętny. */
+    /** Wydźwięk faktu dla podmiotu. */
     polarity?: NodePolarity;
   }>;
-  /** Przyznania się z odpowiedzi, na którą reaguje ta tura (cytaty sprawdzone w odpowiedzi). */
+  /** Przyznania z odpowiedzi, na którą reaguje ta tura. */
   admissions?: AdmissionFinding[];
   motives?: Array<{ quote: string; kind?: MotiveKind }>;
   circumstances?: ActCircumstance[];
@@ -355,9 +316,9 @@ export interface LLMResponse {
   evasiveAnswer?: boolean;
   /** Fakty z odpowiedzi, na którą reaguje ta tura. */
   claims?: Fact[];
-  /** Z odpowiedzi z konkretami nie wyodrębniono żadnego faktu. */
+  /** Z odpowiedzi z konkretami nie wyodrębniono faktu. */
   factsMissing?: boolean;
-  /** Ustalenia silnika, które odsłoniła ta odpowiedź (kłamstwa, rozbieżności, przyznania). */
+  /** Ustalenia silnika z tej odpowiedzi. */
   turnFindings?: Findings;
   verdict: string | null;
   currentPhase: InterrogationPhase;
@@ -375,14 +336,14 @@ export interface FactSpec {
   questionFragment: string;
 }
 
-/** Fizyczna lokalizacja z współrzędnymi geograficznymi. */
+/** Miejsce ze współrzędnymi. */
 export interface GeoLocation {
   lat: number;
   lng: number;
   address: string;
 }
 
-/** Konfiguracja osi czasu per sprawa. */
+/** Ustawienia osi czasu sprawy. */
 export interface TimelineConfig {
   startHour: number;
   endHour: number;
@@ -390,20 +351,17 @@ export interface TimelineConfig {
   crimeWindow?: { start: string; end: string };
 }
 
-/** Konfiguracja mapy per sprawa. */
+/** Ustawienia mapy sprawy. */
 export interface MapConfig {
   center: { lat: number; lng: number };
   zoom: number;
 }
 
 export interface CaseData {
-  /** Stabilna tożsamość wewnętrzna — klucz zapisu w localStorage i klucz listy w Reakcie.
-   *  Rozdzielona od `caseCode`, bo kod jest etykietą, którą użytkownik może zmieniać i którą
-   *  łatwo powielić; kluczowanie zapisu kodem powodowało ciche nadpisywanie jednej sprawy
-   *  przez drugą. Nadawana raz, przy zakładaniu sprawy, i nigdy nie zmieniana. */
+  /** Stały identyfikator — klucz zapisu i listy w Reakcie. Nadawany przy zakładaniu sprawy i nigdy nie zmieniany. */
   id: string;
   caseTitle: string;
-  /** Widoczna sygnatura sprawy — dowolnie edytowalna przez autora, nie służy jako klucz. */
+  /** Widoczna sygnatura sprawy — edytowalna, nie służy jako klucz. */
   caseCode: string;
   synopsis: string;
   crimeDate: string;
@@ -420,13 +378,11 @@ export interface CaseData {
     description: string;
     time?: string;
     suspectIds: string[];
-    /** Rola dowodu. Brak pola === 'exhibit'. Tylko `scene` jest wyłączony z konfrontacji
-     *  i tylko on rysuje czerwoną pinezkę miejsca zbrodni — deklaratywnie, bez zgadywania. */
+    /** Rola dowodu; brak pola === 'exhibit'. Tylko `scene` jest wyłączony z konfrontacji i ma czerwoną pinezkę. */
     kind?: EvidenceKind;
-    /** Adres wpisany przez autora. MOŻE istnieć bez współrzędnych — wtedy miejsce jest znane
-     *  z nazwy, ale nie da się go postawić na mapie. Nigdy nie fabrykujemy tu współrzędnych. */
+    /** Adres wpisany przez autora — może być bez współrzędnych. */
     address?: string;
-    /** Fizyczna lokalizacja dowodu — obecna WYŁĄCZNIE po udanym geokodowaniu. */
+    /** Współrzędne dowodu — tylko po udanym geokodowaniu. */
     location?: GeoLocation;
     confrontation?: {
       targetSuspectId: SuspectId;
@@ -439,17 +395,14 @@ export interface CaseData {
   szczegolowePerSuspect: Partial<Record<SuspectId, { text: string; expectedFacts: FactSpec[]; deepeningTemplates?: string[]; availableTopics?: string[] }>>;
   confrontationSequence: string[];
   verificationQuestions: Array<{ targetSuspectId: SuspectId; text: string; expectedFacts: FactSpec[]; deepeningTemplates?: string[]; availableTopics?: string[] }>;
-  /** Pole historyczne, NIE czytane w czasie działania. Sprawy wbudowane mają tu werdykt
-   *  napisany z góry, z nazwiskiem sprawcy — gdyby silnik go używał, raport ogłaszałby skryptowego
-   *  sprawcę niezależnie od tego, do czego doszedł prokurator z materiału. Werdykt powstaje
-   *  wyłącznie z analizy przesłuchania (VerdictReasoner). */
+  /** Pole historyczne, nieużywane. Werdykt powstaje tylko z analizy przesłuchania (VerdictReasoner). */
   verdictTemplate: string;
-  /** Konfiguracja osi czasu — startHour/endHour per sprawa. */
+  /** Ustawienia osi czasu (startHour/endHour). */
   timelineConfig: TimelineConfig;
-  /** Konfiguracja mapy — środek mapy i domyślny zoom. */
+  /** Ustawienia mapy (środek i zoom). */
   mapConfig?: MapConfig;
-  /** Znane lokalizacje sprawy — Parser dopasowuje nazwy z wypowiedzi do współrzędnych. */
+  /** Znane miejsca sprawy — Parser dopasowuje do nich nazwy z wypowiedzi. */
   knownLocations?: Record<string, GeoLocation>;
-  /** Chronologia sprawy (opcjonalna) — kluczowe daty ze śledztwa dla sekcji "kontekst historyczny". */
+  /** Chronologia sprawy (opcjonalna) do sekcji „kontekst historyczny”. */
   historicalTimeline?: Array<{ date: string; event: string }>;
 }

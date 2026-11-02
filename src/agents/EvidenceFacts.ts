@@ -1,15 +1,8 @@
-/** Fakty z akt sprawy — odczytane raz na sprawę, wynik zapamiętany.
- *
- *  Model czyta opisy dowodów i zapisuje je jako fakty atomowe (kto, co, gdzie, kiedy, twierdzi czy
- *  przeczy — z dosłownym cytatem opisu) oraz rejestr miejsc i przedmiotów sprawy. Od tej chwili
- *  relację „dowód obala / potwierdza zeznanie" liczy kod (`factRelations.ts`) — nie model w jednej
- *  turze i nie dopasowanie słów. Każdy slot sprawdza `factNormalize.ts`.
- *
- *  Najpierw rejestr (jedno krótkie wywołanie), potem fakty — po kilka dowodów na wywołanie, równolegle.
- *  Całe akta w jednym wywołaniu (dziesięć dowodów po kilka faktów) nie mieściły się w limicie odpowiedzi:
- *  urwany JSON dawał rejestr bez ani jednego faktu, taki wynik zapisywał się jako poprawny i przez całą
- *  sprawę żadne kłamstwo nie mogło zostać obalone dowodem. Na stałe zapamiętywany jest tylko PEŁNY odczyt;
- *  niepełny służy bieżącej sesji, a następna spróbuje jeszcze raz. */
+/**
+ * Fakty z akt sprawy, odczytywane raz na sprawę i zapamiętywane. Model zapisuje opisy dowodów jako fakty
+ * atomowe i tworzy rejestr miejsc i przedmiotów; relacje z zeznaniami liczy potem `factRelations.ts`. Najpierw
+ * rejestr, potem fakty — po kilka dowodów na wywołanie, równolegle. Zapamiętujemy tylko pełny odczyt.
+ */
 
 import type { CaseData } from '../types';
 import { callLLMJson, MODEL_REASONING } from './llmClient';
@@ -21,13 +14,13 @@ import { evidenceFactsKey, readEvidenceFacts, writeEvidenceFacts, type EvidenceF
 type Evidence = CaseData['keyEvidence'][number];
 
 export interface EvidenceFactsResult extends EvidenceFactsData {
-  /** `unavailable` — ekstrakcja się nie powiodła; relacji dowód–zeznanie nie da się ustalić. */
+  /** `unavailable` — odczyt się nie udał; relacji dowód–zeznanie nie da się ustalić. */
   status: 'ok' | 'unavailable';
 }
 
 const EXTRACTION_TIMEOUT_MS = 90_000;
 const FACTS_PER_EVIDENCE = 8;
-/** Dowody na jedno wywołanie faktów — odpowiedź mieści się wtedy w limicie z dużym zapasem. */
+/** Dowody na jedno wywołanie (odpowiedź mieści się w limicie z zapasem). */
 const EVIDENCE_PER_CALL = 3;
 const REGISTRY_MAX_TOKENS = 1500;
 const FACTS_MAX_TOKENS = 2200;
@@ -57,8 +50,7 @@ export function normalizeRegistry(raw: any, caseData: CaseData): CaseRegistry {
       ...(homeOf.length > 0 ? { homeOf } : {}),
     });
   }
-  // Miejsce nadrzędne wskazane kluczem, nazwą albo nazwą w innej odmianie („zaplecze" w „hali" przy
-  // miejscu „hala") — inaczej odmiana gubiłaby zawieranie i część terenu stawałaby się osobnym miejscem.
+  // Miejsce nadrzędne wskazane kluczem albo nazwą (także w innej odmianie).
   for (const p of places) {
     const parent = p.within ? parentPlace(p.within, places) : undefined;
     if (parent && parent !== p.key) p.within = parent;
@@ -79,12 +71,12 @@ export function normalizeRegistry(raw: any, caseData: CaseData): CaseRegistry {
     .filter((s): s is string => typeof s === 'string')
     .map((s) => slug(s))
     .filter((k, i, all) => places.some((p) => p.key === k) && all.indexOf(k) === i);
-  // Autor sprawy mógł nie mieć dowodu `scene` — wtedy miejsca zdarzenia nie zgadujemy.
+  // Bez dowodu `scene` nie zgadujemy miejsca zdarzenia.
   const hasScene = (caseData?.keyEvidence ?? []).some((e) => e.kind === 'scene');
   return { places, objects, scenePlaces: hasScene ? scenePlaces : [] };
 }
 
-/** Klucz miejsca nadrzędnego: ten sam klucz albo nazwa — także w innej odmianie, wyraz po wyrazie. */
+/** Klucz miejsca nadrzędnego po kluczu albo nazwie, także w innej odmianie. */
 function parentPlace(raw: string, places: RegistryPlace[]): string | undefined {
   const key = slug(raw);
   const exact = places.find((x) => x.key === key || slug(x.name) === key);
@@ -97,8 +89,7 @@ function parentPlace(raw: string, places: RegistryPlace[]): string | undefined {
   )?.key;
 }
 
-/** Fakty z surowej odpowiedzi modelu — każdy przypisany do istniejącego dowodu i sprawdzony
- *  w jego własnym opisie. */
+/** Fakty z odpowiedzi modelu, każdy przypisany do dowodu i sprawdzony w jego opisie. */
 export function normalizeEvidenceFacts(raw: any, caseData: CaseData): EvidenceFactsData {
   const registry = normalizeRegistry(raw, caseData);
   const byEvidence = new Map<string, any[]>();
@@ -120,7 +111,7 @@ export function normalizeEvidenceFacts(raw: any, caseData: CaseData): EvidenceFa
           source: text,
           timeSource: `${e.time ?? ''} ${text}`,
           placeSource: `${text} ${e.address ?? ''}`,
-          // Osoba sprawy w fakcie z akt — tylko gdy ten dowód ją wymienia.
+          // Osoba sprawy w fakcie z akt — tylko gdy dowód ją wymienia.
           personSource: text,
           caseData,
           registry,
@@ -130,8 +121,7 @@ export function normalizeEvidenceFacts(raw: any, caseData: CaseData): EvidenceFa
       )
     );
   }
-  // Miejsce zdarzenia bywa tylko w faktach dowodu `scene` — gdy model nie wskazał go w rejestrze,
-  // bierzemy miejsca z faktów tego dowodu.
+  // Gdy rejestr nie wskazał miejsca zdarzenia, bierzemy miejsca z faktów dowodu `scene`.
   if (registry.scenePlaces.length === 0) {
     const sceneIds = new Set((caseData?.keyEvidence ?? []).filter((e) => e.kind === 'scene').map((e) => e.id));
     for (const f of facts) {
@@ -140,10 +130,9 @@ export function normalizeEvidenceFacts(raw: any, caseData: CaseData): EvidenceFa
       }
     }
   }
-  // Teren z adresów dowodów: części jednego budynku („zaplecze", „wejście służbowe") to jedno
-  // miejsce, choćby model nie zaznaczył zawierania.
+  // Teren z adresów dowodów: części jednego budynku to jedno miejsce.
   const sited = withPlaceSites(registry, facts, caseData?.keyEvidence ?? []);
-  return { registry: sited, facts: withEvidenceMeetings(facts, sited) };
+  return { registry: sited, facts: withEvidenceMeetings(facts, sited, caseData) };
 }
 
 function peopleOf(caseData: CaseData): string {
@@ -160,7 +149,7 @@ function evidenceLine(e: Evidence): string {
   );
 }
 
-/** Rejestr miejsc i przedmiotów — z CAŁYCH akt, żeby klucze były wspólne dla wszystkich porcji faktów. */
+/** Rejestr z całych akt — klucze wspólne dla wszystkich porcji faktów. */
 function buildRegistryPrompt(caseData: CaseData): { system: string; user: string } {
   const system = `Jesteś analitykiem akt sprawy karnej. Z OPISÓW DOWODÓW spisujesz rejestr miejsc i przedmiotów sprawy.
 Nie oceniasz winy, nie wnioskujesz ponad to, co stoi w opisie.
@@ -186,7 +175,7 @@ REJESTR:
   return { system, user: `DOWODY:\n${(caseData.keyEvidence ?? []).map(evidenceLine).join('\n')}` };
 }
 
-/** Fakty z kilku dowodów — z kluczami rejestru całej sprawy. */
+/** Fakty z kilku dowodów z kluczami rejestru. */
 function buildFactsPrompt(caseData: CaseData, registry: CaseRegistry, batch: Evidence[]): { system: string; user: string } {
   const places =
     registry.places
@@ -271,7 +260,7 @@ function chunks<T>(list: T[], size: number): T[][] {
   return out;
 }
 
-/** Odczyt akt: rejestr, potem fakty porcjami (równolegle). Brak rejestru — fakty z akt niedostępne. */
+/** Odczyt akt: rejestr, potem fakty porcjami. Bez rejestru fakty z akt są niedostępne. */
 async function extractEvidenceFacts(caseData: CaseData): Promise<EvidenceFactsResult> {
   const unavailable: EvidenceFactsResult = { registry: EMPTY_REGISTRY, facts: [], status: 'unavailable' };
   const reg = buildRegistryPrompt(caseData);
@@ -298,8 +287,8 @@ async function extractEvidenceFacts(caseData: CaseData): Promise<EvidenceFactsRe
   );
   const complete = parts.every((part) => part !== null);
   let rawFacts = parts.flatMap((part) => part ?? []);
-  // Kompletność: godzina z opisu dowodu, której nie podaje żaden fakt, to pominięty fakt (wyjście, pobyt). Jedno
-  // dodatkowe wywołanie — tylko dla dowodów z lukami i tylko raz na sprawę (wynik jest zapamiętywany).
+  // Godzina z opisu dowodu, której nie podaje żaden fakt, oznacza pominięty fakt — jedno dodatkowe wywołanie
+  // dla takich dowodów.
   const gaps = uncoveredEvidenceClocks(caseData.keyEvidence ?? [], normalizeEvidenceFacts({ ...registryRaw, facts: rawFacts }, caseData).facts);
   if (complete && gaps.size > 0) {
     const batch = (caseData.keyEvidence ?? []).filter((e) => gaps.has(e.id));
@@ -330,12 +319,7 @@ async function extractEvidenceFacts(caseData: CaseData): Promise<EvidenceFactsRe
 
 const inFlight = new Map<string, Promise<EvidenceFactsResult>>();
 
-/** Fakty z akt dostępne TERAZ — bez czekania na model.
- *
- *  Ekstrakcja faktów z akt to jedno duże wywołanie (cały katalog dowodów), które przy wolnym dostawcy —
- *  z ponowieniem po przekroczeniu czasu — trwa minuty. Przesłuchanie nie może na nie czekać: gdy faktów
- *  jeszcze nie ma, ekstrakcja rusza (albo trwa) w tle, a ta tura liczy się bez nich. Kolejne tury
- *  i werdykt przeliczają ustalenia z pełnym materiałem. */
+/** Fakty z akt dostępne od razu. Jeśli ich jeszcze nie ma, odczyt rusza w tle, a bieżąca tura liczy się bez nich. */
 export function evidenceFactsNow(caseData: CaseData): EvidenceFactsResult {
   if ((caseData?.keyEvidence ?? []).length === 0) return { registry: EMPTY_REGISTRY, facts: [], status: 'ok' };
   const known = readEvidenceFacts(caseData);
@@ -344,8 +328,7 @@ export function evidenceFactsNow(caseData: CaseData): EvidenceFactsResult {
   return { registry: EMPTY_REGISTRY, facts: [], status: 'unavailable' };
 }
 
-/** Fakty dowodów: z pamięci, a gdy ich tam nie ma — odczyt akt modelem. Awaria nie jest
- *  zapamiętywana: kolejne wywołanie (np. przy werdykcie) spróbuje jeszcze raz. */
+/** Fakty dowodów z pamięci albo z modelu. Awaria nie jest zapamiętywana. */
 export function ensureEvidenceFacts(caseData: CaseData): Promise<EvidenceFactsResult> {
   const cached = readEvidenceFacts(caseData);
   if (cached) return Promise.resolve({ ...cached, status: 'ok' });

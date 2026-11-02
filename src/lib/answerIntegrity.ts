@@ -1,10 +1,7 @@
-/** Czy wygenerowana odpowiedź świadka naprawdę jest JEGO odpowiedzią (czysta logika).
- *
- *  W trybie automatycznym pytanie prokuratora potrafi przytoczyć słowa innej osoby, a model
- *  odpowiadający za świadka — kontynuować je w pierwszej osobie, tak że pod zakładką jednej osoby
- *  pojawiają się zdania drugiej („uderzyłem go"). Zła płeć w danych sprawy daje z kolei kobiecie
- *  męskie formy („byłem"), co czyta się jak wypowiedź kogoś innego. Ten moduł wychwytuje oba
- *  przypadki, żeby agent mógł ponowić generację z ostrzeżeniem. */
+/**
+ * Czy odpowiedź wygenerowana w trybie Auto należy do tego świadka: bez kontynuowania cudzych słów z pytania i z
+ * formami zgodnymi z jego płcią.
+ */
 
 import type { Message } from '../types';
 import { sharesVerbatimRun } from './textLabels';
@@ -13,12 +10,11 @@ export type IntegrityIssue =
   | { kind: 'foreign_quote'; speakerId: string }
   | { kind: 'gender'; forms: string[] };
 
-/** Formy czasu przeszłego 1. osoby: „byłem", „widziałam", „zrobiłbym". Polska granica słowa,
- *  bo `\b` nie zna polskich liter. */
+/** Formy czasu przeszłego w 1. osobie („byłem”, „widziałam”). */
 const MASC_FIRST_PERSON = /(?<![a-ząćęłńóśźż])[a-ząćęłńóśźż]{1,}(?:łem|łbym)(?![a-ząćęłńóśźż])/gi;
 const FEM_FIRST_PERSON = /(?<![a-ząćęłńóśźż])[a-ząćęłńóśźż]{1,}(?:łam|łabym)(?![a-ząćęłńóśźż])/gi;
 
-/** Tekst bez fragmentów w cudzysłowie — świadek może przytoczyć cudze słowa i to nie jest błąd płci. */
+/** Tekst bez fragmentów w cudzysłowie. */
 function withoutQuotes(text: string): string {
   return text.replace(/„[^”"]*[”"]|"[^"]*"|«[^»]*»/g, ' ');
 }
@@ -30,7 +26,7 @@ export function genderMismatchForms(answer: string, gender: 'M' | 'F'): string[]
   return Array.from(text.matchAll(re), (m) => m[0]);
 }
 
-/** Pierwszy problem z odpowiedzią albo `null`, gdy odpowiedź jest w porządku. */
+/** Pierwszy problem z odpowiedzią albo `null`. */
 export function answerIntegrityIssue(
   answer: string,
   speaker: { id: string; gender: 'M' | 'F' },

@@ -6,8 +6,7 @@ function brief(id: CharacterBrief['id'], fullName: string): CharacterBrief {
   return { id, fullName, role: 'świadek', color: 'slate', gender: 'M', publicProfile: '' };
 }
 
-/** Sprawa trzyosobowa — S4 celowo NIE istnieje, żeby dało się zamknąć regułę
- *  "zwracamy tylko id realnie obecne na liście". */
+/** Sprawa trzyosobowa — S4 nie istnieje. */
 const SUSPECTS: CharacterBrief[] = [
   brief('S1', 'Jan Kowalski'),
   brief('S2', 'Anna Nowak'),
@@ -150,4 +149,3 @@ describe('resolveSuspectRef — jawny brak wskazania', () => {
     expect(resolveSuspectRef({ id: null }, SUSPECTS).reason).toBe('explicit_null');
   });
 });
-

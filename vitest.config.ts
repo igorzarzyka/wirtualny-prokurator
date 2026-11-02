@@ -1,8 +1,7 @@
 import path from 'path';
 import { defineConfig } from 'vitest/config';
 
-// Konfiguracja osobna od vite.config.ts — testy logiki czystej nie potrzebują pluginów Reacta
-// ani proxy /api do serwera, a żaden test nie może przypadkiem zawołać prawdziwego modelu.
+// Osobna konfiguracja testów: bez pluginów Reacta i bez proxy /api, żeby żaden test nie wołał modelu.
 export default defineConfig({
   resolve: {
     alias: {

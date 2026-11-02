@@ -1,4 +1,4 @@
-/** Cytat w dokumencie formalnym brzmi tak, jak brzmiało zdanie — bez reżyserii i markdownu. */
+/** Cytat bez didaskaliów i markdownu. */
 
 import { describe, expect, it } from 'vitest';
 import { cleanQuote } from './quoteClean';
@@ -11,8 +11,7 @@ describe('cleanQuote', () => {
   });
 
   it('usuwa didaskalia zapisane kursywą, ale nie wyróżnione słowo zdania', () => {
-    // Granica jest świadoma: usunięcie pojedynczego słowa zmieniłoby treść cytatu, a to błąd
-    // cięższy niż zostawiona w nim reżyseria.
+    // Pojedynczego słowa w gwiazdkach nie usuwamy.
     expect(cleanQuote('*milczy przez chwilę* Dobrze, powiem prawdę.')).toBe('Dobrze, powiem prawdę.');
     expect(cleanQuote('To **nie** ja.')).toBe('To nie ja.');
     expect(cleanQuote('(wzdycha) Dobrze.')).toBe('Dobrze.');

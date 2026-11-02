@@ -14,8 +14,7 @@ Jeśli pytanie przytacza cudze zeznanie — odnieś się do niego w trzeciej oso
 Jesteś ${suspect.gender === 'F' ? 'kobietą' : 'mężczyzną'}. Mów o sobie wyłącznie w formach: ${forms}.`;
 }
 
-/** Czy tekst nadal wygląda na uszkodzony po sanitacji w llmClient (np. resztki
- *  tokenów szablonu, zbyt krótki, brak sensownych polskich/łacińskich słów). */
+/** Czy tekst nadal wygląda na uszkodzony (resztki szablonu, za krótki, brak sensownych słów). */
 function looksBroken(s: string): boolean {
   return s.length < 3 || /[\\%|]{2,}/.test(s) || !/[a-ząćęłńóśźż]{3,}/i.test(s);
 }
@@ -35,10 +34,8 @@ function lastProsecutorQuestions(messages: Message[], suspectId: string): string
 }
 
 /**
- * Agent generujący odpowiedź podejrzanego — WYŁĄCZNIE w trybie automatycznej symulacji
- * do szybkich testów. Czyta opcjonalny "scenariusz testowy AI" (scenarioTruthful/scenarioNotes),
- * który prokurator i werdykt NIGDY nie widzą — w prawdziwej sprawie te pola nie istnieją,
- * bo nikt nie zna odpowiedzi z góry (człowiek odpowiada ręcznie w trybie manualnym).
+ * Odpowiedzi podejrzanego w trybie Auto (do testów). Czyta opcjonalny scenariusz testowy
+ * (scenarioTruthful/scenarioNotes), którego prokurator i werdykt nie widzą.
  */
 export async function generateSuspectAnswer(
   suspect: CharacterBrief,
@@ -110,8 +107,7 @@ Prokurator zadał Ci teraz następujące pytanie:
   const ask = (prompt: string) => callLLM(prompt, 'Odpowiedz na pytanie prokuratora.', 0.7, 300, MODEL_PROSECUTOR);
 
   let raw = clean(await ask(system));
-  // Jedno ponowienie obejmuje oba rodzaje awarii: uszkodzony tekst i odpowiedź, która nie jest
-  // głosem TEGO świadka (cudze zdanie przepisane z pytania, forma niezgodna z płcią).
+  // Jedno ponowienie przy uszkodzonym tekście albo odpowiedzi, która nie jest głosem tego świadka.
   const issue = looksBroken(raw) ? null : answerIntegrityIssue(raw, suspect, messages);
   if (looksBroken(raw) || issue) {
     console.warn('[Suspect] odpowiedź odrzucona, retry:', issue?.kind ?? 'uszkodzona', JSON.stringify(raw).slice(0, 80));
@@ -123,7 +119,7 @@ Prokurator zadał Ci teraz następujące pytanie:
       ? 'Przepraszam, nie zrozumiałam pytania — czy może je Pan powtórzyć?'
       : 'Przepraszam, nie zrozumiałem pytania — czy może je Pan powtórzyć?';
   }
-  // Cudzego cytatu nie wolno wpuścić do protokołu tej osoby nawet po ponowieniu.
+  // Cudzego cytatu nie wpuszczamy do protokołu także po ponowieniu.
   const stillForeign = answerIntegrityIssue(raw, suspect, messages);
   if (stillForeign?.kind === 'foreign_quote') {
     console.warn('[Suspect] ponowiona odpowiedź nadal powtarza cudze słowa — bezpieczny fallback');

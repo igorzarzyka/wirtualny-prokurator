@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { migrateCase } from './caseMigrations';
 
-/** Minimalny, ale przechodzący test kształtu zapis sprawy — testy dokładają tylko to pole,
- *  którego reguła dotyczy. */
+/** Minimalny poprawny zapis sprawy; testy dodają tylko badane pole. */
 function saved(partial: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     caseTitle: 'Sprawa testowa',

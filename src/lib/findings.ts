@@ -1,51 +1,45 @@
-/** Ustalenia sprawy — JEDEN producent dla całego silnika.
- *
- *  Kłamstwa w raporcie, kolory dowodów w grafie, licznik sprzeczności na karcie osoby i rozbieżności
- *  między świadkami czytają z tej samej listy, wyprowadzonej deterministycznie z faktów (`facts.ts`)
- *  regułami relacji (`factRelations.ts`). Gdyby każde z tych miejsc liczyło po swojemu, graf mógłby
- *  pokazać dowód na zielono, a raport ten sam dowód jako obalający.
- *
- *  Ta sama lista faktów w dowolnej kolejności daje identyczny wynik. */
+/**
+ * Ustalenia sprawy liczone z faktów zeznań i dowodów: kłamstwa, rozbieżności, potwierdzenia i przyznania. Z tej
+ * jednej listy korzystają raport, graf, oś czasu i karty osób.
+ */
 
 import type { CaseData, CrossWitnessContradiction, SuspectId, VerdictReasoning } from '../types';
 import { cleanQuote } from './quoteClean';
 import { inQuotes } from './quoteParts';
 import { ANYONE, LOCATION_PREDICATES, isHomePlace, normKey, onAxis, placeRelation, sameObject, sameWordForm, spanOf, type CaseRegistry, type Fact, type Span, strictlyWithin } from './facts';
-import { SAME_MOMENT_MIN, alignedTo, chargeRelevance, relate, touchesCrimeObject, type RelationContext } from './factRelations';
+import { SAME_MOMENT_MIN, alignedTo, chargeRelevance, relate, touchesCrimeObject, withOwnTime, type RelationContext } from './factRelations';
 import { clockMentioned } from './polishClock';
 import { sharedTokenCount } from './textLabels';
-import { ACTION_KIND, factLabel } from './factLabel';
+import { ACTION_KIND, factLabel, spokenObjectName } from './factLabel';
 import { minutesToTime } from './timelineMerge';
 
 export interface EngineLie {
-  /** Kto wypowiedział obalone twierdzenie. */
+  /** Osoba, której twierdzenie obalono. */
   suspectId: SuspectId;
   claimId: string;
-  /** Odpowiedź, w której padło obalone twierdzenie. */
+  /** Odpowiedź z obalonym twierdzeniem. */
   messageId: string;
-  /** Odpowiedź, w której padła wersja przecząca (tylko przy sprzeczności z samym sobą). */
+  /** Odpowiedź z wersją, która mu przeczy (przy sprzeczności z samym sobą). */
   basisMessageId?: string;
-  /** Cytat obalonego FAKTU — tylko ta część wypowiedzi, której dotyczy sprzeczność. */
+  /** Cytat obalonego faktu. */
   statement: string;
-  /** Dowód obalający; pusty przy sprzeczności z własną późniejszą wersją. */
+  /** Dowód, który przeczy; pusty przy sprzeczności z własną wersją. */
   evidenceId: string;
-  /** Cytat faktu, który przeczy (z opisu dowodu albo z późniejszej odpowiedzi). */
+  /** Cytat faktu, który przeczy. */
   basis: string;
   basisFactId: string;
   relevance: 'charge' | 'side';
-  /** `evidence` — twierdzenie obalone dowodem (kłamstwo); `internal` — osoba najpierw przeczyła,
-   *  potem twierdziła to samo (odwołana wersja — kłamstwo); `inconsistency` — dwie TWIERDZĄCE
-   *  wersje tej samej osoby, które się wykluczają (sprzeczność do wyjaśnienia; nie wiadomo, która
-   *  jest nieprawdziwa, więc to nie jest kłamstwo). */
+  /**
+   * `evidence` — obalone dowodem, `internal` — osoba najpierw zaprzeczyła, potem przyznała, `inconsistency` —
+   * dwie wykluczające się wersje bez wskazania, która jest fałszywa.
+   */
   kind: 'evidence' | 'internal' | 'inconsistency';
-  /** Wszystkie fakty składające się na tę sprzeczność po scaleniu powtórzeń (zeznania i akt). */
+  /** Wszystkie fakty tej sprzeczności po scaleniu powtórzeń. */
   factIds?: string[];
-  /** Odpowiedzi, w których padły fakty tej sprzeczności. */
   messageIds?: string[];
-  /** Inne wypowiedzi (albo fragmenty akt), które przeczą TEJ SAMEJ wersji — po scaleniu. */
+  /** Inne wypowiedzi albo fragmenty akt przeczące tej samej wersji. */
   more?: string[];
-  /** Godzina faktu, gdy cytat jej nie zawiera („Wyszłam bramą" → 22:10). Bez niej dwie wypowiedzi
-   *  o różnych porach wyglądałyby jak dwie wersje jednej chwili. Pokazywana obok cytatu, nie w nim. */
+  /** Godzina faktu, gdy cytat jej nie zawiera — pokazywana obok cytatu. */
   statementClock?: string;
   basisClock?: string;
 }
@@ -55,13 +49,11 @@ export interface Confirmation {
   evidenceId: string;
   claimId: string;
   evidenceFactId: string;
-  /** Alibi: dowód potwierdza pobyt osoby GDZIE INDZIEJ niż miejsce zdarzenia, w oknie zgonu.
-   *  Potwierdzenie pobytu na miejscu zdarzenia albo poza oknem zgonu alibi nie jest. */
+  /** Alibi: dowód potwierdza pobyt poza miejscem zdarzenia w oknie zgonu. */
   alibi: boolean;
 }
 
 export interface WitnessSupport {
-  /** Osoba, której wersję potwierdzono. */
   suspectId: SuspectId;
   confirmedBy: SuspectId;
   claimId: string;
@@ -76,14 +68,13 @@ export interface EngineAdmission {
   label: string;
   factId: string;
   messageId: string;
-  /** Wszystkie fakty składające się na to przyznanie po scaleniu (ta sama czynność opisana kilka razy). */
+  /** Fakty składające się na przyznanie po scaleniu. */
   memberIds?: string[];
-  /** Inne opisy TEGO SAMEGO przyznania (ten sam czyn opowiedziany jeszcze raz) — po scaleniu. */
+  /** Inne opisy tego samego przyznania. */
   more?: string[];
 }
 
-/** Fakt z przyznania, który potwierdza niezależny dowód — godzina, miejsce, czynność albo kontakt opisane
- *  w przyznaniu zgadzają się z aktami. Przyznanie potwierdzone dowodami to najmocniejszy materiał sprawy. */
+/** Fakt z przyznania potwierdzony niezależnym dowodem. */
 export interface Corroboration {
   suspectId: SuspectId;
   evidenceId: string;
@@ -97,19 +88,16 @@ export interface Findings {
   confirmations: Confirmation[];
   witnessSupport: WitnessSupport[];
   admissions: EngineAdmission[];
-  /** Fakty z wersji, którą osoba odwołała albo którą obalił dowód — cała ta relacja z jednej
-   *  odpowiedzi (np. „rozmowa z Henrykiem o 20:00" w odwołanym pobycie 20:00–20:45). */
+  /** Fakty z odwołanej albo obalonej wersji pobytu. */
   retracted?: string[];
-  /** Fakty wersji, którą osoba porzuciła, przyznając się do czynu: jej wcześniejsze twierdzenia o INNYCH osobach
-   *  (napastnik, którego „widziała", cudzy atak), których nic w materiale nie potwierdza. */
+  /** Wcześniejsze, niepotwierdzone twierdzenia o innych osobach, które osoba porzuciła, przyznając się do czynu. */
   withdrawn?: string[];
-  /** Fakty z przyznania potwierdzone niezależnym dowodem. */
   corroborations?: Corroboration[];
 }
 
 export const EMPTY_FINDINGS: Findings = { lies: [], crossWitness: [], confirmations: [], witnessSupport: [], admissions: [] };
 
-/** Rozbieżność wyprowadzona z faktów ma w id obie składowe: `xfact:<id A>|<id B>`. */
+/** Id rozbieżności wyprowadzonej z faktów: `xfact:<id A>|<id B>`. */
 const CROSS_PREFIX = 'xfact:';
 
 export function crossWitnessFactIds(c: CrossWitnessContradiction): string[] {
@@ -117,9 +105,7 @@ export function crossWitnessFactIds(c: CrossWitnessContradiction): string[] {
   return c.id.startsWith(CROSS_PREFIX) ? c.id.slice(CROSS_PREFIX.length).split('|') : [];
 }
 
-/** Jedna rozbieżność między dwiema osobami = jedna pozycja, choćby padła w kilku cytatach.
- *  Pary tych samych dwóch osób, połączone wspólnymi wypowiedziami, scalamy w jedną; parafrazy tej
- *  samej wypowiedzi (fakty, które się wzajemnie potwierdzają) nie są wypisywane osobno. */
+/** Scala rozbieżności tych samych dwóch osób dotyczące jednej sprawy w jedną pozycję. */
 function consolidateCross(list: CrossWitnessContradiction[], same: (a: string, b: string) => boolean): CrossWitnessContradiction[] {
   const parent = new Map<string, string>();
   const find = (x: string): string => {
@@ -150,7 +136,7 @@ function consolidateCross(list: CrossWitnessContradiction[], same: (a: string, b
       const [a, b] = crossWitnessFactIds(c);
       for (const [id, st] of [[a, c.statementA], [b, c.statementB]] as const) {
         if (!id || shown.has(id)) continue;
-        // Parafraza już pokazanej wypowiedzi tej samej osoby — nie wypisujemy jej drugi raz.
+        // Pomijamy parafrazy już pokazanej wypowiedzi.
         if ([...shown].some((s) => same(s, id)) || more.some((m) => same(m.id, id))) continue;
         more.push({ suspectId: st.suspectId, text: st.text, id });
       }
@@ -199,23 +185,22 @@ const PREDICATE_TOPIC: Record<Fact['predicate'], string> = {
   relation: 'relacja',
 };
 
-/** Temat sporu: podpis faktu, a gdy go nie ma — predykat i podmiot. */
+/** Temat sporu: podpis faktu albo predykat i podmiot. */
 export function factTopic(f: Fact, caseData: CaseData): string {
   if (f.label?.trim()) return f.label.trim();
   return `${PREDICATE_TOPIC[f.predicate]} — ${nameOf(f.subject, caseData)}`;
 }
 
-/** Istotność kłamstwa obalonego dowodem: decyduje to, co USTALIŁ dowód (prawda), a nie to, co osoba
- *  twierdziła. „Byłem cały wieczór w mieszkaniu przy hali" wobec płatności w barze 600 m dalej
- *  to kłamstwo, które osobę z miejsca zdarzenia ODSUWA — sprawa uboczna, nie „istotne dla zarzutu".
- *  Fałszywy powrót do domu wobec nagrania z miejsca zdarzenia w oknie zgonu — istotne. Przemoc zawsze. */
+/**
+ * Istotność kłamstwa liczona z faktu dowodu: kłamstwo, które odsuwa osobę od miejsca zdarzenia, jest sprawą
+ * uboczną.
+ */
 function evidenceLieRelevance(claim: Fact, evidence: Fact, ctx: RelationContext): 'charge' | 'side' {
   if (claim.predicate === 'violence') return 'charge';
   return chargeRelevance(alignedTo(claim, evidence), ctx);
 }
 
-/** Godzina faktu do pokazania przy cytacie — tylko gdy cytat jej nie zawiera. Pobyt do końca badanego
- *  okresu to „od 20:45", a nie „20:45–00:59" (ostatnia minuta osi nie jest godziną z zeznania). */
+/** Godzina faktu do pokazania przy cytacie, gdy cytat jej nie zawiera. */
 function clockOf(f: Fact, ctx?: RelationContext): string | undefined {
   const t = f.time;
   if (!t || (t.from === undefined && t.to === undefined)) return undefined;
@@ -234,47 +219,35 @@ function clocks(a: Fact, b: Fact, ctx?: RelationContext): { statementClock?: str
   return { ...(statementClock ? { statementClock } : {}), ...(basisClock ? { basisClock } : {}) };
 }
 
-/** Cytat z godziną faktu obok — „„Wyszłam bramą” (ok. 22:10)" — gdy cytat jej nie zawiera. Godzina
- *  stoi POZA cudzysłowem: w cudzysłowie są wyłącznie słowa, które padły. */
+/** Cytat z godziną faktu w nawiasie, np. „Wyszłam bramą” (ok. 22:10). */
 export function quotedWithClock(text: string, clock?: string): string {
   const q = `„${cleanQuote(text)}”`;
   if (!clock) return q;
   return /^(od|do) /.test(clock) || clock.includes('–') ? `${q} (${clock})` : `${q} (ok. ${clock})`;
 }
 
-/** Istotność sporu: istotny dla zarzutu jest spór, w którym KTÓRAKOLWIEK strona dotyczy czynu.
- *  Fałszywa godzina powrotu do domu jest kłamstwem o czynie, gdy dowód, który jej przeczy,
- *  umieszcza tę osobę na miejscu zdarzenia w oknie zgonu. */
+/** Spór jest istotny dla zarzutu, gdy którakolwiek strona dotyczy czynu. */
 function disputeRelevance(a: Fact, b: Fact, ctx: RelationContext): 'charge' | 'side' {
   return chargeRelevance(a, ctx) === 'charge' || chargeRelevance(b, ctx) === 'charge' ? 'charge' : 'side';
 }
 
-/** Przyznanie wynikające z JEDNEGO faktu — albo `null`.
- *
- *  Przyznanie to fakt TWIERDZĄCY, o SOBIE, który — gdyby był prawdą — jest częścią zarzucanego
- *  przestępstwa: przemoc wobec ofiary (czyn) albo fakt, któremu model nadał kategorię związku
- *  z przestępstwem (element: zabranie rzeczy ofiary, zacieranie śladów, pozbycie się narzędzia).
- *  Zwykła czynność („pomogłem coś przenieść") i sprawa prywatna („bałam się powiedzieć prawdę
- *  o romansie") mają kategorię „brak związku" i przyznaniem nie są — niezależnie od słów.
- *  Zaprzeczenie nigdy nie jest przyznaniem; Parser dodatkowo potwierdza każde przyznanie drugim,
- *  niezależnym odczytaniem zdania. */
+/**
+ * Przyznanie wynikające z jednego faktu albo `null`. Przyznaniem jest twierdzenie o sobie: przemoc wobec ofiary
+ * (czyn) albo czynność będąca elementem czynu.
+ */
 export function admissionFromFact(f: Fact, ctx: RelationContext, actAdmitted = false): EngineAdmission | null {
   return isTestimony(f) ? admissionOf(f, ctx, actAdmitted) : null;
 }
 
-/** Czy fakt opisuje SAM atak na ofiarę: przemoc wobec ofiary albo CZYN (przemoc, czynność), któremu model nadał
- *  kategorię „act". Kategoria „act" przy wiedzy, relacji czy pobycie atakiem nie jest — inaczej zdanie o zamiarze
- *  („nie chciałem jej skrzywdzić") zapisane jako wiedza z tą kategorią stałoby się przyznaniem do czynu z cytatem
- *  o braku zamiaru, a sam brak zamiaru zniknąłby z okoliczności jako „powtórzony opis ataku". */
+/** Czy fakt opisuje sam atak na ofiarę. */
 export function describesAttack(f: Fact): boolean {
   return (f.predicate === 'violence' && f.object === 'victim') || (f.crimeLink === 'act' && (f.predicate === 'violence' || f.predicate === 'action'));
 }
 
-/** `actAdmitted` — ta osoba przyznała się do samego ataku (w tej albo innej odpowiedzi). */
+/** `actAdmitted` — osoba przyznała się do ataku w tej albo innej odpowiedzi. */
 function admissionOf(f: Testimony, ctx: RelationContext, actAdmitted = false): EngineAdmission | null {
   if (f.polarity !== 'affirmed' || f.subject !== f.origin.speakerId) return null;
   const base = { suspectId: f.origin.speakerId, quote: f.quote, factId: f.id, messageId: f.origin.messageId };
-  // Kategoria „act" przy czynie to z definicji sam atak na ofiarę — przyznanie DO CZYNU, nie do elementu.
   if (describesAttack(f)) {
     return { ...base, scope: 'act', label: fittingLabel(f) || 'Atak na ofiarę' };
   }
@@ -284,27 +257,17 @@ function admissionOf(f: Testimony, ctx: RelationContext, actAdmitted = false): E
   return null;
 }
 
-/** Podpis od modelu — tylko gdy dotyczy tego, co padło: ma wspólny rdzeń z cytatem. Model potrafił
- *  nazwać odepchnięcie „popychaczką", a wyjście kobiety „Wyszedł z domu"; taki podpis nie przechodzi. */
+/** Podpis od modelu, o ile ma wspólny rdzeń z cytatem. */
 export function fittingLabel(f: Pick<Fact, 'label' | 'quote'>): string | undefined {
   const label = f.label?.trim();
   return label && sharedTokenCount(label, f.quote, 4) > 0 ? label : undefined;
 }
 
-/** Czy fakt jest elementem TEGO czynu (zabranie rzeczy ofiary, zacieranie śladów, ukrycie ciała,
- *  pozbycie się narzędzia) — reguła na kategoriach i czasie, bez słów:
- *  - elementem może być WYŁĄCZNIE zabranie albo ukrycie (zamknięte kategorie czynności). Próba ratowania,
- *    wezwanie pomocy czy zwykła czynność nie są elementem — choćby model nadał im kategorię „element";
- *  - czynność, która na pewno odbyła się PRZED oknem zgonu, na czymś, co nie jest narzędziem, nie jest
- *    elementem czynu: ofiara wtedy żyła;
- *  - zabranie — tylko rzeczy ofiary, narzędzia albo samej ofiary, w czasie zdarzenia albo po nim (albo
- *    z kategorią „element" od modelu, albo u osoby, która przyznała się do ataku). Czy przedmiot z akt jest
- *    rzeczą ofiary, mówi rejestr akt (`touchesCrimeObject`), a nie domysł modelu w jednej odpowiedzi;
- *  - ukrycie rzeczy ofiary, narzędzia albo ciała — zawsze; ukrycie czegokolwiek innego (wiadomości,
- *    ubranie, klamka) — u osoby, która przyznała się do ataku: w czasie zdarzenia albo po nim, albo
- *    z kategorią „element"; u pozostałych — tylko gdy WIADOMO, że zaszło w czasie zdarzenia albo po nim,
- *    i model nadał kategorię „element". Teczka schowana do szafy (bez osadzenia w czasie) przez
- *    osobę, która ataku nie przyznała, to inna sprawa, a nie zacieranie śladów tej śmierci. */
+/**
+ * Czy czynność jest elementem czynu: zabranie rzeczy ofiary albo narzędzia, ukrycie ciała, zacieranie śladów.
+ * Czynność sprzed okna zgonu (poza narzędziem) nie jest elementem, a ukrycie zwykłej rzeczy liczy się dopiero
+ * po czynie i z kategorią „element”.
+ */
 export function elementOfAct(f: Fact, ctx: RelationContext, actAdmitted = false): boolean {
   if (f.predicate !== 'action' || (f.actionType !== 'take' && f.actionType !== 'conceal')) return false;
   const weapon = ctx.registry.objects.find((o) => o.key === f.object)?.role === 'weapon';
@@ -319,10 +282,7 @@ export function elementOfAct(f: Fact, ctx: RelationContext, actAdmitted = false)
   return actAdmitted ? atOrAfter || f.crimeLink === 'element' : atOrAfter && f.crimeLink === 'element';
 }
 
-/** Pobyt podany jednym końcem („od siedemnastej byłem w domu", „do 19:30 byłem w biurze") trwa do
- *  NAJBLIŻSZEJ podanej przez tę samą osobę chwili w INNYM miejscu (albo od niej). Bez tego otwarty
- *  koniec sięgał granicy osi i dwa zeznania o tym samym czasie w dwóch miejscach albo się nie
- *  spotykały, albo wszystko ze wszystkim się nakładało. Fakty wejściowe się nie zmieniają. */
+/** Domyka pobyty podane jednym końcem najbliższą chwilą tej samej osoby w innym miejscu. */
 export function closeOpenStays<T extends Fact>(claims: T[], ctx: RelationContext): T[] {
   const ax = (m: number) => onAxis(m, ctx.axis);
   const timeOf = (g: Fact) => g.time?.from ?? g.time?.to;
@@ -340,7 +300,6 @@ export function closeOpenStays<T extends Fact>(claims: T[], ctx: RelationContext
         g.polarity === 'affirmed' &&
         !g.habitual
     );
-    // Kolejność opowieści w TEJ SAMEJ odpowiedzi (pozycja cytatu).
     const sameAnswer = (g: Fact, side: 'before' | 'after') =>
       g.origin.kind === 'testimony' &&
       g.origin.messageId === messageId &&
@@ -351,9 +310,8 @@ export function closeOpenStays<T extends Fact>(claims: T[], ctx: RelationContext
     let { to } = f.time;
     let untilEnd = !!f.untilEnd;
     let derivedTo = false;
-    // „Posiedziałam w parku i wróciłam do domu": pobyt „do końca", po którym ta sama odpowiedź
-    // przenosi osobę gdzie indziej (przyjście w inne miejsce albo wyjście z tego), do końca nie trwał.
-    // Koniec to godzina tego ruchu, a gdy jej nie podano — koniec nieznany (dalej domyka go reguła niżej).
+    // Pobyt „do końca”, po którym ta sama odpowiedź przenosi osobę gdzie indziej, kończy się w chwili tego
+    // ruchu.
     if (untilEnd) {
       const moves = mine.filter(
         (g) =>
@@ -372,8 +330,7 @@ export function closeOpenStays<T extends Fact>(claims: T[], ctx: RelationContext
       }
     }
     const changed = untilEnd !== !!f.untilEnd;
-    // „Resztę wieczoru byłem u siebie" z godziną, której zdanie nie podaje (model wziął ją z wcześniejszego
-    // zdania) — początek liczony jak przy pobycie bez godziny: od ostatniej chwili opowiedzianej wcześniej.
+    // „Resztę wieczoru” z godziną z innego zdania liczymy od ostatniej chwili opowiedzianej wcześniej.
     const borrowedStart = untilEnd && !!f.timeBorrowed && from !== undefined;
     const reshaped = (time: { from?: number; to?: number }, flags: { derivedFrom?: boolean; derivedTo?: boolean }): T => {
       const { untilEnd: _dropped, time: _old, ...rest } = f;
@@ -382,18 +339,10 @@ export function closeOpenStays<T extends Fact>(claims: T[], ctx: RelationContext
       const hasTime = time.from !== undefined || time.to !== undefined;
       return { ...(rest as unknown as T), ...(hasTime ? { time } : {}), ...(untilEnd ? { untilEnd: true } : {}), ...flags };
     };
-    // „Resztę wieczoru spędziłem u siebie" — koniec jest podany; późniejsza INNA odpowiedź
-    // („byłem w galerii o 21:35") to zmiana wersji, a nie dalszy ciąg tej samej relacji.
     if (untilEnd && from !== undefined && !borrowedStart) return f;
     if (from !== undefined && to !== undefined && !borrowedStart) return changed ? reshaped({ from, to }, derivedTo ? { derivedTo: true } : {}) : f;
     if (from === undefined && to === undefined) return changed ? reshaped({}, {}) : f;
-    // Granice z chwil tej osoby:
-    // - w INNYM miejscu: położenie, ale też każda czynność z miejscem i godziną — była wtedy tam;
-    // - WYJŚCIE z tego samego miejsca kończy pobyt, PRZYJŚCIE do niego go zaczyna (pobyt „od 18:30
-    //   w pracy" kończy się o podanej godzinie wyjazdu, a nie dopiero w następnym miejscu).
-    // Dom wobec miejsca nazwanego swobodnie („ławka w parku") to też INNE miejsce — przy domykaniu pobytu
-    // powrót do domu kończy pobyt gdzie indziej (relacja „nie wiadomo" nie jest tu powodem, by pobyt trwał
-    // do końca osi). Sprzeczności liczy się dalej ostrożnie, w `relate`.
+    // Granice z innych chwil tej osoby: pobyt w innym miejscu, wyjście z tego miejsca albo przyjście do niego.
     const different = (g: Fact) => {
       if (!g.place) return false;
       const relation = placeRelation(f.place, g.place, ctx.registry);
@@ -409,14 +358,9 @@ export function closeOpenStays<T extends Fact>(claims: T[], ctx: RelationContext
       if (next === undefined) return changed ? reshaped({ from }, {}) : f;
       return reshaped({ from, to: next }, { derivedTo: true });
     }
-    // Pobyt „do końca wieczoru" bez początku zaczyna się po ostatniej chwili, którą ta sama odpowiedź
-    // opowiedziała WCZEŚNIEJ („o dziewiątej zamknąłem sklep. Resztę wieczoru byłem u siebie") —
-    // także gdy ta chwila nie ma miejsca: „resztę" liczy się od tego, co już opowiedziano. WYŁĄCZNIE z tej
-    // odpowiedzi: chwila z późniejszej odpowiedzi („o 19:40 wyszedłem do sklepu") to inna wersja wieczoru —
-    // gdyby przesuwała początek „reszty wieczoru", pierwsza wersja przestawałaby przeczyć dowodom.
+    // Pobyt do końca wieczoru bez początku zaczyna się po ostatniej chwili opowiedzianej wcześniej w tej samej
+    // odpowiedzi.
     const end = to!;
-    // Także czynność opisana „jak zawsze" — z konkretną godziną to wciąż chwila tego wieczoru, po której
-    // zaczęła się „reszta wieczoru".
     const narrated = untilEnd
       ? claims
           .filter(
@@ -430,7 +374,6 @@ export function closeOpenStays<T extends Fact>(claims: T[], ctx: RelationContext
           )
           .flatMap((g) => [g.time?.from, g.time?.to])
       : [];
-    // Wcześniej w tej odpowiedzi; fakt bez pozycji cytatu (zapis sprzed jej wprowadzenia) — cała odpowiedź.
     const earlierHere = (g: Fact) =>
       g.origin.kind === 'testimony' && g.origin.messageId === messageId && (f.pos === undefined || g.pos === undefined || g.pos < f.pos);
     const starts = (
@@ -449,8 +392,7 @@ export function closeOpenStays<T extends Fact>(claims: T[], ctx: RelationContext
   });
 }
 
-/** „Byliśmy tam sami", „nikogo poza nami nie było" wobec twierdzenia, że INNA osoba była w tym
- *  samym miejscu w tym samym czasie. Ofiara nie jest „kimś trzecim" — zaprzeczenie dotyczy innych. */
+/** „Byliśmy tam sami” wobec cudzej obecności w tym samym miejscu i czasie. */
 function absenceConflict(u: Testimony, l: Testimony, ctx: RelationContext, claims: Testimony[]): boolean {
   if (u.predicate !== 'sighting' || u.object !== ANYONE || u.polarity !== 'denied') return false;
   if (!LOCATION_PREDICATES.has(l.predicate) || l.polarity !== 'affirmed') return false;
@@ -463,8 +405,7 @@ function absenceConflict(u: Testimony, l: Testimony, ctx: RelationContext, claim
   return observedWhile(u, l, claims, ctx);
 }
 
-/** Czy obserwator był na miejscu, gdy zaszło to, czemu przeczy: jego okna obecności (`observedWindows`)
- *  nakładają się na czas faktu drugiej strony. Fakt bez czasu — wystarczy jakakolwiek obecność. */
+/** Czy obserwator był na miejscu, gdy zaszło to, czemu przeczy. */
 function observedWhile(u: Testimony, other: Fact, claims: Testimony[], ctx: RelationContext): boolean {
   const windows = observedWindows(u, claims, ctx);
   const so = spanOf(other, ctx.axis, ctx.deathWindow);
@@ -472,9 +413,7 @@ function observedWhile(u: Testimony, other: Fact, claims: Testimony[], ctx: Rela
   return windows.some((w) => so.lo <= w.hi && w.lo <= so.hi);
 }
 
-/** Kiedy świadek, który mówi o CUDZEJ obecności albo o tym, że czegoś nie widział / nie słyszał, sam był w tym
- *  miejscu w czasie, o którym mówi — odcinki osi (pusto: nie był). Z kierunkiem ruchu: przyjście o T to obecność OD T
- *  (do jego wyjścia), wyjście o T — obecność DO T, pobyt — w jego przedziale. */
+/** Przedziały, w których świadek sam był w miejscu, o którym mówi. */
 export function observedWindows(u: Testimony, claims: Testimony[], ctx: RelationContext): Span[] {
   const speaker = u.origin.speakerId;
   if (!u.place) return [];
@@ -492,7 +431,7 @@ export function observedWindows(u: Testimony, claims: Testimony[], ctx: Relation
   for (const g of own) {
     const sg = spanOf(g, ctx.axis, ctx.deathWindow);
     if (!sg) {
-      // Pobyt bez godziny w tej samej odpowiedzi („byłem tam i nikogo nie widziałem") — przez czas wypowiedzi.
+      // Pobyt bez godziny w tej samej odpowiedzi — przez czas wypowiedzi.
       if (g.predicate === 'presence' && g.origin.messageId === u.origin.messageId && su) out.push({ lo: su.lo, hi: su.hi });
       continue;
     }
@@ -520,33 +459,24 @@ export function observedWindows(u: Testimony, claims: Testimony[], ctx: Relation
     const lo = Math.max(w.lo, su.lo);
     const hi = Math.min(w.hi, su.hi);
     if (lo > hi) continue;
-    // Samo zetknięcie końców to nie obecność: wyjazd dokładnie w chwili, od której świadek „nikogo
-    // nie widział", znaczy, że go tam już nie było. Wyjątek — zaprzeczenie dotyczące jednej chwili
-    // albo pobyt podany jako jedna chwila.
+    // Samo zetknięcie końców nie oznacza obecności.
     if (lo === hi && su.lo !== su.hi && !(g.predicate === 'presence' && sg.lo === sg.hi)) continue;
     out.push({ lo, hi });
   }
   return out;
 }
 
-/** Pobyty i zaprzeczenia ruchu, którym odpowiedź nie dała godziny, choć z tej samej odpowiedzi wynika,
- *  OD KIEDY obowiązują — reguła na strukturze odpowiedzi, bez słów:
- *  - zaprzeczone przyjście w odpowiedzi, w której ta osoba podała wyjście z tego miejsca („wyjechałem
- *    o 20:30 i już tam nie wracałem") dotyczy czasu PO wyjeździe, a nie chwili wyjazdu —
- *    „nie wracałem" nie przeczy nagraniu wyjazdu o 20:30;
- *  - zaprzeczone wyjście albo pobyt bez godziny („do rana nie ruszałem się z domu") w odpowiedzi,
- *    w której ta osoba podała godzinę przyjścia, to pobyt od tej godziny (do końca okresu — przy
- *    zaprzeczonym wyjściu). Bez godziny taki pobyt niczemu by nie przeczył, a „byłam cały czas w domu"
- *    przechodziłoby obok przejazdu w zupełnie innym miejscu. */
+/**
+ * Ustala, od kiedy obowiązują zaprzeczenia ruchu i pobyty bez godziny, na podstawie innych faktów tej samej
+ * odpowiedzi.
+ */
 export function anchorStays<T extends Fact>(claims: T[], ctx: RelationContext): T[] {
   const axisEnd = (ctx.axis.start + ctx.axis.length - 1) % 1440;
   const timeOf = (g: Fact) => g.time?.from ?? g.time?.to;
   return claims.map((f) => {
     if (f.origin.kind !== 'testimony' || f.habitual) return f;
     const messageId = f.origin.messageId;
-    // „Tego dnia się z nią nie widziałem, rozmawialiśmy tylko przez telefon": zaprzeczony kontakt „w ogóle" obok
-    // kontaktu z tą samą osobą na odległość (telefon, wiadomość) w tej samej odpowiedzi dotyczy SPOTKANIA. Jako
-    // „żadnego kontaktu" przeczyłby własnemu telefonowi podanemu w innej odpowiedzi — fałszywa zmiana wersji.
+    // Zaprzeczony kontakt obok telefonu z tą osobą w tej samej odpowiedzi dotyczy spotkania.
     if (f.predicate === 'contact' && f.polarity === 'denied' && (f.channel ?? 'any') === 'any' && f.object) {
       const remote = claims.some(
         (g) =>
@@ -557,7 +487,8 @@ export function anchorStays<T extends Fact>(claims: T[], ctx: RelationContext): 
           g.predicate === 'contact' &&
           g.polarity === 'affirmed' &&
           g.object === f.object &&
-          (g.channel === 'call' || g.channel === 'message')
+          (g.channel === 'call' || g.channel === 'message') &&
+          coversRemote(f, g, ctx)
       );
       if (remote) return { ...f, channel: 'meet' };
     }
@@ -569,30 +500,19 @@ export function anchorStays<T extends Fact>(claims: T[], ctx: RelationContext): 
       g.polarity === 'affirmed' &&
       (!f.place || !g.place || placeRelation(g.place, f.place, ctx.registry) === 'same') &&
       timeOf(g) !== undefined;
-    // Zaprzeczony powrót albo pobyt („już tam nie wróciłem", „potem mnie tam nie było") w odpowiedzi, w której ta
-    // osoba podała wyjście z tego miejsca, dotyczy czasu PO wyjściu — także gdy model dał mu godzinę z innego
-    // zdania (najczęściej właśnie godzinę wyjazdu). Pobyt zaprzeczony „o 20:30" przeczyłby wtedy własnemu
-    // wyjazdowi o 20:30 — fałszywa zmiana wersji. Własny przedział zaprzeczenia zostaje.
+    // Zaprzeczony powrót po wyjściu podanym w tej odpowiedzi dotyczy czasu po wyjściu.
     if ((f.predicate === 'arrival' || f.predicate === 'presence') && f.polarity === 'denied') {
-      // Ostatnie wyjście z tego miejsca podane w tej odpowiedzi — „już nie wróciłem" mówi o czasie po nim.
       const sameAnswerExit = claims
         .filter((g) => sameAnswer(g) && g.predicate === 'departure')
         .map((g) => timeOf(g)!)
         .sort((x, y) => onAxis(y, ctx.axis) - onAxis(x, ctx.axis))[0];
-      // Bez wyjścia w tej odpowiedzi: „na Lipowej tego wieczoru już nie byłem" po tym, jak osoba WCZEŚNIEJSZĄ
-      // odpowiedzią podała wyjście stamtąd (i powrotu nie podała) — zaprzeczenie bez własnej godziny dotyczy czasu po
-      // tamtym wyjściu; jako „w ogóle tam nie byłem" przeczyłoby jej własnej wizycie sprzed wyjścia. W drugą stronę
-      // reguła nie działa: zaprzeczenie sprzed przyznania („w ogóle tam nie byłem", potem „byłem do 18:52") zostaje
-      // zmianą wersji.
+      // Bez wyjścia w tej odpowiedzi bierzemy ostatnie wyjście z wcześniejszych odpowiedzi.
       const left = sameAnswerExit ?? (!f.time || f.timeBorrowed ? priorExit(f, claims, ctx) : undefined);
       if (left === undefined) return f;
       const start = f.time?.from;
-      // Zaprzeczenie podane samym końcem („tego wieczoru już tam nie wróciłem" → do końca okresu) obowiązuje od
-      // wyjścia do tego końca.
       const end = start === undefined ? f.time?.to : undefined;
       if (!f.timeBorrowed && start !== undefined && f.time?.to !== undefined && start !== f.time.to) return f;
       if (!f.timeBorrowed && start !== undefined && Math.abs(onAxis(start, ctx.axis) - onAxis(left, ctx.axis)) > SAME_MOMENT_MIN) return f;
-      // Koniec sprzed wyjścia dotyczy czasu przed nim — takie zaprzeczenie zostaje bez zmian.
       if (!f.timeBorrowed && end !== undefined && onAxis(end, ctx.axis) <= onAxis(left, ctx.axis)) return f;
       const keepEnd = !f.timeBorrowed && end !== undefined;
       const { timeBorrowed: _borrowed, ...rest } = f;
@@ -600,10 +520,7 @@ export function anchorStays<T extends Fact>(claims: T[], ctx: RelationContext): 
       return { ...(rest as unknown as T), time: { from: left, ...(keepEnd ? { to: end } : {}) }, relativeToAct: undefined };
     }
     const deniedDeparture = f.predicate === 'departure' && f.polarity === 'denied';
-    // „O 18:52 wyszedłem… tego wieczoru już tam nie wracałem" zapisane jako zaprzeczone WYJŚCIE. Osoba opisała w tej
-    // odpowiedzi WCZEŚNIEJ wyjście z tego miejsca i do niego nie wróciła, więc zaprzeczone wyjście nie znaczy, że tam
-    // została — to zaprzeczony POWRÓT po tym wyjściu. Pobyt „bez wyjścia" z takiego zdania postawiłby osobę
-    // w miejscu, które właśnie opuściła, i przeczyłby jej pobytowi tam, dokąd naprawdę pojechała.
+    // Zaprzeczone wyjście po opisanym wcześniej wyjściu z tego miejsca to w praktyce zaprzeczony powrót.
     if (deniedDeparture && f.place && f.pos !== undefined && !(f.time && !f.timeBorrowed)) {
       const here = f.place;
       const atHere = (g: Fact) => !!g.place && placeRelation(g.place, here, ctx.registry) === 'same' && !strictlyWithin(g.place, here, ctx.registry);
@@ -623,18 +540,12 @@ export function anchorStays<T extends Fact>(claims: T[], ctx: RelationContext): 
       }
     }
     const staysPut = deniedDeparture || (f.predicate === 'presence' && f.polarity === 'affirmed');
-    // „O wpół do dwunastej zgasiłem światło. Do rana nie ruszałem się z domu" — model dał zaprzeczonemu wyjściu
-    // godzinę z poprzedniego zdania (23:30). To nie chwila wyjścia: „nie ruszałem się" mówi o całym czasie od
-    // przyjścia, więc taka godzina liczy się jak jej brak.
+    // Godzina pożyczona z innego zdania nie jest chwilą wyjścia.
     const borrowedDenial = deniedDeparture && !!f.timeBorrowed;
-    // „Nie oddaliłem się od stoiska do 22:05" — zaprzeczone wyjście z WŁASNĄ godziną końca: pobyt bez wyjścia
-    // do tej godziny.
+    // Zaprzeczone wyjście z własną godziną końca, np. „nie oddaliłem się do 22:05”.
     const ownEnd = deniedDeparture && !f.timeBorrowed && f.time?.from === undefined ? f.time?.to : undefined;
     if (!staysPut || (f.time && !borrowedDenial && ownEnd === undefined) || f.relativeToAct) return f;
-    // Początek pobytu „bez wyjścia" to PRZYJŚCIE do tego miejsca podane w tej odpowiedzi („wróciłem pięć po szóstej …
-    // do rana nigdzie nie wychodziłem"); bez przyjścia — początek pobytu. Ostatnia chwila opowieści
-    // („siedziałem przy biurku do 21:10") nie jest początkiem: pobyt „bez wyjścia" zaczynał się wtedy od niej i nie
-    // obejmował wyjazdu sprzed tej chwili.
+    // Początkiem pobytu jest przyjście podane w tej odpowiedzi.
     const candidates = claims.filter((g) => sameAnswer(g) && (g.predicate === 'arrival' || g.predicate === 'presence'));
     const startOf = (g: Fact) => (g.predicate === 'arrival' ? timeOf(g) : g.time?.from);
     const latest = (list: Fact[], at: (g: Fact) => number | undefined) =>
@@ -649,16 +560,20 @@ export function anchorStays<T extends Fact>(claims: T[], ctx: RelationContext): 
     if (!anchor && ownEnd === undefined) return f;
     const anchorAt = anchor ? startOf(anchor) ?? timeOf(anchor) : undefined;
     const since = anchorAt !== undefined && (ownEnd === undefined || onAxis(anchorAt, ctx.axis) < onAxis(ownEnd, ctx.axis)) ? anchorAt : undefined;
-    const place = f.place ?? anchor?.place;
+    // Miejsce bez nazwy w zdaniu bierzemy z wcześniejszego pobytu albo z przyjścia do domu.
+    const anchorPlace =
+      anchor?.place &&
+      (anchor.predicate === 'presence' || isHomePlace(anchor.place, ctx.registry)) &&
+      (f.pos === undefined || anchor.pos === undefined || anchor.pos < f.pos)
+        ? anchor.place
+        : undefined;
+    const place = f.place ?? anchorPlace;
+    if (deniedDeparture && !place) return f;
     if (deniedDeparture) {
-      // „Nie wychodziłam" — pobyt z zaznaczeniem, że osoba stąd NIE wyszła (wyjście w środku mu przeczy). Godzina
-      // pochodzi z przyjścia podanego w tej odpowiedzi, więc nie jest pożyczona. Koniec pobytu: własna godzina
-      // („do 22:05"); inaczej najbliższe wyjście z tego miejsca podane w tej samej odpowiedzi (sprostowanie w tej
-      // samej odpowiedzi nie jest drugą wersją); inaczej koniec pobytu, od którego liczy się początek, gdy odpowiedź
-      // podała go godzinami („od 20:00 do 22:30 siedzieliśmy w sali… nikt nie wychodził" — zaprzeczenie dotyczy TEGO
-      // pobytu). Dopiero bez żadnej z nich — do końca okresu.
+      // „Nie wychodziłam” to pobyt bez wyjścia — do własnej godziny końca, najbliższego wyjścia z tej
+      // odpowiedzi albo do końca okresu.
       const after = (m: number) => since === undefined || onAxis(m, ctx.axis) > onAxis(since, ctx.axis);
-      // Wyjście z POKOJU w tym miejscu („zszedłem z gabinetu na dół") nie jest wyjściem z domu — nie kończy pobytu.
+      // Wyjście z pokoju nie jest wyjściem z domu.
       const exit = claims
         .filter(
           (g) =>
@@ -692,8 +607,20 @@ export function anchorStays<T extends Fact>(claims: T[], ctx: RelationContext): 
   });
 }
 
-/** Ta sama chwila dwóch faktów: dwa punkty w granicach tolerancji, punkt w przedziale (z tolerancją) albo dwa
- *  przedziały, które naprawdę na siebie zachodzą — samo zetknięcie końców to dwie kolejne chwile. */
+/** Czy czas zaprzeczenia obejmuje czas kontaktu na odległość. */
+function coversRemote(denial: Fact, remote: Fact, ctx: RelationContext): boolean {
+  const sd = spanOf(denial, ctx.axis, ctx.deathWindow);
+  if (!sd) return true;
+  const sr = spanOf(remote, ctx.axis, ctx.deathWindow);
+  if (!sr) return true;
+  return Math.min(sd.hi, sr.hi) - Math.max(sd.lo, sr.lo) > 0 || (isPointSpan(sr) && sr.lo > sd.lo && sr.lo < sd.hi);
+}
+
+function isPointSpan(s: Span): boolean {
+  return s.hi - s.lo <= 0;
+}
+
+/** Ta sama chwila dwóch faktów (z tolerancją); samo zetknięcie przedziałów się nie liczy. */
 function sameMoment(a: Span, b: Span): boolean {
   const pa = a.hi - a.lo <= 0;
   const pb = b.hi - b.lo <= 0;
@@ -706,8 +633,10 @@ function sameMoment(a: Span, b: Span): boolean {
   return Math.min(a.hi, b.hi) > Math.max(a.lo, b.lo);
 }
 
-/** Ostatnie wyjście osoby z miejsca zaprzeczenia, podane we WCZEŚNIEJSZYCH odpowiedziach — o ile po nim nie podała
- *  powrotu w to miejsce. */
+/**
+ * Ostatnie wyjście z miejsca zaprzeczenia podane we wcześniejszych odpowiedziach, jeśli osoba później tam nie
+ * wróciła.
+ */
 function priorExit(f: Fact, claims: Fact[], ctx: RelationContext): number | undefined {
   if (f.origin.kind !== 'testimony' || !f.place) return undefined;
   const { speakerId, seq } = f.origin;
@@ -732,7 +661,7 @@ function priorExit(f: Fact, claims: Fact[], ctx: RelationContext): number | unde
   return back ? undefined : exit;
 }
 
-/** Czy nazwa przedmiotu (klucz rejestru albo nazwa swobodna) pada w cytacie — w dowolnej odmianie. */
+/** Czy nazwa przedmiotu pada w cytacie. */
 function objectNamedInQuote(object: string | undefined, quote: string, registry: CaseRegistry): boolean {
   if (!object || object === ANYONE || object === 'victim' || /^S[1-4]$/.test(object)) return false;
   const name = object.startsWith('other:') ? object.slice(6) : registry.objects.find((o) => o.key === object)?.name ?? object.replace(/_/g, ' ');
@@ -741,9 +670,10 @@ function objectNamedInQuote(object: string | undefined, quote: string, registry:
   return head.length > 0 && said.some((x) => sameWordForm(head[0], x));
 }
 
-/** Ten sam element czynu opowiedziany dwa razy: ta sama czynność (rodzaj) na tym samym przedmiocie, w tym samym
- *  fragmencie albo zdaniu odpowiedzi („wyłączyłem czujnik, wybiłem szybę"), albo przedmiot jednej wypowiedzi
- *  nazwany w drugiej („wrzuciłem worek z przewodem i rękawiczkami" wobec „ukryłem przewód"). */
+/**
+ * Ten sam element czynu opisany dwa razy: ta sama czynność na tym samym przedmiocie, w tym samym zdaniu albo
+ * przedmiot jednego opisu wymieniony w drugim.
+ */
 function sameElement(prev: Fact, c: Fact, registry: CaseRegistry): boolean {
   if (prev.predicate !== c.predicate || prev.actionType !== c.actionType) return false;
   if (sameObject(prev.object, c.object, registry) || sameFragment(prev, c)) return true;
@@ -751,12 +681,11 @@ function sameElement(prev: Fact, c: Fact, registry: CaseRegistry): boolean {
   return objectNamedInQuote(prev.object, c.quote, registry) || objectNamedInQuote(c.object, prev.quote, registry);
 }
 
-/** Dwa fakty z tego samego zdania odpowiedzi. */
 export function sameSentence(a: Fact, b: Fact): boolean {
   return a.sentenceAt !== undefined && a.sentenceAt === b.sentenceAt;
 }
 
-/** Dwa cytaty tej samej odpowiedzi, które zachodzą na siebie w jej tekście (pozycja i długość cytatu). */
+/** Dwa cytaty tej samej odpowiedzi, które na siebie zachodzą. */
 function sameFragment(a: Fact, b: Fact): boolean {
   if (a.origin.kind !== 'testimony' || b.origin.kind !== 'testimony' || a.origin.messageId !== b.origin.messageId) return false;
   if (a.pos === undefined || b.pos === undefined) {
@@ -814,15 +743,12 @@ export function deriveFindings(input: FindingsInput): Findings {
       ...clocks(a, b, ctx),
     });
 
-  // 1. Zeznanie wobec dowodu.
-  const contradictedBy = new Map<string, Set<string>>(); // osoba → dowody, które jej przeczą
+  // 1. Zeznania wobec dowodów.
+  const contradictedBy = new Map<string, Set<string>>();
   for (const c of claims) {
     for (const e of evidence) {
       if (relate(c, e, ctx) !== 'contradicts') continue;
-      // Sprostowanie w tej samej odpowiedzi: osoba w tej samej wypowiedzi mówi to, co ustala dowód, i to
-      // przeczy twierdzeniu („Rzeczywiście, dzwonił do mnie … dlatego powiedziałem, że rozmawialiśmy tylko
-      // na zebraniu"). Twierdzenie to przytoczenie dawnej wersji, a nie nowe kłamstwo — kłamstwem jest ta
-      // wersja tam, gdzie padła pierwotnie.
+      // Sprostowanie w tej samej odpowiedzi to przytoczenie dawnej wersji, a nie nowe kłamstwo.
       const corrected = claims.some(
         (g) =>
           g !== c &&
@@ -850,14 +776,13 @@ export function deriveFindings(input: FindingsInput): Findings {
       contradictedBy.set(c.origin.speakerId, set);
     }
   }
-  // Potwierdzenie wersji dowodem — wyłącznie dla POBYTU osoby (gdzie była i kiedy). Zgodność
-  // w sprawie drugorzędnej (np. że w ogóle się kontaktowali) nie jest „potwierdzeniem wersji" —
-  // SMS, który zdemaskował ukrywaną relację, figurował w raporcie jako potwierdzenie.
+  // Potwierdzenie dowodem liczymy tylko dla pobytów.
   const scenes = ctx.registry.scenePlaces;
-  // Każda para wypowiedź–dowód, która się potwierdza (przed wyborem jednej na dowód) — do alibi z ciągu pobytów.
+  const refutedByEvidence = new Set(lies.map((l) => l.claimId));
   const supported: Array<{ claim: Testimony; evidenceId: string }> = [];
   for (const c of claims) {
     if (c.subject !== c.origin.speakerId || c.polarity !== 'affirmed' || !LOCATION_PREDICATES.has(c.predicate) || c.habitual) continue;
+    if (refutedByEvidence.has(c.id)) continue;
     for (const e of evidence) {
       if (relate(c, e, ctx) !== 'supports') continue;
       const evidenceId = evidenceIdOf(e);
@@ -867,16 +792,13 @@ export function deriveFindings(input: FindingsInput): Findings {
       if (known?.alibi) continue;
       const span = spanOf(c, ctx.axis, ctx.deathWindow);
       const elsewhere = scenes.length > 0 && scenes.every((p) => placeRelation(c.place, p, ctx.registry) === 'different');
-      // Potwierdzone dowodem WYJŚCIE z miejsca zdarzenia przed oknem zgonu też jest alibi (o ile nic
-      // nie stawia tej osoby z powrotem na miejscu w oknie — wtedy ustala to kłamstwo o czyn niżej).
+      // Potwierdzone wyjście z miejsca zdarzenia przed oknem zgonu też daje alibi.
       const leftScene =
         c.predicate === 'departure' &&
         !!span &&
         !!ctx.deathWindow &&
         span.hi < ctx.deathWindow.lo &&
         scenes.some((p) => placeRelation(c.place, p, ctx.registry) === 'same');
-      // Alibi to pobyt gdzie indziej przez CAŁE okno zgonu — pub do 21:44 przy oknie 21:30–22:30 to
-      // tylko jego część. I nie ma alibi ten, kto sam mówi, że w oknie wrócił na miejsce zdarzenia.
       const w = ctx.deathWindow;
       const covers = !!span && !!w && span.lo <= w.lo + SAME_MOMENT_MIN && span.hi >= w.hi - SAME_MOMENT_MIN;
       const backAtScene =
@@ -894,7 +816,6 @@ export function deriveFindings(input: FindingsInput): Findings {
         evidenceFactId: e.id,
         alibi: ((elsewhere && covers) || leftScene) && !backAtScene,
       };
-      // Ten sam dowód potwierdza kilka wypowiedzi — liczy się ta, z której wynika alibi.
       if (known) {
         if (entry.alibi) Object.assign(known, entry);
         continue;
@@ -903,19 +824,15 @@ export function deriveFindings(input: FindingsInput): Findings {
     }
   }
 
-  // Twierdzenia już obalone dowodem nie tworzą rozbieżności ani potwierdzeń z innymi świadkami — ich
-  // fałsz jest ustalony, a zestawianie ich z cudzymi zeznaniami dawałoby rozbieżności bez treści
-  // („przy bramie był dozorca" wobec obalonego „resztę wieczoru byłem u siebie").
+  // Twierdzenia obalone dowodem nie tworzą rozbieżności z innymi świadkami.
   const refutedClaims = new Set(lies.filter((l) => l.kind === 'evidence').map((l) => l.claimId));
-  // 2. Zeznanie wobec zeznania — ta sama osoba albo dwie różne.
+  // 2. Zeznania wobec zeznań.
   for (let i = 0; i < claims.length; i++) {
     for (let j = i + 1; j < claims.length; j++) {
       const a = claims[i];
       const b = claims[j];
       const sameSpeaker = a.origin.speakerId === b.origin.speakerId;
       const refutedPair = !sameSpeaker && (refutedClaims.has(a.id) || refutedClaims.has(b.id));
-      // „Byliśmy tam sami" wobec cudzej obecności w tym samym miejscu i czasie — tylko między RÓŻNYMI
-      // osobami. Własne „nikogo" ma domyślne zastrzeżenie wobec osób, które ta sama osoba wymienia.
       const absence = sameSpeaker ? null : absenceConflict(a, b, ctx, claims) ? [a, b] : absenceConflict(b, a, ctx, claims) ? [b, a] : null;
       if (absence) {
         if (!refutedPair) pushCross(a, b, absence[1]);
@@ -925,25 +842,20 @@ export function deriveFindings(input: FindingsInput): Findings {
       if (rel === 'unrelated') continue;
       if (rel === 'contradicts' && movedBetween(a, b, [...claims, ...evidence], ctx)) continue;
       if (sameSpeaker) {
-        // Sprzeczność w obrębie jednej odpowiedzi to autokorekta w toku mówienia, nie dwie wersje.
+        // Sprzeczność w jednej odpowiedzi to autokorekta.
         if (rel !== 'contradicts' || a.origin.messageId === b.origin.messageId) continue;
         pushOwn(a, b, a.polarity !== b.polarity ? 'internal' : 'inconsistency');
         continue;
       }
       if (rel === 'contradicts') {
-        // Zaprzeczenie dotyczące CUDZEJ osoby („nikt nie wychodził", „jej tam nie było") jest
-        // rozbieżnością tylko wtedy, gdy mówiący sam był wtedy na miejscu.
+        // Zaprzeczenie dotyczące innej osoby liczy się tylko, gdy mówiący był wtedy na miejscu.
         const denial = [a, b].find((f) => f.polarity === 'denied' && f.subject !== f.origin.speakerId);
         if (denial && !observedWhile(denial, denial === a ? b : a, claims, ctx)) continue;
         if (refutedPair) continue;
         pushCross(a, b, a);
         continue;
       }
-      // Potwierdzenie POBYTU osoby przez innego świadka — tylko gdy jedno z nich mówi o sobie, oba
-      // podają czas i to ta sama chwila. Bez czasu „widziałem go przy bramie" (o 20:30) „potwierdzało"
-      // jego powrót o 21:40; obalone twierdzenie nie ma czego potwierdzać. Godzina pożyczona z innego zdania
-      // nie jest chwilą tego faktu, a dwa pobyty, które się tylko stykają (19:00–19:10 i od 19:10), to dwie
-      // kolejne chwile, nie ta sama — „w gabinecie do 19:10" nie potwierdza „w salonie od 19:10".
+      // Potwierdzenie pobytu przez innego świadka: oba fakty z godziną i ta sama chwila.
       if (!LOCATION_PREDICATES.has(a.predicate) || !LOCATION_PREDICATES.has(b.predicate) || refutedPair) continue;
       if (a.timeBorrowed || b.timeBorrowed) continue;
       const sa = spanOf(a, ctx.axis, ctx.deathWindow);
@@ -958,9 +870,7 @@ export function deriveFindings(input: FindingsInput): Findings {
         confirmedBy: other.origin.speakerId,
         claimId: owner.id,
         supportingId: other.id,
-        // Podpis z pól faktu (pobyt, miejsce) — potwierdzone jest POŁOŻENIE osoby, a nie to, co model
-        // napisał w podpisie jej wypowiedzi („zamykanie bramy" potwierdzone tym, że „dozorca tam był").
-        // Gdy jedno miejsce leży w drugim, potwierdzone jest tylko to OGÓLNIEJSZE („salon" wobec „dom").
+        // Potwierdzone jest położenie osoby, więc podpis bierzemy z pól faktu.
         label: factLabel(
           { ...owner, label: undefined, place: strictlyWithin(owner.place, other.place, ctx.registry) ? other.place : owner.place },
           ctx.registry,
@@ -970,14 +880,9 @@ export function deriveFindings(input: FindingsInput): Findings {
     }
   }
 
-  // 3. Przyznania — wyłącznie z faktów twierdzących o sobie, związanych z przestępstwem. Ten sam czyn
-  // opowiedziany drugi raz („popchnąłem go", potem „popchnąłem go z całej siły na regał") to JEDNO
-  // przyznanie — śmierć jest jedna, więc przyznania do czynu jednej osoby scalamy zawsze, a elementy —
-  // gdy to ta sama czynność na tym samym przedmiocie.
+  // 3. Przyznania. Ten sam czyn opisany kilka razy to jedno przyznanie.
   const factById = new Map(claims.map((c) => [c.id, c] as const));
-  // Kto przyznał się do samego ataku — od tego zależy, czy ukrycie zwykłej rzeczy jest zacieraniem śladów.
   const actBy = new Set(claims.filter((c) => !c.habitual && admissionOf(c, ctx)?.scope === 'act').map((c) => c.origin.speakerId));
-  // Odpowiedzi, w których osoba przyznała się do samego ataku — tam pada pełna, ostateczna wersja.
   const actAnswers = new Set(claims.filter((c) => !c.habitual && admissionOf(c, ctx)?.scope === 'act').map((c) => c.origin.messageId));
   for (const c of claims) {
     if (c.habitual) continue;
@@ -992,9 +897,7 @@ export function deriveFindings(input: FindingsInput): Findings {
     });
     if (dup) dup.memberIds = Array.from(new Set([...(dup.memberIds ?? []), c.id]));
     if (dup) {
-      // Ten sam element opowiedziany najpierw w wersji obronnej („musiałem przypadkiem usunąć historię"), a potem
-      // w odpowiedzi z przyznaniem do ataku („skasowałem historię") — cytatem głównym jest pełne przyznanie,
-      // wcześniejsza wersja zostaje obok.
+      // Jeśli ten sam element padł wcześniej w wersji obronnej, cytatem głównym zostaje przyznanie.
       if (dup.scope === 'element' && actAnswers.has(adm.messageId) && !actAnswers.has(dup.messageId)) {
         const earlier = dup.quote;
         Object.assign(dup, { quote: adm.quote, factId: adm.factId, messageId: adm.messageId, label: adm.label });
@@ -1009,25 +912,20 @@ export function deriveFindings(input: FindingsInput): Findings {
     admissions.push(adm);
   }
 
-  // Alibi to potwierdzenie pobytu gdzie indziej w oknie zgonu. Gdy ta sama osoba ma kłamstwo
-  // obalone dowodem, istotne dla zarzutu, alibi NIE jest potwierdzone — materiał się wyklucza.
-  // Karta pisała wtedy „alibi potwierdzone" obok „kłamstwa: 1 (istotne dla zarzutu: 1)".
+  // Osoba z kłamstwem o czyn nie ma potwierdzonego alibi.
   const claimById = new Map(claims.map((c) => [c.id, c] as const));
   const same = (x: string, y: string) => {
     const a = claimById.get(x);
     const b = claimById.get(y);
     return !!a && !!b && a.origin.speakerId === b.origin.speakerId && relate(a, b, ctx) === 'supports';
   };
-  // Potwierdzenia tej samej rzeczy (parafrazy: „wyjazd" i „wyjazd z parkingu") przez tę samą osobę — raz.
   const supports = witnessSupport.filter(
     (w, i) =>
       !witnessSupport
         .slice(0, i)
         .some((x) => x.suspectId === w.suspectId && x.confirmedBy === w.confirmedBy && (x.claimId === w.claimId || same(x.claimId, w.claimId)))
   );
-  // Przyznanie do czynu odwołuje wcześniejszą wersję tej osoby: jej twierdzenia sprzed przyznania o INNYCH osobach
-  // („widziałam, jak Nowak uciekał tylnym wyjściem" — o osobie, którą wskazała jako sprawcę) nie tworzą już
-  // rozbieżności z tymi osobami.
+  // Twierdzenia sprzed przyznania o innych osobach nie tworzą już rozbieżności.
   const confessedAt = new Map<string, number>();
   for (const a of admissions) {
     if (a.scope !== 'act') continue;
@@ -1040,11 +938,8 @@ export function deriveFindings(input: FindingsInput): Findings {
   };
   const standing = crossWitness.filter((c) => !crossWitnessFactIds(c).some(withdrawn));
   const story = withdrawnStory(claims, evidence, confessedAt, ctx);
-  // Po przyznaniu się do czynu osoba odwołuje części swojej dawnej opowieści („nie było żadnego napastnika").
-  // Zaprzeczenie w odpowiedzi z przyznaniem wcześniejszemu WŁASNEMU twierdzeniu to odwołanie tej opowieści, a nie
-  // nowe kłamstwo do wykazania — kłamstwem jest cała dawna wersja, co ustala samo przyznanie. Odwołany fakt
-  // znika z ustaleń; za kłamstwo uchodziłby inaczej także prawdziwy fragment, któremu model błędnie przypisał
-  // zaprzeczenie. Odwrotny kierunek (najpierw przeczył, potem przyznał) zostaje zmianą wersji.
+  // Zaprzeczenie własnego twierdzenia w odpowiedzi z przyznaniem to odwołanie dawnej wersji, a nie zmiana
+  // wersji.
   const keptLies = lies.filter((l) => {
     if (story.has(l.claimId) && l.kind !== 'evidence') return false;
     if (l.kind !== 'internal') return true;
@@ -1068,7 +963,6 @@ export function deriveFindings(input: FindingsInput): Findings {
   for (const a of admissions) {
     if (a.scope !== 'element') continue;
     const members = [a.factId, ...(a.memberIds ?? [])].map((id) => factById.get(id)).filter((g): g is Testimony => !!g);
-    // Kilka opisów jednego elementu („wyłączyłem alarm, wybiłem okno") — podpis z rodzaju czynności i przedmiotów.
     if (members.length > 1 || a.label === 'Element czynu') a.label = elementLabel(members, ctx.registry, caseData) || a.label;
   }
   return {
@@ -1086,10 +980,10 @@ export function deriveFindings(input: FindingsInput): Findings {
   };
 }
 
-/** Alibi z ciągu potwierdzonych miejsc pobytu. Osoba, której dowód potwierdza WYJŚCIE z miejsca zdarzenia przed
- *  oknem zgonu i przyjście gdzie indziej (a potem pobyt tam), była przez cały ten czas poza miejscem zdarzenia —
- *  w drodze, a potem na miejscu. Samo wyjście albo sam pobyt od połowy okna alibi nie dają; razem, gdy pokrywają
- *  całe okno, tak. Alibi dostają wszystkie potwierdzenia, które się na to złożyły. */
+/**
+ * Alibi z ciągu potwierdzonych pobytów: wyjście z miejsca zdarzenia, przyjście gdzie indziej i pobyt tam razem
+ * pokrywają okno zgonu.
+ */
 function alibiFromWhereabouts(
   confirmations: Confirmation[],
   supported: Array<{ claim: Testimony; evidenceId: string }>,
@@ -1118,7 +1012,6 @@ function alibiFromWhereabouts(
       const next = entries.filter((x) => x.at >= e.at).sort((x, y) => x.at - y.at)[0];
       if (next) parts.push({ c: e.c, lo: e.at, hi: next.at }, { c: next.c, lo: next.at, hi: next.at });
     }
-    // Pokrycie okna sumą odcinków (z tolerancją chwili na stykach).
     let reach = w.lo + SAME_MOMENT_MIN;
     const used = new Set<string>();
     for (const p of parts.sort((x, y) => x.lo - y.lo)) {
@@ -1132,7 +1025,6 @@ function alibiFromWhereabouts(
     const back = claims.some((g) => {
       if (g.origin.speakerId !== suspect || g.subject !== suspect || g.polarity !== 'affirmed' || !LOCATION_PREDICATES.has(g.predicate) || !atScene(g)) return false;
       const sg = spanOf(g, ctx.axis, ctx.deathWindow);
-      // Wyjście z miejsca zdarzenia przed oknem to część alibi, nie powrót.
       return !!sg && sg.lo <= w.hi && w.lo <= sg.hi && !(g.predicate === 'departure' && sg.hi <= w.lo + SAME_MOMENT_MIN);
     });
     if (back) continue;
@@ -1141,10 +1033,10 @@ function alibiFromWhereabouts(
   return out;
 }
 
-/** Rodzaj czynności jako rzeczownik — podpis przyznania i wpisu osi („Zacieranie śladów — alarm, okno"). */
+/** Rodzaj czynności jako rzeczownik do podpisów. */
 export const ACTION_NOUN = ACTION_KIND;
 
-/** Nazwy przedmiotów faktów — bez powtórzeń, w kolejności opowieści. */
+/** Nazwy przedmiotów bez powtórzeń. */
 function objectNames(facts: Fact[], registry: CaseRegistry, caseData: CaseData): string[] {
   const out: string[] = [];
   for (const f of facts) {
@@ -1154,13 +1046,15 @@ function objectNames(facts: Fact[], registry: CaseRegistry, caseData: CaseData):
         ? `ciało — ${nameOf('victim', caseData)}`
         : f.object.startsWith('other:')
           ? f.object.slice(6)
-          : registry.objects.find((o) => o.key === f.object)?.name ?? nameOf(f.object, caseData);
+          : registry.objects.some((o) => o.key === f.object)
+            ? spokenObjectName(f, registry)
+            : nameOf(f.object, caseData);
     if (name && !out.some((x) => x === name || sameObject(`other:${x}`, `other:${name}`, registry))) out.push(name);
   }
   return out;
 }
 
-/** Podpis zgrupowanej czynności: rodzaj i przedmioty — „Zacieranie śladów — alarm, okno". */
+/** Podpis grupy czynności, np. „Zacieranie śladów — listy, zdjęcia”. */
 export function elementLabel(facts: Fact[], registry: CaseRegistry, caseData: CaseData): string {
   const type = facts[0]?.actionType;
   if (!type || facts[0].predicate !== 'action') return '';
@@ -1168,10 +1062,10 @@ export function elementLabel(facts: Fact[], registry: CaseRegistry, caseData: Ca
   return names.length > 0 ? `${ACTION_NOUN[type]} — ${names.slice(0, 4).join(', ')}` : ACTION_NOUN[type];
 }
 
-/** Dawna wersja osoby, która przyznała się do czynu: jej wcześniejsze twierdzenia o INNYCH osobach (kto ją
- *  zaatakował, kogo widziała, co zrobiła osoba trzecia), których nic w materiale nie potwierdza — ani dowód, ani
- *  inny świadek, ani ona sama po przyznaniu. Potwierdzone fragmenty (np. że ktoś naprawdę przyszedł o 18:30)
- *  zostają: przyznanie nie czyni nieprawdą wszystkiego, co osoba wcześniej powiedziała. */
+/**
+ * Fakty z porzuconej wersji: wcześniejsze twierdzenia o innych osobach, których nie potwierdza dowód, inny
+ * świadek ani późniejsze zeznanie tej osoby.
+ */
 function withdrawnStory(claims: Testimony[], evidence: Fact[], confessedAt: Map<string, number>, ctx: RelationContext): Set<string> {
   const out = new Set<string>();
   const isOther = (id: string | undefined, speaker: string) => !!id && id !== speaker && id !== 'victim' && id !== ANYONE && (/^S[1-4]$/.test(id) || id.startsWith('other:'));
@@ -1190,7 +1084,6 @@ function withdrawnStory(claims: Testimony[], evidence: Fact[], confessedAt: Map<
       evidence.some(
         (e) =>
           relate(c, e, ctx) === 'supports' ||
-          // „Widziałem go, jak podchodził do drzwi" o 18:30 — dowód stawia tę osobę w tej chwili przy domu.
           (c.predicate === 'sighting' && e.subject === c.object && LOCATION_PREDICATES.has(e.predicate) && near(c, e))
       ) ||
       claims.some((g) => g !== c && (g.origin.speakerId !== speaker || g.origin.seq >= since) && relate(c, g, ctx) === 'supports');
@@ -1199,8 +1092,7 @@ function withdrawnStory(claims: Testimony[], evidence: Fact[], confessedAt: Map<
   return out;
 }
 
-/** Fakty z przyznania (odpowiedzi od pierwszego przyznania do czynu), które potwierdza niezależny dowód: ta sama
- *  chwila, miejsce, kontakt albo czynność — albo ślad osoby na przedmiocie, o którym mówi przyznanie. */
+/** Fakty z przyznania potwierdzone dowodem. */
 function corroborationsOf(claims: Testimony[], evidence: Fact[], confessedAt: Map<string, number>, ctx: RelationContext): Corroboration[] {
   const out: Corroboration[] = [];
   const handles = new Set<Fact['predicate']>(['action', 'possession']);
@@ -1208,7 +1100,7 @@ function corroborationsOf(claims: Testimony[], evidence: Fact[], confessedAt: Ma
     const since = confessedAt.get(c.origin.speakerId);
     if (since === undefined || c.origin.seq < since || c.habitual || c.polarity !== 'affirmed' || c.subject !== c.origin.speakerId) continue;
     for (const e of evidence) {
-      if (out.some((x) => x.evidenceFactId === e.id)) continue;
+      if (out.some((x) => x.evidenceFactId === e.id || (x.evidenceId === evidenceIdOf(e) && x.claimId === c.id))) continue;
       const handled =
         handles.has(c.predicate) &&
         handles.has(e.predicate) &&
@@ -1216,14 +1108,19 @@ function corroborationsOf(claims: Testimony[], evidence: Fact[], confessedAt: Ma
         sameObject(c.object, e.object, ctx.registry) &&
         placeRelation(c.place, e.place, ctx.registry) !== 'different';
       if (!handled && relate(c, e, ctx) !== 'supports') continue;
+      // Położenie i kontakt potwierdza tylko zgodna godzina.
+      const timed = !!spanOf(withOwnTime(c), ctx.axis, ctx.deathWindow) && !!spanOf(e, ctx.axis, ctx.deathWindow);
+      if (!handled && (LOCATION_PREDICATES.has(c.predicate) || c.predicate === 'contact') && !timed) continue;
       out.push({ suspectId: c.origin.speakerId, evidenceId: evidenceIdOf(e), claimId: c.id, evidenceFactId: e.id });
     }
   }
   return out;
 }
 
-/** Fakty odwołanej (albo obalonej dowodem) wersji POBYTU: pobyt, którego osoba się wyparła albo któremu przeczy
- *  dowód, oraz wszystko, co ta sama osoba opowiedziała w TEJ SAMEJ odpowiedzi o tym miejscu i czasie. */
+/**
+ * Fakty odwołanej albo obalonej wersji pobytu wraz z tym, co osoba powiedziała o tym miejscu w tej samej
+ * odpowiedzi.
+ */
 function retractedVersion(lies: EngineLie[], claims: Testimony[], ctx: RelationContext): string[] {
   const out = new Set<string>();
   const byId = new Map(claims.map((c) => [c.id, c] as const));
@@ -1244,13 +1141,7 @@ function retractedVersion(lies: EngineLie[], claims: Testimony[], ctx: RelationC
   return Array.from(out).sort();
 }
 
-/** Dwa wejścia (albo dwa wyjścia) tej samej osoby o różnych godzinach to dwie WIZYTY, a nie dwie
- *  wersje, gdy pomiędzy nimi ta osoba mogła się ruszyć:
- *  - ruch przeciwny podany z godziną pomiędzy nimi (wyjście między wejściami);
- *  - ruch przeciwny w tym miejscu podany BEZ godziny („przyjechałam pod halę, kierownik mnie
- *    wpuścił") — nie da się go umieścić w czasie, a niepewność nie może dawać sprzeczności;
- *  - pobyt tej osoby gdzie indziej pomiędzy nimi (była w domu, więc musiała wrócić).
- *  Liczą się zeznania i fakty z akt (nagranie wejścia, przejazd) o tej osobie. */
+/** Dwa wejścia (albo wyjścia) o różnych godzinach to dwie wizyty, jeśli między nimi osoba mogła się przemieścić. */
 function movedBetween(a: Testimony, b: Testimony, facts: Fact[], ctx: RelationContext): boolean {
   if (a.predicate !== b.predicate || (a.predicate !== 'arrival' && a.predicate !== 'departure')) return false;
   const sa = spanOf(a, ctx.axis, ctx.deathWindow);
@@ -1271,16 +1162,10 @@ function movedBetween(a: Testimony, b: Testimony, facts: Fact[], ctx: RelationCo
   });
 }
 
-/** Jedna nieprawdziwa wersja to JEDNA sprzeczność — niezależnie od tego, z iloma zdaniami ją zestawiono.
- *  - Kłamstwo wobec dowodu: jeden wpis na twierdzenie (pozostałe podstawy — w `more`).
- *  - Twierdzenie obalone dowodem nie wraca jako „zmiana wersji" ani „niespójność" — jego fałsz już
- *    ustalono; niespójność, której stroną jest obalone twierdzenie, tłumaczy właśnie to kłamstwo.
- *  - Zmiany i niespójności wersji jednej osoby: jeden wpis na grupę powiązanych ze sobą zdań. */
+/** Scala kłamstwa tak, żeby jedna nieprawdziwa wersja była jedną pozycją. */
 export function consolidateLies(lies: EngineLie[], same: (a: string, b: string) => boolean = () => false): EngineLie[] {
   const evidence = new Map<string, EngineLie>();
   for (const l of lies.filter((x) => x.kind === 'evidence')) {
-    // Ta sama nieprawdziwa wersja powtórzona w kolejnej odpowiedzi („nigdzie nie wychodziłem z domu", potem
-    // „nigdzie nie wychodziłem") to jedno kłamstwo — liczone raz, z obiema wypowiedziami w jego faktach.
     const hit = evidence.get(l.claimId) ?? [...evidence.values()].find((e) => e.suspectId === l.suspectId && same(e.claimId, l.claimId));
     if (!hit) {
       evidence.set(l.claimId, { ...l, factIds: [l.claimId, l.basisFactId], messageIds: [l.messageId], more: [] });
@@ -1295,7 +1180,6 @@ export function consolidateLies(lies: EngineLie[], same: (a: string, b: string) 
   const refuted = new Set(lies.filter((x) => x.kind === 'evidence').map((x) => x.claimId));
 
   const own = lies.filter((x) => x.kind !== 'evidence' && !refuted.has(x.claimId) && !(x.kind === 'inconsistency' && refuted.has(x.basisFactId)));
-  // Grupy powiązanych zdań jednej osoby (spójne składowe par sprzeczności).
   const parent = new Map<string, string>();
   const find = (x: string): string => {
     const p = parent.get(x) ?? x;
@@ -1320,10 +1204,8 @@ export function consolidateLies(lies: EngineLie[], same: (a: string, b: string) 
   }
   const merged: EngineLie[] = [];
   for (const group of groups.values()) {
-    // Odwołana wersja (zaprzeczenie → twierdzenie) ma pierwszeństwo przed niespójnością.
     const rep = group.find((l) => l.kind === 'internal') ?? group[0];
     const ids = Array.from(new Set(group.flatMap((l) => [l.claimId, l.basisFactId])));
-    // Parafrazy tej samej wypowiedzi („wyszłam koło 20:10", „wyszłam o 20:10") to jedna wypowiedź.
     const listed: string[] = [rep.claimId, rep.basisFactId];
     const extra = ids.filter((id) => {
       if (listed.includes(id) || listed.some((l) => same(l, id))) return false;
@@ -1341,8 +1223,7 @@ export function consolidateLies(lies: EngineLie[], same: (a: string, b: string) 
   return [...evidence.values(), ...merged];
 }
 
-/** Ustalenia, w których bierze udział którykolwiek ze wskazanych faktów — to, co odsłoniła
- *  właśnie udzielona odpowiedź. */
+/** Ustalenia dotyczące wskazanych faktów — to, co wniosła ostatnia odpowiedź. */
 export function findingsInvolving(findings: Findings, factIds: Iterable<string>): Findings {
   const ids = new Set(factIds);
   return {
@@ -1354,7 +1235,7 @@ export function findingsInvolving(findings: Findings, factIds: Iterable<string>)
   };
 }
 
-/** Nota o kłamstwie dla rozmowy i osi czasu — złożona z ustalenia, a nie z opisu modelu. */
+/** Nota o kłamstwie do rozmowy i osi czasu. */
 export function describeLie(lie: EngineLie, caseData: CaseData): string {
   const who = nameOf(lie.suspectId, caseData);
   const said = quotedWithClock(lie.statement, lie.statementClock);
@@ -1366,14 +1247,35 @@ export function describeLie(lie: EngineLie, caseData: CaseData): string {
   return `${who}: ${said}. Dowód ${inQuotes(label)} wskazuje: ${lie.basis}`;
 }
 
-/** Przyznania do werdyktu — wyłącznie ustalenia silnika (po scaleniu powtórzeń tego samego czynu).
- *  Lista zbierana w trakcie rozmowy zawierała każde przyznanie z każdej odpowiedzi osobno, więc ten sam
- *  czyn opowiedziany dwa razy stał w raporcie dwa razy, a reguły dodane później jej nie obejmowały. */
-export function admissionsForVerdict(findings: Findings | undefined): Array<{ suspectId: SuspectId; quote: string; scope: 'act' | 'element' }> {
-  return (findings?.admissions ?? []).map((a) => ({ suspectId: a.suspectId, quote: a.quote, scope: a.scope }));
+/** Przyznania do werdyktu (po scaleniu powtórzeń). */
+export function admissionsForVerdict(
+  findings: Findings | undefined
+): Array<{ suspectId: SuspectId; quote: string; scope: 'act' | 'element'; label?: string }> {
+  return (findings?.admissions ?? []).map((a) => ({ suspectId: a.suspectId, quote: a.quote, scope: a.scope, ...(a.label ? { label: a.label } : {}) }));
 }
 
-/** Kłamstwa silnika w kształcie raportu. Jedyne źródło `detectedLies` — model niczego tu nie dodaje. */
+/** Potwierdzenia przyznania do raportu. */
+export function toCorroborations(
+  findings: Findings | undefined,
+  claims: Fact[],
+  evidenceFacts: Fact[]
+): NonNullable<VerdictReasoning['corroborations']> {
+  // Jedna pozycja na dowód — ta, w której słowa najbardziej się pokrywają.
+  const best = new Map<string, { suspectId: SuspectId; evidenceId: string; said: string; basis: string; score: number }>();
+  for (const c of findings?.corroborations ?? []) {
+    const said = claims.find((f) => f.id === c.claimId);
+    const basis = evidenceFacts.find((f) => f.id === c.evidenceFactId);
+    if (!said || !basis) continue;
+    const score = sharedTokenCount(said.quote, basis.quote, 4);
+    const key = `${c.suspectId}|${c.evidenceId}`;
+    const known = best.get(key);
+    if (known && known.score >= score) continue;
+    best.set(key, { suspectId: c.suspectId, evidenceId: c.evidenceId, said: cleanQuote(said.quote), basis: cleanQuote(basis.quote), score });
+  }
+  return Array.from(best.values()).map(({ score: _score, ...rest }) => rest);
+}
+
+/** Kłamstwa w formacie raportu. */
 export function toDetectedLies(findings: Findings | undefined, caseData: CaseData): VerdictReasoning['detectedLies'] {
   const out: VerdictReasoning['detectedLies'] = [];
   for (const l of (findings?.lies ?? []).filter((x) => x.kind !== 'inconsistency')) {
@@ -1395,7 +1297,7 @@ export function toDetectedLies(findings: Findings | undefined, caseData: CaseDat
   return out;
 }
 
-/** Potwierdzenia wersji osoby przez innych świadków — pogrupowane po potwierdzanym fakcie. */
+/** Potwierdzenia przez innych świadków, pogrupowane po fakcie. */
 export function toWitnessSupport(findings: Findings | undefined, caseData: CaseData): VerdictReasoning['crossWitnessSupport'] {
   const out: VerdictReasoning['crossWitnessSupport'] = [];
   const byClaim = new Map<string, WitnessSupport[]>();
@@ -1403,11 +1305,9 @@ export function toWitnessSupport(findings: Findings | undefined, caseData: CaseD
   for (const list of byClaim.values()) {
     const owner = list[0].suspectId;
     const name = nameOf(owner, caseData);
-    // Podpis faktu nie powtarza nazwiska właściciela („Jan Nowak — Jan Nowak przy bramie").
     const label = list[0].label.split(name).join(' ').replace(/^[\s—–,-]+|[\s—–,-]+$/g, '').replace(/\s{2,}/g, ' ') || 'pobyt';
     const fact = `${name} — ${label.charAt(0).toLocaleLowerCase('pl-PL')}${label.slice(1)}`;
     const confirmedBy = Array.from(new Set(list.map((w) => w.confirmedBy)));
-    // Dwie wypowiedzi tej samej osoby o tym samym (ten sam podpis) to jedna pozycja w raporcie.
     const same = out.find((x) => x.about === owner && x.fact === fact);
     if (same) {
       same.confirmedBy = Array.from(new Set([...same.confirmedBy, ...confirmedBy]));

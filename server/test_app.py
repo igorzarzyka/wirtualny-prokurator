@@ -1,13 +1,8 @@
-"""Minimalne testy Flaskowego backendu — walidacja i ścieżki błędów, bez
-wywoływania prawdziwego dostawcy LLM (tak jak w Vitest po stronie frontendu:
-logika czysta i walidacja tak, sieciowe wywołania do prawdziwego API —
-świadomie nie).
+"""Testy backendu Flask: walidacja i ścieżki błędów, bez wywołań dostawcy.
 
-`app.py` liczy PROVIDER/API_KEY raz, przy imporcie modułu — testy
-przeładowują moduł (`importlib.reload`) z podmienionymi zmiennymi
-środowiskowymi, żeby przetestować oba warianty (klucz skonfigurowany / brak
-klucza). `load_dotenv` jest przy tym wyciszone, żeby testy przypadkiem nie
-podczytały prawdziwego .env z korzenia repo (które ma prawdziwy klucz).
+`app.py` ustala PROVIDER/API_KEY przy imporcie, więc testy przeładowują moduł
+(`importlib.reload`) z podmienionymi zmiennymi środowiskowymi. `load_dotenv`
+jest wyciszone, żeby testy nie wczytały prawdziwego .env.
 """
 
 import importlib
@@ -126,9 +121,8 @@ def test_timeout_from_payload_reaches_upstream(app_with_key, monkeypatch):
 
 
 def test_model_fallback_keys_match_known_models(app_with_key):
-    # MODEL_FALLBACKS jest kluczowany dokładnie nazwą modelu z MODELS —
-    # literówka w kluczu nie rzuca błędu, tylko po cichu wyłącza fallback
-    # (MODEL_FALLBACKS.get(model, []) → []).
+    # Klucze MODEL_FALLBACKS muszą być nazwami modeli z MODELS — literówka
+    # wyłączyłaby fallback bez żadnego błędu.
     all_known_models = {
         m for tiers in app_with_key.MODELS.values() for m in tiers.values()
     }

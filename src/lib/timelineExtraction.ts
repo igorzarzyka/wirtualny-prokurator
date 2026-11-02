@@ -1,16 +1,15 @@
-/** Okna tekstu wokół wzmianki — granice zdania i cytat do dymka mapy. Wyłącznie struktura tekstu
- *  (interpunkcja, skróty), bez rozpoznawania znaczenia słów. Etykiety osi czasu powstają z faktów. */
+/** Granice zdania i cytat do dymka mapy — tylko struktura tekstu. */
 
-/** Skróty, po których kropka NIE kończy zdania. */
+/** Skróty, po których kropka nie kończy zdania. */
 const ABBREVIATIONS = new Set([
   'ul', 'al', 'pl', 'os', 'nr', 'godz', 'ok', 'tj', 'np', 'dr', 'prof', 'mgr', 'inż', 'św', 'gen', 'tzw', 'im', 'lok',
   'm', 'r', 'ks', 'płk', 'mjr', 'kpt', 'mec', 'adw', 'tel', 'wg', 'pn', 'pt', 'sob', 'niedz',
 ]);
 
-/** Czy znak na pozycji `i` kończy zdanie: nowa linia albo kropka/wykrzyknik/pytajnik, po których
- *  (za ewentualnym cudzysłowem) stoi wielka litera albo koniec tekstu. Wielokropek w środku
- *  wypowiedzi („i... to było") i skróty („ul. Puławska") NIE kończą zdania — inaczej cytat w dymku
- *  mapy urywałby się w pół myśli. */
+/**
+ * Czy znak kończy zdanie: nowa linia albo kropka/wykrzyknik/pytajnik przed wielką literą lub końcem tekstu.
+ * Wielokropek i skróty nie kończą zdania.
+ */
 function isSentenceEnd(text: string, i: number): boolean {
   const ch = text[i];
   if (ch === '\n') return true;
@@ -27,7 +26,7 @@ function isSentenceEnd(text: string, i: number): boolean {
   return j >= text.length || /[A-ZĄĆĘŁŃÓŚŹŻ„"«]/.test(text[j]);
 }
 
-/** Znajduje granice zdania (start, end) zawierającego pozycję matchStart w tekście. */
+/** Granice zdania zawierającego `matchStart`. */
 export function sentenceBounds(text: string, matchStart: number, matchEnd: number) {
   let s = 0;
   for (let k = matchStart - 1; k >= 0; k--) {
@@ -46,7 +45,7 @@ export function sentenceBounds(text: string, matchStart: number, matchEnd: numbe
   return { start: s, end: e };
 }
 
-/** Tekst przycięty do `maxLen` na granicy słowa, z wielokropkiem — nigdy w pół wyrazu. */
+/** Tekst przycięty do `maxLen` na granicy słowa, z wielokropkiem. */
 export function truncateAtWord(text: string, maxLen: number): string {
   const s = (text ?? '').replace(/\s+/g, ' ').trim();
   if (s.length <= maxLen) return s;
@@ -54,8 +53,7 @@ export function truncateAtWord(text: string, maxLen: number): string {
   return `${s.slice(0, cut > maxLen * 0.5 ? cut : maxLen - 1).replace(/[,;:\s]+$/, '')}…`;
 }
 
-/** Cytat do dymka: zdanie z wypowiedzi, w którym pada `needle` (np. nazwa miejsca); gdy nazwy
- *  nie da się znaleźć — początek wypowiedzi. Zawsze na granicy słowa. */
+/** Cytat do dymka: zdanie z `needle`, a gdy go nie ma — początek wypowiedzi. */
 export function quoteAround(text: string, needle: string, maxLen = 160): string {
   const low = (text ?? '').toLowerCase();
   const n = (needle ?? '').toLowerCase().trim();
@@ -68,7 +66,7 @@ export function quoteAround(text: string, needle: string, maxLen = 160): string 
   return sentenceContaining(text, idx, idx + Math.max(1, n.length), maxLen);
 }
 
-/** Wyciąga zdanie zawierające pozycję match — używane jako cytat w popup mapy. */
+/** Zdanie zawierające pozycję dopasowania (cytat w dymku mapy). */
 export function sentenceContaining(text: string, matchStart: number, matchEnd: number, maxLen = 160): string {
   const { start, end } = sentenceBounds(text, matchStart, matchEnd);
   return truncateAtWord(text.slice(start, end), maxLen);

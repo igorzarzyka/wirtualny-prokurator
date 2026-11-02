@@ -1,9 +1,7 @@
 import { anchorQuote } from './quoteAnchor';
-/** Czysta logika oceny/porównywania etykiet (bez zależności od Reacta/DOM) — wydzielona
- *  z App.tsx, żeby dało się ją testować jednostkowo bez ciągnięcia całego grafu modułów
- *  komponentu (leaflet/cytoscape/motion). */
+/** Porównywanie i ocena etykiet (bez Reacta i DOM). */
 
-/** Normalizacja etykiety do porównań semantycznych: bez ⚠, dat, godzin, interpunkcji. */
+/** Normalizacja etykiety: bez ⚠, dat, godzin i interpunkcji. */
 export function semanticLabel(s: string): string {
   return s
     .toLowerCase()
@@ -15,7 +13,7 @@ export function semanticLabel(s: string): string {
     .trim();
 }
 
-/** Czy dwie etykiety opisują to samo (identyczne lub jedna zawiera drugą, min 8 znaków). */
+/** Czy dwie etykiety opisują to samo (równe albo jedna zawiera drugą, min. 8 znaków). */
 export function isSimilarLabel(a: string, b: string): boolean {
   const na = semanticLabel(a);
   const nb = semanticLabel(b);
@@ -34,15 +32,13 @@ function normalizeForQuote(text: string): string {
     .trim();
 }
 
-/** Czy cytat padł w tekście DOSŁOWNIE — z dokładnością do interpunkcji i wielkości liter. */
+/** Czy cytat padł w tekście dosłownie (bez interpunkcji i wielkości liter). */
 export function quoteIsVerbatimIn(quote: string, text: string): boolean {
   const q = normalizeForQuote(quote ?? '');
   return q.length >= 3 && normalizeForQuote(text ?? '').includes(q);
 }
 
-/** Czy cytat naprawdę padł w tekście. Toleruje interpunkcję, wielkość liter i skrót
- *  wielokropkiem — wtedy wymaga, żeby 70% znaczących słów było w tekście. Chroni przed
- *  cytatem wymyślonym przez model (np. „przyznaję się", którego świadek nie powiedział). */
+/** Czy cytat padł w tekście. Przy skrócie wielokropkiem wymaga 70% znaczących słów. */
 export function quoteAppearsInText(quote: string, text: string): boolean {
   const q = normalizeForQuote(quote ?? '');
   const t = normalizeForQuote(text ?? '');
@@ -53,16 +49,10 @@ export function quoteAppearsInText(quote: string, text: string): boolean {
   return words.filter((w) => t.includes(w)).length / words.length >= 0.7;
 }
 
-/** Odfiltrowuje słabe etykiety węzłów — regułami STRUKTURY, nie listą słów.
- *
- *  Etykieta węzła ma być zwięzłą frazą opisującą fakt, a nie przepisanym zdaniem świadka — i to da się sprawdzić bez
- *  znajomości słów:
- *  - długość w rozsądnych granicach;
- *  - nie jest identyfikatorem osoby ani dowodu;
- *  - nie zawiera godziny (czas ma własne pole) i nie jest urwana wielokropkiem;
- *  - nie jest DOSŁOWNYM fragmentem odpowiedzi dłuższym niż cztery słowa — wtedy to przepisane
- *    zdanie, a nie nazwa faktu. Krótka fraza („kolacja w restauracji") bywa dosłowna i nadal jest
- *    dobrą nazwą — niższy próg odrzucałby właśnie takie podpisy i węzły dostawałyby ogólniki. */
+/**
+ * Odrzuca słabe etykiety węzłów: za krótkie lub za długie, będące id, z godziną, urwane wielokropkiem albo
+ * dosłownie przepisane z odpowiedzi (ponad cztery słowa).
+ */
 export function isWeakLabel(label: string, source = ''): boolean {
   const trimmed = (label ?? '').trim();
   if (trimmed.length < 4 || trimmed.length > 50) return true;
@@ -73,7 +63,7 @@ export function isWeakLabel(label: string, source = ''): boolean {
   return false;
 }
 
-/** Słowa, które występują w niemal każdym zeznaniu i nic nie mówią o jego treści. */
+/** Słowa obecne w prawie każdym zeznaniu. */
 const CONTENT_STOP = new Set([
   'byłem', 'byłam', 'było', 'była', 'były', 'jestem', 'wtedy', 'potem', 'później', 'wcześniej', 'tego',
   'który', 'która', 'które', 'gdzie', 'kiedy', 'około', 'godzinie', 'godziny', 'godzina', 'wieczorem',
@@ -81,8 +71,7 @@ const CONTENT_STOP = new Set([
   'mnie', 'sobie', 'jego', 'oraz', 'przez', 'pana', 'pani', 'panie', 'żeby', 'tamtego', 'tutaj',
 ]);
 
-/** Znaczące elementy tekstu: rdzenie słów (5 liter) i godziny. Odmiana („w domu" / „domu",
- *  „e-mail" / „e-maila") nie przeszkadza w porównaniu. */
+/** Znaczące elementy tekstu: rdzenie słów (5 liter) i godziny. */
 export function contentTokens(text: string, stemLength = 5): Set<string> {
   const out = new Set<string>();
   for (const t of (text ?? '').match(/\d{1,2}:\d{2}/g) ?? []) out.add(t.padStart(5, '0'));
@@ -93,9 +82,7 @@ export function contentTokens(text: string, stemLength = 5): Set<string> {
   return out;
 }
 
-/** Krótszy rdzeń (4 litery) zbliża do siebie formy, które przy 5 literach się rozjeżdżają:
- *  „biuro" i „biura", „opuszcza" i „opuszczenie". Używany tam, gdzie porównujemy ETYKIETY
- *  tego samego faktu, a nie całe zdania. */
+/** Krótszy rdzeń (4 litery) do porównywania etykiet tego samego faktu. */
 export function sharedTokenCount(a: string, b: string, stemLength = 5): number {
   const tb = contentTokens(b, stemLength);
   let shared = 0;
@@ -103,15 +90,13 @@ export function sharedTokenCount(a: string, b: string, stemLength = 5): number {
   return shared;
 }
 
-/** Czy dwa teksty mówią o tym samym: podobne etykiety albo co najmniej dwa wspólne znaczące
- *  elementy (rdzeń słowa, godzina). */
+/** Czy dwa teksty mówią o tym samym: podobne etykiety albo co najmniej dwa wspólne elementy. */
 export function statementsMatch(a: string, b: string): boolean {
   if (isSimilarLabel(a, b)) return true;
   return sharedTokenCount(a, b) >= 2;
 }
 
-/** Czy dwa cytaty to ta sama wypowiedź — jeden zawiera drugi po normalizacji (wersja ucięta
- *  i pełna tego samego zdania). */
+/** Czy dwa cytaty to ta sama wypowiedź (jeden zawiera drugi). */
 export function sameQuote(a: string, b: string): boolean {
   const x = normalizeForQuote(a ?? '');
   const y = normalizeForQuote(b ?? '');
@@ -119,7 +104,7 @@ export function sameQuote(a: string, b: string): boolean {
   return x.includes(y) || y.includes(x);
 }
 
-/** Słowa tekstu bez interpunkcji i wielkości liter — do porównań dosłownych ciągów. */
+/** Słowa tekstu bez interpunkcji, małymi literami. */
 function plainWords(s: string): string[] {
   return (s ?? '')
     .toLowerCase()
@@ -127,10 +112,7 @@ function plainWords(s: string): string[] {
     .filter(Boolean);
 }
 
-/** Czy `text` zawiera dosłowny ciąg co najmniej `minWords` kolejnych słów z `source`.
- *  Parafraza („Pan Grabowski twierdzi, że wyszedł przed dziewiątą") przechodzi; przepisane
- *  zdanie innej osoby — nie. Sześć słów to próg, poniżej którego zbieżność bywa przypadkowa
- *  („w piątek wieczorem w biurze"). */
+/** Czy `text` zawiera co najmniej `minWords` kolejnych słów z `source`. Parafraza przechodzi. */
 export function sharesVerbatimRun(text: string, source: string, minWords = 6): boolean {
   const src = plainWords(source);
   if (src.length < minWords) return false;
@@ -143,8 +125,7 @@ export function sharesVerbatimRun(text: string, source: string, minWords = 6): b
   return false;
 }
 
-/** Rzeczowniki odczasownikowe, które model tworzy poprawnie, ale brzmią nienaturalnie
- *  („Wrócenie do biura" zamiast „Powrót do biura"). Wymiana działa na etykietach każdej sprawy. */
+/** Zamiana nienaturalnych rzeczowników odczasownikowych („Wrócenie” → „Powrót”). */
 const CLUMSY_NOUNS: Array<[RegExp, string]> = [
   [/(?<![a-ząćęłńóśźż])wrócenie(?![a-ząćęłńóśźż])/gi, 'powrót'],
   [/(?<![a-ząćęłńóśźż])przyjście(?![a-ząćęłńóśźż])/gi, 'przybycie'],
@@ -152,8 +133,7 @@ const CLUMSY_NOUNS: Array<[RegExp, string]> = [
   [/(?<![a-ząćęłńóśźż])dzwonienie(?![a-ząćęłńóśźż])/gi, 'rozmowa telefoniczna'],
 ];
 
-/** Etykieta gotowa do pokazania: naturalniejsze brzmienie i wielka litera na początku — spójnie
- *  w każdym miejscu, gdzie label trafia do stanu (oś czasu, graf), niezależnie od źródła. */
+/** Etykieta do wyświetlenia: naturalne brzmienie i wielka litera. */
 export function cap(s: string): string {
   if (!s) return s;
   let out = s;

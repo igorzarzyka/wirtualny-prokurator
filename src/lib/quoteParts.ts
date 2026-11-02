@@ -1,8 +1,7 @@
-/** Podział tekstu na zwykły tekst i cytaty — parami znaków cudzysłowu, od lewej do prawej.
- *
- *  Wyrażenie rozpoznające tylko «…» i "…" cięłoby polskie cytaty „…" (otwarcie „, zamknięcie ” albo ")
- *  od ZAMKNIĘCIA pierwszego cytatu do zamknięcia drugiego — w ramce „z zeznań" lądowałoby „oraz
- *  „Wyszłam o…", a kropka zostawałaby sama w osobnej linii. Tu otwarcie wyznacza, czym cytat się kończy. */
+/**
+ * Podział tekstu na zwykły tekst i cytaty według par cudzysłowów, od lewej. Znak otwierający wyznacza, czym
+ * cytat się kończy.
+ */
 
 import type { Message } from '../types';
 import { quoteAppearsInText, quoteIsVerbatimIn } from './textLabels';
@@ -12,7 +11,7 @@ export interface QuotePart {
   quoted: boolean;
 }
 
-/** Znak otwierający → dopuszczalne znaki zamykające. */
+/** Znak otwierający → możliwe znaki zamykające. */
 const PAIRS: Record<string, string> = {
   '„': '”"“',
   '«': '»',
@@ -20,16 +19,13 @@ const PAIRS: Record<string, string> = {
   '"': '"',
 };
 
-/** Tekst w polskim cudzysłowie, z cudzysłowem WEWNĘTRZNYM zamienionym na «…» — nazwa dowodu
- *  „Wydruk z kasy kawiarni „Ziarno"" dałaby podwójne zamknięcie i rozsypany cytat. */
+/** Tekst w polskim cudzysłowie; cudzysłów wewnętrzny zamieniamy na «…». */
 export function inQuotes(text: string): string {
   const inner = (text ?? '').trim().replace(/[„“"]([^„“”"]*)[”"]/g, '«$1»');
   return `„${inner}"`;
 }
 
-/** Osoby, które cytat wypowiedziały: najpierw dosłowne wystąpienie w ich odpowiedziach, a dopiero gdy go nie ma —
- *  wystąpienie przybliżone (większość słów). Samo podobieństwo słów nie może przebić dosłownego cytatu:
- *  „nie było mnie wtedy w domu" jednej osoby i „mnie tam wtedy nie było" drugiej mają te same słowa. */
+/** Kto wypowiedział cytat: najpierw dosłowne wystąpienie, potem przybliżone (większość słów). */
 export function quoteSpeakers(quote: string, messages: Message[]): string[] {
   const said = (messages ?? []).filter((m) => m.sender === 'suspect');
   const exact = said.filter((m) => quoteIsVerbatimIn(quote, m.text));
@@ -37,9 +33,10 @@ export function quoteSpeakers(quote: string, messages: Message[]): string[] {
   return Array.from(new Set(hits.map((m) => m.suspectId)));
 }
 
-/** Czyje słowa przytacza pytanie — tylko z wypowiedzi, które padły PRZED nim. Gdy cytat padł u kilku osób,
- *  pierwszeństwo ma przesłuchiwany, a bez niego — ostatnia z nich. Przybliżone dopasowanie u kilku osób
- *  (bez przesłuchiwanego wśród nich) nie daje podpisu: cytat bez źródła jest lepszy niż ze złym nazwiskiem. */
+/**
+ * Czyje słowa przytacza pytanie — tylko z wypowiedzi sprzed pytania. Przy kilku osobach pierwszeństwo ma
+ * przesłuchiwany, potem ostatnia z nich. Przybliżone dopasowanie u kilku osób nie daje podpisu.
+ */
 export function quoteSpeaker(quote: string, earlier: Message[], addresseeId?: string): string | null {
   const said = (earlier ?? []).filter((m) => m.sender === 'suspect');
   const exact = said.filter((m) => quoteIsVerbatimIn(quote, m.text));
@@ -64,7 +61,7 @@ export function splitQuotes(text: string): QuotePart[] {
     if (closers) {
       let j = i + 1;
       let depth = 0;
-      // Polski cudzysłów bywa zagnieżdżony („Wydruk z kasy „Ziarno"") — zamknięcie liczy poziomy.
+      // Zagnieżdżony cudzysłów — liczymy poziomy.
       while (j < s.length) {
         if (s[i] === '„' && s[j] === '„') depth++;
         else if (closers.includes(s[j])) {

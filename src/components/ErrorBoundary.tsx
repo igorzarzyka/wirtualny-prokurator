@@ -9,10 +9,10 @@ interface ErrorBoundaryState {
   hasError: boolean;
 }
 
-/** Siatka bezpieczeństwa na crash renderowania (np. wadliwe dane sprawy) — łapie tylko
- *  błędy render/lifecycle w drzewie poniżej, NIE błędy w handlerach zdarzeń ani w kodzie
- *  async (runSession już ma własną obsługę przez setErrorMsg — to jest ostatnia linia
- *  obrony, nie jej zamiennik). */
+/**
+ * Łapie błędy renderowania w drzewie poniżej. Błędy w handlerach i w kodzie async obsługuje runSession
+ * (setErrorMsg).
+ */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   state: ErrorBoundaryState = { hasError: false };
 

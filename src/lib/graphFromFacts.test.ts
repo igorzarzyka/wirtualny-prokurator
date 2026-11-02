@@ -1,4 +1,4 @@
-/** Graf jako rzut faktów i ustaleń: kolory i krawędzie wynikają z ustaleń silnika, nie z etykiet. */
+/** Graf z faktów i ustaleń: kolory i krawędzie z ustaleń silnika. */
 
 import { describe, expect, it } from 'vitest';
 import type { CaseData, Message } from '../types';
@@ -50,13 +50,12 @@ describe('graphFromFacts — węzły z faktów', () => {
     const stay = facts.find((n) => n.factIds?.includes(own.id))!;
     expect(stay.factIds).toEqual([own.id, other.id]);
     expect(stay.saidBy).toEqual(['S2', 'S1']);
-    // Położenie ma podpis z pól faktu (rodzaj + miejsce z rejestru), nie z frazy modelu.
+    // Położenie: podpis z pól faktu.
     expect(stay.label).toBe('Pobyt — restauracja');
   });
 
   it('zaprzeczenie ma znacznik i podpis z pól faktu — bez podwójnego przeczenia z podpisu modelu', () => {
-    // Model podpisywał zaprzeczenie przeczeniem („Brak kontaktu z ofiarą"), a znacznik ✗ robił z tego
-    // „✗ Brak kontaktu" — podwójne przeczenie. Przeczenie niesie wyłącznie znacznik.
+    // Zaprzeczenie: przeczenie niesie tylko znacznik ✗.
     const caseData = testCase();
     const denied = claim('S1', { predicate: 'contact', object: 'victim', polarity: 'denied', label: 'Brak kontaktu z ofiarą' }, 1, 'a1');
     const { nodes } = build([denied], [], caseData, [answer('S1', 'a1')]);
@@ -194,9 +193,9 @@ describe('graphFromFacts — jeden węzeł na jedną rzecz', () => {
 describe('graphFromFacts — czytelność: jeden pobyt, jedna grupa czynności, bez odwołanej wersji', () => {
   it('przyjście do budynku, pobyt w jego sali i wyjście to jeden węzeł położenia', () => {
     const caseData = testCase();
-    const came = claim('S2', { predicate: 'arrival', place: 'galeria', time: at('21:12') }, 1, 'a1');
-    const hall = claim('S2', { place: 'sala', time: between('21:20', '22:30') }, 1, 'a1');
-    const left = claim('S2', { predicate: 'departure', place: 'galeria', time: at('22:41') }, 2, 'a2');
+    const came = claim('S2', { predicate: 'arrival', place: 'galeria', time: at('21:05') }, 1, 'a1');
+    const hall = claim('S2', { place: 'sala', time: between('21:15', '22:20') }, 1, 'a1');
+    const left = claim('S2', { predicate: 'departure', place: 'galeria', time: at('22:50') }, 2, 'a2');
     const { nodes } = build([came, hall, left], [], caseData, [answer('S2', 'a1'), answer('S2', 'a2')]);
     const places = nodes.filter((n) => n.id.startsWith('fact:'));
     expect(places).toHaveLength(1);
@@ -205,12 +204,12 @@ describe('graphFromFacts — czytelność: jeden pobyt, jedna grupa czynności, 
 
   it('czynności jednego rodzaju na rzeczach związanych z czynem to jeden węzeł z listą przedmiotów', () => {
     const caseData = testCase();
-    const jewels = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:biżuteria', crimeLink: 'element' }, 1, 'a1');
-    const gloves = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:rękawiczki', crimeLink: 'element' }, 2, 'a2');
-    const { nodes } = build([jewels, gloves], [], caseData, [answer('S1', 'a1'), answer('S1', 'a2')]);
+    const letters = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:listy', crimeLink: 'element' }, 1, 'a1');
+    const photos = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:zdjęcia', crimeLink: 'element' }, 2, 'a2');
+    const { nodes } = build([letters, photos], [], caseData, [answer('S1', 'a1'), answer('S1', 'a2')]);
     const acts = nodes.filter((n) => n.id.startsWith('fact:'));
     expect(acts).toHaveLength(1);
-    expect(acts[0].label).toBe('Zacieranie śladów — biżuteria, rękawiczki');
+    expect(acts[0].label).toBe('Zacieranie śladów — listy, zdjęcia');
   });
 
   it('wersja porzucona po przyznaniu nie ma węzła', () => {

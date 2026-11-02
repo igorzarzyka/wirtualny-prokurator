@@ -12,11 +12,9 @@ export default defineConfig(() => {
       },
     },
     server: {
-      // HMR można wyłączyć zmienną środowiskową DISABLE_HMR=true.
+      // HMR można wyłączyć przez DISABLE_HMR=true.
       hmr: process.env.DISABLE_HMR !== 'true',
-      // Backend to Flask (server/app.py, port 5000) — Vite tylko przekazuje
-      // żądania /api/* do niego. To transfer serwer-serwer, nie przeglądarka<->Flask
-      // bezpośrednio, więc CORS nie jest potrzebny (przeglądarka mówi zawsze do originu Vite).
+      // /api/* przekazujemy do Flaska (server/app.py, port 5000), więc CORS nie jest potrzebny.
       proxy: {
         '/api': 'http://127.0.0.1:5000',
       },

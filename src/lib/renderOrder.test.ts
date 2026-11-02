@@ -1,12 +1,7 @@
-/** Martwa strefa `const` w ciele komponentu — blokada na klasę błędu, która wyłącza całą aplikację.
- *
- *  `const x = useMemo(...)` użyty WYŻEJ, niż został zadeklarowany, jest poprawny dla TypeScriptu
- *  (odwołanie siedzi w callbacku, więc kompilator nie wie, kiedy się wykona), a w czasie renderu rzuca
- *  `ReferenceError` i użytkownik dostaje ekran błędu zamiast aplikacji. Zwykły test jednostkowy tego
- *  nie złapie, bo komponenty nie są renderowane w testach.
- *
- *  Ten test czyta pliki komponentów jako tekst i sprawdza kolejność: każda stała z hooka musi być
- *  zadeklarowana przed pierwszym użyciem w ciele TEGO SAMEGO komponentu. */
+/**
+ * Stała z hooka użyta przed deklaracją kompiluje się, ale w renderze rzuca `ReferenceError`. Test czyta pliki
+ * komponentów jako tekst i sprawdza, że każda stała z hooka jest zadeklarowana przed pierwszym użyciem.
+ */
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,8 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 const ROOT = join(__dirname, '..');
 
-/** Pliki komponentów i linia, od której zaczyna się ciało głównego komponentu. Kod NAD nią
- *  (funkcje pomocnicze, typy propsów) ma własne zakresy i nie podlega tej regule. */
+/** Pliki komponentów i linia, od której zaczyna się ciało komponentu. */
 const COMPONENTS: Array<{ file: string; startsWith: RegExp }> = [
   { file: 'App.tsx', startsWith: /^export default function App\(/ },
   { file: 'components/map/CaseMap.tsx', startsWith: /^export const CaseMap/ },

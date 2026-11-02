@@ -1,14 +1,8 @@
-/** Czy tekst wspomina konkretną osobę — w dowolnym przypadku gramatycznym.
- *
- *  Werdykt potrafi wpisać „Agnieszka Rams była w galerii o 19:45 (potwierdza: Agnieszka Rams)" —
- *  osoba potwierdza samą siebie, a takie fałszywe potwierdzenie mogłoby zmienić jej status na
- *  „oczyszczona". Żeby to wykryć, trzeba wiedzieć, czy potwierdzający jest wymieniony w fakcie, także
- *  jako „Agnieszki Rams", „Agnieszką Rams" czy „Markiem Dudą".
- *
- *  Rdzenie imienia i nazwiska wyznaczamy z form mianownika, dopełniacza i biernika z `polishNames`,
- *  więc działa to dla każdego nazwiska, a nie dla listy znanych. Samo nazwisko (albo samo imię) liczy
- *  się tylko wtedy, gdy nikt inny w sprawie go nie nosi — ofiara Henryk Zduniak i żona Ewa Zduniak
- *  nie mogą zostać ze sobą pomylone. */
+/**
+ * Czy tekst wymienia osobę w dowolnym przypadku — np. żeby wykryć, że osoba „potwierdza” samą siebie. Rdzenie
+ * liczymy z form z `polishNames`. Samo nazwisko albo imię liczy się tylko wtedy, gdy nikt inny w sprawie go nie
+ * nosi.
+ */
 
 import { accusativeOf, genitiveOf, suggestGender } from './polishNames';
 import { sameWordForm } from './facts';
@@ -24,7 +18,7 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Wspólny początek form słowa, gdy ma co najmniej `min` liter; krótszy — samo słowo w mianowniku. */
+/** Wspólny początek form słowa (co najmniej `min` liter); krótszy — samo słowo. */
 function stemOf(forms: Array<string | undefined>, min: number): string {
   const words = forms.filter((w): w is string => !!w);
   if (words.length === 0) return '';
@@ -38,16 +32,15 @@ function stemOf(forms: Array<string | undefined>, min: number): string {
 }
 
 interface Stems {
-  /** Rdzenie do dopasowania samego imienia albo samego nazwiska — co najmniej 3 litery. */
+  /** Rdzenie samego imienia albo nazwiska — co najmniej 3 litery. */
   first: string;
   last: string;
-  /** Rdzenie do dopasowania pełnego „imię nazwisko" — wystarczą 2 litery („Ewa/Ewy/Ewę" → „Ew"),
-   *  bo razem z nazwiskiem para i tak jest jednoznaczna. */
+  /** Rdzenie pełnego „imię nazwisko” — wystarczą 2 litery, bo para jest jednoznaczna. */
   firstLoose: string;
   lastLoose: string;
 }
 
-/** Imię to przedostatni wyraz (tytuł typu „gen." zostaje pominięty), nazwisko — ostatni. */
+/** Imię to przedostatni wyraz (bez tytułu), nazwisko — ostatni. */
 function stemsOf(person: MentionablePerson): Stems | null {
   const tokens = (person.fullName ?? '').trim().split(/\s+/).filter(Boolean);
   if (tokens.length < 2) return null;
@@ -81,9 +74,7 @@ export function mentionsPerson(text: string, person: MentionablePerson, people: 
   return !sharesFirst && new RegExp(word(own.first)).test(text);
 }
 
-/** Czy tekst wymienia osobę ROLĄ z akt: pierwsze słowo każdej części roli („kierownik zmiany, właściciel
- *  sklepu" → „kierownik", „właściciel") w dowolnej odmianie („kierownika", „właścicielem"). Rola to dane sprawy,
- *  nie słownik — działa dla każdej roli, którą autor sprawy wpisał. */
+/** Czy tekst wymienia osobę rolą z akt: pierwsze słowo każdej części roli w dowolnej odmianie. */
 export function mentionsRole(text: string, role: string | undefined): boolean {
   const heads = (role ?? '')
     .toLowerCase()

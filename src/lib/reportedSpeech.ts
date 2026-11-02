@@ -1,50 +1,41 @@
-/** Mowa zależna — słowa INNEJ osoby przytoczone przez mówiącego bez cudzysłowu („mówił, że…").
- *
- *  Motyw ma być powodem samej osoby, a lżejszy model (8B), zapytany, która część fragmentu to własne
- *  słowa mówiącego, zwraca raz cały fragment, raz właśnie jego cudzą część, raz tekst ze wzoru
- *  odpowiedzi — i do raportu trafiłyby słowa ofiary jako „ustalony motyw". O tym rozstrzyga gramatyka,
- *  nie model i nie lista słów:
- *  - zdanie podrzędne („że…", „żeby…", „iż…") zależy od członu, którego OSTATNIM wyrazem (pomijając
- *    zaimki-klityki: „mi", „mu", „się"…) jest czasownik w czasie przeszłym w 3. osobie — końcówki
- *    -ł, -ła, -li, -ły („on mówił, że", „powiedziała mi, że", „zaśmiał się, że");
- *  - mówiący o sobie ma końcówki osobowe (-łem, -łam, -liśmy, -łyśmy…), więc „krzyczałam, że…" to jego
- *    własne słowa; rodzaj nijaki (-ło: „okazało się, że", „chodziło o to, że") to forma bezosobowa —
- *    nikogo nie przytacza; człon zakończony czym innym („polegała na tym, że") też nie przytacza.
- *  Przytoczenie trwa do końca zdania — chyba że po przecinku spójnik otwiera nowe zdanie główne,
- *  w którym mówiący znów mówi o sobie („…, a ja odpowiedziałam", „…, więc pokłóciliśmy się"). */
+/**
+ * Mowa zależna — cudze słowa przytoczone bez cudzysłowu („mówił, że…”). Rozstrzyga gramatyka: zdanie podrzędne
+ * („że”, „żeby”, „iż”) po czasowniku w czasie przeszłym w 3. osobie (-ł, -ła, -li, -ły) to przytoczenie.
+ * Końcówki 1. osoby oznaczają własne słowa, a forma nijaka (-ło) jest bezosobowa. Przytoczenie trwa do końca
+ * zdania albo do nowego zdania głównego w 1. osobie.
+ */
 
 import { anchorQuote } from './quoteAnchor';
 import { sentencesOf } from './sentences';
 
 const LETTER = 'a-ząćęłńóśźż';
 const WORD = new RegExp(`[${LETTER}]+`, 'gi');
-/** Czas przeszły, 3. osoba: rodzaj męski, żeński i liczba mnoga (bez nijakiego -ło). */
+/** Czas przeszły, 3. osoba (bez nijakiego -ło). */
 const THIRD_PERSON_PAST = new RegExp(`^[${LETTER}]{2,}(?:ł|ła|li|ły)$`);
-/** Czas przeszły z końcówką osobową — mówiący (albo rozmówca) o sobie. */
+/** Czas przeszły z końcówką osobową. */
 const PERSONAL_PAST = /(?:łem|łam|łeś|łaś|liśmy|łyśmy|liście|łyście)$/;
-/** Spójniki otwierające zdanie podrzędne z treścią wypowiedzi albo polecenia (klasa zamknięta). */
+/** Spójniki zdania podrzędnego z treścią wypowiedzi. */
 const COMPLEMENTIZER = new RegExp(
   `(?<![${LETTER}])(?:że|iż|żeby|żebym|żebyś|żebyśmy|żebyście|aby|abym|abyś|abyśmy|abyście)(?![${LETTER}])`,
   'gi'
 );
-/** Zaimki-klityki, które mogą stać po czasowniku członu przytaczającego (klasa zamknięta). */
+/** Zaimki-klityki po czasowniku członu przytaczającego. */
 const CLITICS = new Set(['się', 'mi', 'mu', 'jej', 'nam', 'wam', 'im', 'mnie', 'nas', 'was', 'ich', 'go', 'ją', 'je', 'ci', 'cię', 'tobie', 'sobie']);
-/** Spójniki współrzędne — po przecinku mogą otwierać nowe zdanie główne (klasa zamknięta). */
+/** Spójniki współrzędne. */
 const COORDINATORS = new Set(['a', 'ale', 'lecz', 'więc', 'zatem', 'dlatego', 'i', 'oraz', 'albo']);
 const BOUNDARY = /[,;:—–(]/;
-/** Zaimki pierwszej osoby (klasa zamknięta). */
+/** Zaimki 1. osoby. */
 const FIRST_PERSON = new Set(['ja', 'my']);
-/** Formy pierwszej osoby: zaimki osobowe i dzierżawcze we wszystkich przypadkach (klasa zamknięta). */
+/** Formy 1. osoby: zaimki osobowe i dzierżawcze. */
 const FIRST_PERSON_FORMS = new Set([
   'ja', 'my', 'mnie', 'mi', 'mną', 'nas', 'nam', 'nami',
   'mój', 'moja', 'moje', 'mojego', 'mojej', 'mojemu', 'moim', 'moją', 'moi', 'moich', 'moimi',
   'nasz', 'nasza', 'nasze', 'naszego', 'naszej', 'naszemu', 'naszym', 'naszą', 'nasi', 'naszych', 'naszymi',
 ]);
-/** Czasownik w 1. osobie: czas przeszły i tryb przypuszczający z końcówką osobową („straciłem", „straciłabym"). */
+/** Czasownik w 1. osobie (czas przeszły i tryb przypuszczający). */
 const FIRST_PERSON_VERB = /(?:łem|łam|liśmy|łyśmy|bym|byśmy)$/;
 
-/** Czy fragment mówi o samym mówiącym — gramatyka 1. osoby (czasownik z końcówką 1. osoby albo zaimek 1. osoby),
- *  bez listy słów treściowych. „Kłóciliśmy się o firmę", „mnie pominął" — tak; „chciała odejść ze spółki" — nie. */
+/** Czy fragment mówi o samym mówiącym (czasownik albo zaimek 1. osoby). */
 export function speaksOfSelf(text: string): boolean {
   return words(text).some((w) => FIRST_PERSON_FORMS.has(w) || FIRST_PERSON_VERB.test(w));
 }
@@ -53,7 +44,7 @@ function words(text: string): string[] {
   return text.toLowerCase().match(WORD) ?? [];
 }
 
-/** Czy człon (tekst od granicy członu do spójnika) przytacza cudze słowa. */
+/** Czy człon przytacza cudze słowa. */
 function reportsSomeoneElse(head: string): boolean {
   const ws = words(head);
   if (ws.some((w) => PERSONAL_PAST.test(w))) return false;
@@ -62,7 +53,7 @@ function reportsSomeoneElse(head: string): boolean {
   return i >= 0 && THIRD_PERSON_PAST.test(ws[i]);
 }
 
-/** Przedział zdania z mową zależną — od początku członu przytaczającego — albo `null`. Indeksy w zdaniu. */
+/** Przedział zdania z mową zależną albo `null` (indeksy w zdaniu). */
 export function reportedSpan(sentence: string): { from: number; to: number } | null {
   for (const m of sentence.matchAll(COMPLEMENTIZER)) {
     const before = sentence.slice(0, m.index).replace(/[\s,]+$/, '');
@@ -81,9 +72,7 @@ export function reportedSpan(sentence: string): { from: number; to: number } | n
   return null;
 }
 
-/** Koniec przytoczenia: koniec zdania albo przecinek, po którym spójnik współrzędny otwiera człon, w którym
- *  mówiący znów mówi o sobie — czasownikiem z końcówką osobową w czasie przeszłym („…, więc pokłóciliśmy
- *  się") albo zaimkiem pierwszej osoby tuż po spójniku („…, a ja uważam"). */
+/** Koniec przytoczenia: koniec zdania albo przecinek ze spójnikiem, po którym mówiący znów mówi o sobie. */
 function endOfReport(sentence: string, after: number): number {
   const re = /,\s*/g;
   re.lastIndex = after;
@@ -97,7 +86,7 @@ function endOfReport(sentence: string, after: number): number {
   return sentence.length;
 }
 
-/** Ucina z końca fragmentu interpunkcję i osierocony spójnik („Kłóciliśmy się o skład, a" → „…o skład"). */
+/** Usuwa z końca interpunkcję i osierocony spójnik. */
 function trimTail(text: string): string {
   let t = text.replace(/[\s,;:—–-]+$/, '');
   const last = /(?:^|\s)([a-ząćęłńóśźż]+)$/i.exec(t);
@@ -105,7 +94,7 @@ function trimTail(text: string): string {
   return t.trim();
 }
 
-/** Ucina z początku fragmentu interpunkcję i spójnik, który łączył go z przytoczeniem („, więc pokłóciliśmy się"). */
+/** Usuwa z początku interpunkcję i spójnik. */
 function trimHead(text: string): string {
   let t = text.replace(/^[\s,;:—–-]+/, '');
   const first = /^([a-ząćęłńóśźż]+)\s+/i.exec(t);
@@ -113,9 +102,10 @@ function trimHead(text: string): string {
   return t.trim();
 }
 
-/** WŁASNE słowa mówiącego w cytacie: cytat bez przytoczonych cudzych słów. Pierwszy własny odcinek
- *  (co najmniej dwa wyrazy) — albo `null`, gdy cytat to wyłącznie cudze słowa. Cytat spoza odpowiedzi
- *  zostaje bez zmian (rozstrzyga o nim kotwiczenie cytatów). */
+/**
+ * Własne słowa mówiącego w cytacie: pierwszy własny odcinek (co najmniej dwa wyrazy) albo `null`. Cytat spoza
+ * odpowiedzi zostaje bez zmian.
+ */
 export function ownWords(quote: string, answerText: string): string | null {
   const anchored = anchorQuote(quote, answerText);
   if (!anchored) return quote;

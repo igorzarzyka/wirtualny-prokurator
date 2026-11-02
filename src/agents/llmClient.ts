@@ -1,10 +1,8 @@
-// Klucze API i wybór dostawcy żyją WYŁĄCZNIE po stronie serwera (server/app.py) —
-// klient zna tylko abstrakcyjny poziom modelu ('reasoning'/'fast'), nigdy klucza ani
-// konkretnego dostawcy. Zapobiega to wyciekowi klucza do bundla przeglądarki.
+// Klucze API i dostawca są tylko na serwerze (server/app.py). Klient zna wyłącznie poziom modelu
+// ('reasoning'/'fast').
 export const MODEL_REASONING = 'reasoning' as const;
 export const MODEL_FAST = 'fast' as const;
-// Cała logika prokuratorska (pytania, sędzia faktów, analiza krzyżowa, werdykt, podejrzany)
-// działa na Llama 3.3 70B — ten sam poziom co MODEL_REASONING.
+// Prokurator, ocena faktów, werdykt i podejrzany działają na Llama 3.3 70B.
 export const MODEL_PROSECUTOR = MODEL_REASONING;
 
 export interface LLMUsage {
@@ -36,9 +34,7 @@ function trackUsage(model: string, usage: any): void {
   );
 }
 
-/** Usuwa wyciekłe tokeny szablonu czatu (np. Llama "<|start_header_id|>...") oraz
- *  osierocone znaczniki roli, które czasem przedostają się do treści odpowiedzi
- *  mimo `stop` w zapytaniu — druga, niezależna warstwa zabezpieczenia. */
+/** Usuwa tokeny szablonu czatu (np. „<|start_header_id|>”) i znaczniki roli, które przeszły do treści. */
 function stripTemplateArtifacts(text: string): string {
   return text
     .replace(/<\|[^|<>]{1,40}\|>/g, ' ')
@@ -47,31 +43,25 @@ function stripTemplateArtifacts(text: string): string {
     .trim();
 }
 
-// Zawieszony (nie błędny — po prostu wolny) fetch bez timeoutu potrafił trwale zablokować
-// sesję: pętla w App.tsx czeka na `await callLLM(...)` w nieskończoność, a re-entrancy guard
-// zwalnia się dopiero gdy ten await się rozstrzygnie. 45s to kompromis — dłużej niż normalna,
-// choćby wolna odpowiedź LLM, krócej niż cierpliwość użytkownika.
+// Limit czasu, żeby wiszące zapytanie nie zablokowało sesji. 45 s to więcej niż wolna odpowiedź modelu.
 export const LLM_TIMEOUT_MS = 45_000;
 
-/** Górna granica czasu, jaką wolno zadeklarować pojedynczemu wywołaniu — serwer przycina do tej
- *  samej wartości (server/app.py, MAX_TIMEOUT_SEC). */
+/** Najdłuższy dozwolony czas wywołania (serwer: MAX_TIMEOUT_SEC). */
 export const LLM_MAX_TIMEOUT_MS = 150_000;
 
 export interface LLMCallOptions {
-  /** Czas na odpowiedź. Domyślnie LLM_TIMEOUT_MS. Werdykt (duży prompt, długi JSON) potrzebuje
-   *  więcej — po przekroczeniu limitu cała analiza przepada i raport liczy się bez niej. */
+  /** Czas na odpowiedź; domyślnie LLM_TIMEOUT_MS. Werdykt potrzebuje więcej. */
   timeoutMs?: number;
 }
 
-/** Czas dla wywołania: domyślny, gdy nie podano, i nigdy powyżej granicy serwera. */
+/** Czas wywołania: domyślny, gdy nie podano, i nie więcej niż limit serwera. */
 export function resolveTimeoutMs(options: LLMCallOptions = {}): number {
   const t = options.timeoutMs;
   if (typeof t !== 'number' || !Number.isFinite(t) || t <= 0) return LLM_TIMEOUT_MS;
   return Math.min(t, LLM_MAX_TIMEOUT_MS);
 }
 
-/** `tier` to abstrakcyjny poziom modelu ('reasoning'/'fast', patrz MODEL_REASONING/MODEL_FAST)
- *  — dostawcę, klucz i konkretny model dobiera serwer w server/app.py. */
+/** `tier` to poziom modelu ('reasoning'/'fast'); dostawcę i model wybiera serwer. */
 export async function callLLM(
   systemPrompt: string,
   userContent: string,
@@ -90,8 +80,7 @@ export async function callLLM(
       const res = await fetch('/api/llm', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        // Serwer musi czekać na dostawcę co najmniej tyle co przeglądarka na serwer — inaczej
-        // jego własny limit ucina odpowiedź, na którą klient jeszcze by poczekał.
+        // Serwer czeka na dostawcę co najmniej tyle, ile przeglądarka na serwer.
         body: JSON.stringify({
           tier,
           systemPrompt,
@@ -120,7 +109,7 @@ export async function callLLM(
         const timeoutErr: any = new Error(
           `Serwer nie odpowiedział w ciągu ${timeoutMs / 1000}s. Spróbuj ponownie.`
         );
-        // 504, nie 429 — inaczej wpadłby w pętlę retry rate-limitu poniżej zamiast rzucić od razu.
+        // 504, a nie 429 — żeby nie wejść w ponowienia limitu zapytań.
         timeoutErr.status = 504;
         timeoutErr.error = { message: timeoutErr.message };
         timeoutErr.headers = {};
@@ -147,32 +136,29 @@ const BRACKET_PAIRS = [
   { open: '[', close: ']' },
 ] as const;
 
-/** Pary nawiasów obecne w tekście, w kolejności wystąpienia OTWIERAJĄCEGO znaku.
- *  Kolejność ma znaczenie: dla `[{"a":1}]` sztywne "najpierw klamra" wzięłoby wycinek
- *  od pierwszego '{' do ostatniego '}' i zwróciło pojedynczy obiekt zamiast tablicy —
- *  cicha utrata pozostałych elementów. Wartość najwyższego poziomu to ta, której
- *  nawias otwiera się pierwszy. */
+/**
+ * Pary nawiasów w kolejności znaku otwierającego. Wartość najwyższego poziomu to ta, której nawias otwiera się
+ * pierwszy.
+ */
 function orderedBracketStarts(cleaned: string) {
   return BRACKET_PAIRS.map((pair) => ({ ...pair, start: cleaned.indexOf(pair.open) }))
     .filter((pair) => pair.start !== -1)
     .sort((a, b) => a.start - b.start);
 }
 
-/** Kompletny literał JSON. Ogon typu "tru", "-" czy "1.2e" to token urwany w połowie —
- *  zostawiony w tekście przewraca całą naprawę, więc taki człon wycinamy. */
+/** Kompletny literał JSON. Urwany token („tru”, „1.2e”) wycinamy. */
 const COMPLETE_LITERAL = /^(-?\d+(\.\d+)?([eE][+-]?\d+)?|true|false|null)$/;
 
-/** Ostatni „goły” token przyklejony do końca tekstu (bez znaków strukturalnych). */
+/** Ostatni token na końcu tekstu (bez znaków strukturalnych). */
 const TRAILING_TOKEN = /[^\s,:{}[\]"]+$/;
 
 /** Otwarty kontener podczas skanowania. */
 interface JsonFrame {
   close: string;
   isObject: boolean;
-  /** Indeks, do którego trzeba przyciąć, aby wyrzucić BIEŻĄCY człon razem z poprzedzającym
-   *  go przecinkiem: pozycja tego przecinka albo pierwszy znak po nawiasie otwierającym. */
+  /** Indeks, do którego przycinamy, żeby usunąć bieżący człon razem z przecinkiem przed nim. */
   memberCut: number;
-  /** Czy w bieżącym członie padł już ':' — czyli czy urwany tekst to klucz, czy wartość. */
+  /** Czy w bieżącym członie padł już ':' (klucz czy wartość). */
   sawColon: boolean;
 }
 
@@ -181,19 +167,11 @@ function firstBracketIndex(text: string): number {
   return starts.length === 0 ? -1 : Math.min(...starts);
 }
 
-/** Domyka JSON urwany w pół zdania limitem tokenów (na 70B przy dużym schemacie werdyktu
- *  to norma, nie wyjątek). Bez tego `tryParseJSON` zwróciłby undefined, wołający wziąłby fallback
- *  z `accusedId: null` i AWARIA TECHNICZNA udawałaby rozważny werdykt „sprawa nierozstrzygnięta”.
- *
- *  Jedno przejście od pierwszego '{' lub '[' ze stosem nawiasów, świadome literałów
- *  napisowych i escape'ów — '{' wewnątrz stringa NIE odkłada się na stos, inaczej treść
- *  uzasadnienia zawierająca nawias rozjeżdżałaby całą strukturę. Na końcu wejścia: domknięcie
- *  urwanego stringa (zachowując tyle treści, ile dojechało), wycięcie wiszącego `"klucz":`
- *  lub przecinka, potem domknięcia ze stosu w odwrotnej kolejności.
- *
- *  Dla wejścia KOMPLETNEGO zwraca zbalansowany wycinek (przycięty do miejsca, w którym
- *  wartość najwyższego poziomu się domyka) — dzięki temu proza doklejona przez model po JSON
- *  nie psuje parsowania. undefined tylko wtedy, gdy nie ma czego naprawiać (brak nawiasu). */
+/**
+ * Domyka JSON urwany limitem tokenów. Jedno przejście ze stosem nawiasów, z obsługą stringów i escape'ów. Na
+ * końcu domyka urwany string, wycina wiszący klucz albo przecinek i zamyka nawiasy ze stosu. Dla pełnego JSON-a
+ * zwraca zbalansowany wycinek (bez tekstu po nim). `undefined`, gdy nie ma nawiasu.
+ */
 export function repairTruncatedJSON(cleaned: string): string | undefined {
   const text = typeof cleaned === 'string' ? cleaned : '';
   const start = firstBracketIndex(text);
@@ -203,8 +181,7 @@ export function repairTruncatedJSON(cleaned: string): string | undefined {
   let inString = false;
   let escaped = false;
   let hexLeft = 0;
-  // Ostatnia pozycja, na której treść stringa jest KOMPLETNA — nigdy w środku "\" ani "\uXXXX".
-  // Doklejenie cudzysłowu po połówce escape'u dałoby tekst, którego JSON.parse nie przyjmie.
+  // Ostatnia pozycja, w której string jest kompletny (nie w środku escape'u).
   let safeStringEnd = start;
   let end = text.length;
 
@@ -250,7 +227,7 @@ export function repairTruncatedJSON(cleaned: string): string | undefined {
 
     if (ch === '}' || ch === ']') {
       const frame = stack[stack.length - 1];
-      // Nawias nie do pary — od tego miejsca model pisze już coś innego niż nasz JSON.
+      // Nawias bez pary — dalej nie ma już naszego JSON-a.
       if (!frame || frame.close !== ch) {
         end = i;
         break;
@@ -281,7 +258,7 @@ export function repairTruncatedJSON(cleaned: string): string | undefined {
 
   if (inString) {
     if (top.isObject && !top.sawColon) {
-      // Urwany KLUCZ: wartości nie ma i nie wolno jej zmyślać — leci cały człon.
+      // Urwany klucz — usuwamy cały człon.
       cut = top.memberCut;
     } else {
       cut = safeStringEnd;
@@ -297,8 +274,7 @@ export function repairTruncatedJSON(cleaned: string): string | undefined {
     if (member !== '') {
       const token = TRAILING_TOKEN.exec(text.slice(start, cut));
       const brokenToken = token !== null && !COMPLETE_LITERAL.test(token[0]);
-      // Klucz bez ':', wiszące `"klucz":` i urwany literał ("tru") znaczą to samo:
-      // człon jest niedokończony i musi zniknąć razem z poprzedzającym przecinkiem.
+      // Klucz bez ':', wiszący `"klucz":` albo urwany literał — człon znika razem z przecinkiem.
       if ((top.isObject && !top.sawColon) || member.endsWith(':') || brokenToken) {
         cut = top.memberCut;
       }
@@ -311,9 +287,7 @@ export function repairTruncatedJSON(cleaned: string): string | undefined {
   return body;
 }
 
-/** Usuwa przecinek wiszący przed nawiasem zamykającym (stały błąd Llamy). Świadomy stringów:
- *  naiwne `/,\s*([}\]])/g` trafiłoby też w ", ]" WEWNĄTRZ tekstu uzasadnienia i po cichu
- *  zepsuło treść werdyktu. */
+/** Usuwa przecinek przed nawiasem zamykającym, z pominięciem treści stringów. */
 function stripTrailingCommas(json: string): string {
   let out = '';
   let inString = false;
@@ -350,13 +324,10 @@ function parseOrUndefined<T>(candidate: string): T | undefined {
   }
 }
 
-/** Parsuje obiekt LUB tablicę JSON z odpowiedzi LLM; undefined gdy się nie da.
- *  Zdejmuje markdown, naprawia trailing commas i — jako ostatnią deskę ratunku — domyka
- *  odpowiedź uciętą limitem tokenów (patrz repairTruncatedJSON).
- *
- *  Kolejność prób dla każdej pary nawiasów: dokładny wycinek (nic nie zgadujemy) → wycinek
- *  naprawiony → druga para nawiasów. Wyeksportowane, bo to najbardziej awaryjny fragment
- *  całego klienta i musi być testowany bez sieci. */
+/**
+ * Parsuje obiekt albo tablicę JSON z odpowiedzi modelu; `undefined`, gdy się nie da. Zdejmuje markdown, usuwa
+ * wiszące przecinki i w ostateczności domyka uciętą odpowiedź. Eksportowane do testów.
+ */
 export function tryParseJSON<T>(raw: string): T | undefined {
   const rawText = typeof raw === 'string' ? raw : String(raw ?? '');
   const cleaned = rawText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
@@ -374,17 +345,14 @@ export function tryParseJSON<T>(raw: string): T | undefined {
     }
   }
 
-  // Bez tego logu porażka parsowania byłaby niewidoczna: wołający dostaje fallback i idzie dalej,
-  // jakby model faktycznie tak odpowiedział. 400 znaków wystarcza, by rozpoznać kształt awarii.
+  // Log nieudanego parsowania (pierwsze 400 znaków).
   console.warn(
     `[LLM] nie udało się sparsować JSON (także po naprawie obcięcia). Początek odpowiedzi: ${rawText.slice(0, 400)}`
   );
   return undefined;
 }
 
-/** Odpowiedź zapętlona: ten sam znak (poza odstępem) powtórzony kilkadziesiąt razy z rzędu („!!!!!!…").
- *  Model potrafi tak zapełnić cały limit odpowiedzi, a naprawa urwanego JSON-a zrobiłaby z tego „poprawny"
- *  obiekt bez treści — np. rejestr akt bez ani jednego faktu. Taka odpowiedź to awaria formatu. */
+/** Odpowiedź zapętlona: ten sam znak powtórzony kilkadziesiąt razy z rzędu. Traktujemy to jako błąd formatu. */
 export function degenerateOutput(raw: string): boolean {
   return /(\S)\1{39,}/.test(raw ?? '');
 }
@@ -395,8 +363,7 @@ const JSON_RETRY_NUDGE = `
 Zwróć WYŁĄCZNIE poprawny JSON zgodny ze schematem powyżej. Bez tekstu przed ani po,
 bez markdown, bez \`\`\`, bez komentarzy, bez przecinka po ostatnim elemencie.`;
 
-/** Dlaczego wywołanie JSON się nie udało — potrzebne wołającemu, żeby raport mógł nazwać
- *  przyczynę zamiast pisać ogólnikowe „przyczyny techniczne". */
+/** Przyczyna nieudanego wywołania — do komunikatu w raporcie. */
 export type LLMFailure = 'timeout' | 'format' | 'error';
 
 export class LLMJsonError extends Error {
@@ -408,19 +375,16 @@ export class LLMJsonError extends Error {
   }
 }
 
-/** Czy błąd transportu rokuje powodzenie przy ponowieniu: przekroczony czas i błędy serwera
- *  dostawcy są przejściowe, odmowa uwierzytelnienia nie. */
+/** Czy warto ponowić: przekroczony czas i błędy serwera tak, odmowa uwierzytelnienia nie. */
 function worthRetrying(err: any): boolean {
   const status = err?.status;
   return status === 504 || status === 502 || status === 503 || status === 500 || status === 429;
 }
 
-/** Wywołuje LLM oczekując JSON.
- *
- *  KAŻDY rodzaj awarii ma jedno ponowienie: format — z korektą i niższą temperaturą, transport —
- *  z dłuższym limitem czasu. Przekroczony czas albo chwilowy błąd dostawcy nie może od razu spychać
- *  wołającego na siatkę bezpieczeństwa — prompt werdyktu jest największy w całej sesji niezależnie
- *  od tego, jak prosty jest materiał. Po drugiej porażce wołający dostaje wyjątek z nazwą przyczyny. */
+/**
+ * Wywołanie modelu z odpowiedzią JSON. Każdy rodzaj błędu ma jedno ponowienie: błąd formatu — z poprawką i
+ * niższą temperaturą, transport — z dłuższym limitem. Po drugim błędzie rzuca wyjątek z przyczyną.
+ */
 export async function callLLMJson<T>(
   systemPrompt: string,
   userContent: string,
@@ -451,12 +415,11 @@ export async function callLLMJson<T>(
     const raw2 = await callLLM(
       transportError ? systemPrompt : systemPrompt + JSON_RETRY_NUDGE,
       userContent,
-      // Zapętlenie przy temperaturze 0 powtarza się przy tej samej temperaturze — ponowienie idzie wyżej.
+      // Zapętlenie przy temperaturze 0 — ponawiamy z wyższą.
       looped ? Math.min(temperature + 0.3, 1) : Math.max(temperature - 0.15, 0),
       maxTokens,
       model,
-      // Ponowienie po przekroczeniu czasu dostaje PÓŁTORA raza dłuższy limit: pierwsza próba
-      // bywa wolniejsza przez zimny start dostawcy, a druga zwykle mieści się w czasie.
+      // Po przekroczeniu czasu ponowienie dostaje 1,5× dłuższy limit.
       transportError ? { ...options, timeoutMs: Math.round(resolveTimeoutMs(options) * 1.5) } : options
     );
     const parsed2 = degenerateOutput(raw2) ? undefined : tryParseJSON<T>(raw2);

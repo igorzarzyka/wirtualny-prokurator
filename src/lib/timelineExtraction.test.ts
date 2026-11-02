@@ -23,8 +23,7 @@ describe('sentenceBounds', () => {
     const text = 'Ala ma kota. Kot ma Alę. Koniec.';
     const idx = text.indexOf('Kot ma');
     const { start, end } = sentenceBounds(text, idx, idx + 6);
-    // sentenceBounds zatrzymuje się DOKŁADNIE na znaku interpunkcyjnym (wyklucza go z zakresu).
+    // sentenceBounds kończy zakres przed znakiem interpunkcyjnym.
     expect(text.slice(start, end).trim()).toBe('Kot ma Alę');
   });
 });
-

@@ -141,8 +141,7 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
     {
       id: 'ev-ofiara',
       label: 'gen. Marek Papała — ofiara',
-      // Kontekst sprawy, nie materiał do konfrontacji — zadeklarowane wprost, bo runtime
-      // nie zgaduje już roli dowodu z treści etykiety ani z identyfikatora.
+      // Kontekst sprawy, nie materiał do konfrontacji.
       kind: 'scene',
       type: 'event',
       description: 'Były Komendant Główny Policji, 44 lata. Zastrzelony 25.06.1998 o godz. 23:03 przed blokiem na ul. Rzymowskiego 25. Dwa strzały w tył głowy z bliska.',
@@ -399,7 +398,6 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
       },
     },
   ],
-
 
   szczegolowePerSuspect: {
     S1: {

@@ -8,8 +8,7 @@ afterEach(() => {
 
 const CODE_SHAPE = /^WL\/\d{4}\/\d{6}/;
 
-/** Duża lista prawdopodobnych kodów — imituje bazę spraw, w której losowanie ma szansę trafić
- *  w zajęty numer. */
+/** Duża lista zajętych kodów. */
 function blocklist(year: number, count: number): string[] {
   const out: string[] = [];
   for (let i = 0; i < count; i++) {
@@ -63,9 +62,7 @@ describe('suggestCaseCode', () => {
     expect(code.startsWith(`WL/${new Date().getFullYear()}/`)).toBe(true);
   });
 
-  // 200 losowań przy 20 000 zajętych kodów to celowo duży wsad — i jedyny test w projekcie,
-  // który przy pełnym zrównolegleniu potrafił przekroczyć domyślny limit 5 s. Limit podany
-  // wprost zdejmuje zależność wyniku od obciążenia maszyny; asercje zostają bez zmian.
+  // Duży wsad — limit czasu podany wprost.
   it(
     'nigdy nie zwraca kodu obecnego na liście zajętych',
     () => {
@@ -82,8 +79,7 @@ describe('suggestCaseCode', () => {
   );
 
   it('zwraca unikat nawet gdy losowanie zawsze trafia w zajęty kod', () => {
-    // Zamrożone Math.random = każdy kandydat identyczny; wynik musi się rozejść sufiksem,
-    // bo bez tego funkcja oddałaby kod już zajęty.
+    // Stały Math.random — wynik musi się różnić sufiksem.
     vi.spyOn(Math, 'random').mockReturnValue(0.42);
     const first = suggestCaseCode([]);
     const second = suggestCaseCode([first]);

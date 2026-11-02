@@ -1,5 +1,4 @@
-/** Sceneria sprawy — słownik tła (miejsca, osoby, adresy). Relacji między wypowiedziami tu nie
- *  liczymy: robi to silnik faktów. Scenerii potrzebują etykiety rozbieżności. */
+/** Słowa tła sprawy (miejsca, osoby, adresy) dla etykiet rozbieżności. */
 
 import { describe, expect, it } from 'vitest';
 import type { CaseData } from '../types';

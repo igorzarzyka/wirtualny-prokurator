@@ -1,15 +1,8 @@
-/** Imię i nazwisko w przypadku, którego wymaga zdanie — w KAŻDYM tekście generowanym przez
- *  system, a nie tylko w jednym szablonie („Wobec …").
- *
- *  Bez tego werdykt pisze „Alibi Kamil Grabowski nie jest potwierdzone", „Odcisk palca Kamil
- *  Grabowski", „Ewa Nowicka widziała Kamil Grabowski". Źródła są dwa: (1) model wstawia
- *  identyfikator osoby („Alibi S1"), a zamiana na nazwisko zawsze daje mianownik; (2) model sam
- *  wpisuje nazwisko w mianowniku po słowie, które wymaga dopełniacza lub biernika.
- *
- *  Pełnej składni polskiej nie da się rozebrać bez parsera, więc moduł decyduje po najbliższym
- *  kontekście i jest konserwatywny: gdy przypadek nie jest pewny albo odmiana nazwiska jest
- *  niepewna, zostaje forma zapisana w sprawie. Obsługiwane przypadki to dopełniacz i biernik —
- *  dokładnie te, które pojawiają się w tekstach werdyktu. */
+/**
+ * Imię i nazwisko w przypadku, którego wymaga zdanie, w tekstach generowanych przez system. Decydujemy po
+ * najbliższym kontekście; gdy przypadek albo odmiana są niepewne, zostaje forma ze sprawy. Obsługujemy
+ * dopełniacz i biernik.
+ */
 
 import { accusativeOf, genitiveOf, suggestGender, type Gender } from './polishNames';
 
@@ -23,12 +16,10 @@ export interface NamedPerson {
 
 const LETTER = 'A-Za-ząćęłńóśźżĄĆĘŁŃÓŚŹŻ';
 
-/** Spójniki łączące — kolejna osoba w wyliczeniu dziedziczy przypadek poprzedniej
- *  („zeznania Alicji Sońskiej i Kamila Grabowskiego"). */
+/** Spójniki — kolejna osoba w wyliczeniu ma ten sam przypadek. */
 const CONJUNCTIONS = new Set(['i', 'oraz', 'ani', 'lub', 'albo']);
 
-/** Po tych słowach stoi PODMIOT (mianownik): spójniki zdań podrzędnych i czasowniki mówienia
- *  w szyku przestawnym („jak twierdzi Alicja Sońska"). */
+/** Po tych słowach stoi podmiot (mianownik). */
 const NOM_AFTER = new Set([
   'że', 'żeby', 'by', 'gdy', 'kiedy', 'bo', 'ponieważ', 'gdyż', 'choć', 'chociaż', 'jak', 'jako', 'który',
   'która', 'które', 'którzy', 'zanim', 'gdzie', 'więc', 'ale', 'lecz', 'jednak', 'natomiast', 'zaś', 'potem',
@@ -39,7 +30,7 @@ const NOM_AFTER = new Set([
   'zaprzeczył', 'zaprzeczyła', 'oświadczył', 'oświadczyła', 'dodał', 'dodała',
 ]);
 
-/** Po tych słowach stoi DOPEŁNIENIE w bierniku: czasowniki przechodnie i przyimki z biernikiem. */
+/** Po tych słowach stoi dopełnienie w bierniku. */
 const ACC_AFTER = new Set([
   'widział', 'widziała', 'widzieli', 'widziały', 'widziano', 'zobaczył', 'zobaczyła', 'spotkał', 'spotkała',
   'rozpoznał', 'rozpoznała', 'minął', 'minęła', 'mijał', 'mijała', 'obciąża', 'obciążają', 'obciążył',
@@ -54,8 +45,7 @@ const ACC_AFTER = new Set([
 /** Przyimki z dopełniaczem. */
 const GEN_PREP = new Set(['wobec', 'dla', 'od', 'do', 'u', 'bez', 'według', 'obok', 'koło', 'wokół', 'spośród', 'zamiast']);
 
-/** Rzeczowniki, po których osoba stoi w dopełniaczu („alibi Kamila", „odcisk palca Ewy",
- *  „zeznania Marka", „ze strony Alicji"). */
+/** Rzeczowniki, po których osoba stoi w dopełniaczu („alibi Jana”, „zeznania Anny”). */
 const GEN_NOUNS = new Set([
   'alibi', 'wersja', 'wersji', 'wersję', 'zeznanie', 'zeznania', 'zeznaniu', 'zeznań', 'zeznaniach',
   'wyjaśnienia', 'wyjaśnień', 'wyjaśnieniach', 'słowa', 'słów', 'twierdzenie', 'twierdzenia', 'obecność',
@@ -69,11 +59,10 @@ const GEN_NOUNS = new Set([
   'działania', 'działanie', 'stanowisko', 'sytuacja', 'sytuacji', 'e-mail', 'e-maila', 'wiadomość', 'wiadomości',
 ]);
 
-/** Przyimki z celownikiem, narzędnikiem i miejscownikiem — tych przypadków nie odmieniamy, więc
- *  zostaje forma zapisana w sprawie (lepsza niż zgadnięta błędnie). */
+/** Przyimki z celownikiem, narzędnikiem i miejscownikiem — tych przypadków nie odmieniamy. */
 const OTHER_PREP = new Set(['z', 'ze', 'o', 'przy', 'po', 'nad', 'pod', 'przed', 'między', 'przeciwko', 'ku', 'dzięki', 'wraz', 'w', 'we']);
 
-/** Następne słowo wygląda na orzeczenie — wtedy osoba jest podmiotem („Wieczorem Kamil Grabowski wrócił"). */
+/** Następne słowo wygląda na orzeczenie — osoba jest podmiotem. */
 const VERB_LIKE =
   /^(?:[a-ząćęłńóśźż]+(?:ł|ła|ło|li|ły)|jest|są|ma|twierdzi|zaprzecza|mówi|przyznaje|utrzymuje|wie|zna|pracuje|mieszka|nie|potwierdza|zeznaje|wyjaśnia|kłamie)$/;
 
@@ -82,7 +71,7 @@ function genderOf(person: NamedPerson): Gender {
   return suggestGender(person.fullName) ?? 'M';
 }
 
-/** Forma imienia i nazwiska w danym przypadku; przy niepewnej odmianie — forma zapisana. */
+/** Imię i nazwisko w danym przypadku; przy niepewnej odmianie — forma ze sprawy. */
 export function nameInCase(person: NamedPerson, nameCase: NameCase): string {
   if (nameCase === 'gen') return genitiveOf(person.fullName, genderOf(person)) ?? person.fullName;
   if (nameCase === 'acc') return accusativeOf(person.fullName, genderOf(person)) ?? person.fullName;
@@ -92,7 +81,7 @@ export function nameInCase(person: NamedPerson, nameCase: NameCase): string {
 const lastWord = (before: string): string =>
   (before.match(new RegExp(`([${LETTER}-]+)\\s*$`))?.[1] ?? '').toLowerCase();
 
-/** Przypadek, którego wymaga miejsce w tekście, gdzie stoi identyfikator osoby. */
+/** Przypadek wymagany w miejscu identyfikatora osoby. */
 export function caseAt(
   text: string,
   start: number,
@@ -112,7 +101,7 @@ export function caseAt(
   if (OTHER_PREP.has(word)) return 'nom';
   const next = (text.slice(end).match(new RegExp(`^\\s+([${LETTER}]+)`))?.[1] ?? '').toLowerCase();
   if (VERB_LIKE.test(next)) return 'nom';
-  // Rzeczownik przed osobą to najczęściej przynależność: „laptop Kamila Grabowskiego".
+  // Rzeczownik przed osobą to zwykle przynależność.
   return 'gen';
 }
 
@@ -120,7 +109,7 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Zamienia identyfikatory osób (S1, S2…) na imię i nazwisko w przypadku wymaganym przez zdanie. */
+/** Zamienia id osób (S1, S2…) na imię i nazwisko w odpowiednim przypadku. */
 export function replaceIdsWithNames(text: string, people: NamedPerson[]): string {
   const withIds = people.filter((p) => p.id);
   if (!text || withIds.length === 0) return text;
@@ -134,9 +123,7 @@ export function replaceIdsWithNames(text: string, people: NamedPerson[]): string
   });
 }
 
-/** Imię i nazwisko w RÓŻNYCH przypadkach obok siebie („Jana Nowak", „Anny Kowalska") — wyrównane
- *  do przypadku tej części, która jest odmieniona (mianownik to zwykle część, której model nie odmienił).
- *  Działa na formach z modułu odmiany, dla każdego imienia i nazwiska — bez listy osób ani słów. */
+/** Imię i nazwisko w różnych przypadkach obok siebie wyrównujemy do części odmienionej. */
 export function alignNameForms(text: string, people: NamedPerson[]): string {
   if (!text) return text;
   let out = text;
@@ -161,9 +148,10 @@ export function alignNameForms(text: string, people: NamedPerson[]): string {
   return out;
 }
 
-/** Poprawia imię i nazwisko wpisane w mianowniku tam, gdzie zdanie jednoznacznie wymaga
- *  dopełniacza albo biernika („widziała Kamil Grabowski" → „widziała Kamila Grabowskiego").
- *  Konserwatywnie: tylko po wyraźnym wyzwalaczu — przyimku, rzeczowniku albo czasowniku z listy. */
+/**
+ * Poprawia imię i nazwisko w mianowniku tam, gdzie zdanie wymaga dopełniacza albo biernika — tylko po wyraźnym
+ * przyimku, rzeczowniku albo czasowniku.
+ */
 export function declineNamesInText(text: string, people: NamedPerson[]): string {
   if (!text) return text;
   let out = text;

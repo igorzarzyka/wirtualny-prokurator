@@ -11,9 +11,7 @@ import { EmptyStateOverlay } from '../common/EmptyStateOverlay';
 import { useLegendOpen } from '../../lib/legendState';
 import { cn } from '../../lib/cn';
 
-// Układ dla trybu „Wszyscy". Ręczne pozycjonowanie (`computePresetPositions`) zakłada JEDNEGO
-// podejrzanego w centrum — przy czterech osobach i kilkudziesięciu węzłach trzy z nich wylądowałyby
-// w tym samym punkcie awaryjnym. Rejestracja jest idempotentna i musi biec raz na moduł.
+// Układ fcose dla trybu „Wszyscy” — ręczne pozycje zakładają jedną osobę w centrum. Rejestracja raz na moduł.
 let fcoseRegistered = false;
 function ensureFcose() {
   if (fcoseRegistered) return;
@@ -21,7 +19,7 @@ function ensureFcose() {
     cytoscape.use(fcose as any);
     fcoseRegistered = true;
   } catch {
-    // Ponowna rejestracja tego samego rozszerzenia rzuca — to nie jest błąd, układ już działa.
+    // Ponowna rejestracja rzuca wyjątek — układ już działa.
     fcoseRegistered = true;
   }
 }
@@ -30,13 +28,13 @@ interface Props {
   nodes: TestimonyNode[];
   links: TestimonyLink[];
   focusedNodeId?: string | null;
-  /** Licznik żądań fokusu — pozwala wskazać TEN SAM węzeł drugi raz. */
+  /** Licznik żądań fokusu — pozwala wskazać ten sam węzeł drugi raz. */
   focusSeq?: number;
-  /** `suspect` = karta jednej osoby (układ ręczny), `all` = cały materiał (układ fcose). */
+  /** `suspect` — karta jednej osoby (układ ręczny), `all` — cały materiał (fcose). */
   scope?: 'suspect' | 'all';
   caseData: CaseData;
   activeSuspectName?: string;
-  /** Wywoływane przy najechaniu/zjechaniu z węzła — App podświetla powiązane elementy osi czasu. */
+  /** Najechanie na węzeł — App podświetla powiązane elementy osi czasu. */
   onNodeHover?: (nodeId: string | null) => void;
 }
 
@@ -58,17 +56,17 @@ function colorFor(node: TestimonyNode, caseData: CaseData, role: NodeRole): stri
     const s = caseData.suspects.find((sus) => sus.id === node.id);
     return s ? SUSPECT_HEX[s.color] ?? '#94a3b8' : '#94a3b8';
   }
-  // parsed — kolor podmiotu (jeśli wskazany), przygaszony względem węzła samej osoby.
+  // Kolor podmiotu, przygaszony względem węzła osoby.
   const subj = node.suspects[0];
   const subjSuspect = caseData.suspects.find((sus) => sus.id === subj);
   const hex = subjSuspect ? SUSPECT_HEX[subjSuspect.color] : undefined;
   return hex ? mixHex(hex, GRAPH_BACKGROUND_HEX, 0.8) : '#64748b';
 }
 
-/** Tło płótna grafu — do przygaszania kolorów bez kanału alfa. */
+/** Tło grafu — do przygaszania kolorów bez kanału alfa. */
 const GRAPH_BACKGROUND_HEX = '#020617';
 
-/** Kolor `hex` nałożony z kryciem `alpha` na tło `bg` — wynik jako poprawny 7-znakowy kod. */
+/** Kolor `hex` z kryciem `alpha` na tle `bg`, jako 7-znakowy kod. */
 function mixHex(hex: string, bg: string, alpha: number): string {
   const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const [a, b] = [rgb(hex), rgb(bg)];
@@ -77,11 +75,13 @@ function mixHex(hex: string, bg: string, alpha: number): string {
     .join('')}`;
 }
 
-/** Od tylu węzłów karta osoby przechodzi z ręcznego łuku na układ siłowy z wymiarami etykiet. */
+/** Od tylu węzłów karta osoby używa siatki zamiast łuku. */
 const DENSE_CARD_NODES = 14;
 
-/** Ramka osoby, do której należy węzeł w widoku całej sprawy: sama osoba albo węzeł dotyczący
- *  dokładnie jednej osoby. Ofiara i dowody wspólne kilku osobom stoją poza ramkami. */
+/**
+ * Ramka osoby w widoku całej sprawy: sama osoba albo węzeł dotyczący tylko jej. Ofiara i wspólne dowody stoją
+ * poza ramkami.
+ */
 function groupOf(node: TestimonyNode, caseData: CaseData): string | null {
   if (node.id === 'victim') return null;
   if (caseData.suspects.some((s) => s.id === node.id)) return `group:${node.id}`;
@@ -89,9 +89,10 @@ function groupOf(node: TestimonyNode, caseData: CaseData): string | null {
   return own.length === 1 ? `group:${own[0]}` : null;
 }
 
-/** Siatka karty osoby: osoba po lewej (ofiara nad nią), dowody z akt w kolumnie po prawej, fakty
- *  w środku w kolejności CZASOWEJ (wiersz po wierszu), ważne dla zarzutu przed resztą w tej samej
- *  chwili. Komórka mieści etykietę, więc podpisy się nie nakładają, a graf zajmuje całą szerokość. */
+/**
+ * Siatka karty osoby: osoba po lewej (ofiara nad nią), dowody w kolumnie po prawej, fakty w środku w kolejności
+ * czasowej. Ważne dla zarzutu przed resztą w tej samej chwili.
+ */
 function computeGridPositions(
   nodes: TestimonyNode[],
   caseData: CaseData,
@@ -136,11 +137,10 @@ function computeGridPositions(
   return positions;
 }
 
-/** Layout preset — używamy własnych pozycji obliczanych w `computePresetPositions`. */
+/** Układ preset — pozycje z `computePresetPositions`. */
 const presetLayout: any = { name: 'preset', fit: true, padding: 40, animate: false };
 
-/** Oblicza pozycje wszystkich węzłów w oparciu o role: ofiara u góry, podejrzany w centrum,
- *  sprzeczności po bokach, encje z zeznań wachlarzem wokół podejrzanego. */
+/** Pozycje węzłów według roli: ofiara u góry, podejrzany w centrum, sprzeczności z boku, encje wokół podejrzanego. */
 function computePresetPositions(
   nodes: TestimonyNode[],
   caseData: CaseData,
@@ -149,7 +149,7 @@ function computePresetPositions(
 ): Record<string, { x: number; y: number }> {
   const cx = width / 2;
   const cy = height / 2;
-  // Elipsa: osobne promienie dla szerokości i wysokości — graf wykorzystuje CAŁĄ przestrzeń panelu.
+  // Elipsa z osobnymi promieniami, żeby graf zajął cały panel.
   const Rx = width * 0.4;
   const Ry = height * 0.4;
 
@@ -158,46 +158,46 @@ function computePresetPositions(
 
   const victim = nodes.find((n) => n.id === 'victim');
   const suspect = nodes.find((n) => isSuspect(n.id));
-  // Rozmieszczenie idzie po TEJ SAMEJ roli, co kolor.
+  // Pozycja według tej samej roli co kolor.
   const contradictions = nodes.filter((n) => nodeRole(n, caseData) === 'contradiction');
   const parsed = nodes.filter((n) => {
     const role = nodeRole(n, caseData);
     return role === 'parsed' || role === 'supporting' || role === 'evidence';
   });
 
-  // Ofiara u góry środek.
+  // Ofiara u góry na środku.
   if (victim) positions[victim.id] = { x: cx, y: cy - Ry * 0.9 };
-  // Podejrzany w centrum-dole — visual focus.
+  // Podejrzany w centrum, niżej.
   if (suspect) positions[suspect.id] = { x: cx, y: cy + Ry * 0.1 };
 
-  // Sprzeczności — szeroki łuk po lewej stronie; przy >4 druga warstwa dalej od środka.
+  // Sprzeczności łukiem po lewej; przy >4 druga warstwa dalej.
   const cCount = contradictions.length;
   contradictions.forEach((n, i) => {
     const layer = Math.floor(i / 4);
     const idxInLayer = i % 4;
     const perLayer = Math.min(cCount - layer * 4, 4);
     const t = perLayer > 1 ? idxInLayer / (perLayer - 1) : 0.5;
-    // Łuk 1.2 rad po lewej stronie (od góry-lewo do dołu-lewo).
+    // Łuk 1.2 rad po lewej.
     const angle = Math.PI * 0.75 + t * 1.2;
     const scale = 0.85 + layer * 0.3;
     positions[n.id] = {
       x: cx + Math.cos(angle) * Rx * scale,
-      // 0.75 zamiast 0.5 — mniej spłaszczony klaster, etykiety rombów się nie nakładają.
+      // Mniej spłaszczony klaster, żeby etykiety się nie nakładały.
       y: cy + Math.sin(angle) * Ry * 0.75 * scale,
     };
   });
 
-  // Encje z zeznań — wachlarz otaczający podejrzanego, rozciągnięty na pełną szerokość.
+  // Encje z zeznań wachlarzem wokół podejrzanego.
   const pCount = parsed.length;
   parsed.forEach((n, i) => {
     if (pCount === 1) {
-      // Pojedyncza encja — po prawej stronie środka.
+      // Pojedyncza encja po prawej.
       positions[n.id] = { x: cx + Rx * 0.9, y: cy + Ry * 0.1 };
       return;
     }
-    // Rozkładamy w łuku 279° od lewo-dołu przez dół do prawo-dołu (unikamy góry gdzie jest ofiara).
-    const startAngle = Math.PI * 0.6; // ~108° (lewo-dół)
-    const totalAngle = Math.PI * 1.55; // ~279°
+    // Łuk od lewego dołu przez dół do prawego dołu (góra jest dla ofiary).
+    const startAngle = Math.PI * 0.6;  // ~108° (lewy dół)
+    const totalAngle = Math.PI * 1.55;  // ~279°
     const t = i / (pCount - 1);
     const angle = startAngle + t * totalAngle;
     positions[n.id] = {
@@ -206,7 +206,7 @@ function computePresetPositions(
     };
   });
 
-  // Fallback dla wszystkiego innego — po prawej ofiary.
+  // Reszta — po prawej od ofiary.
   nodes.forEach((n) => {
     if (positions[n.id]) return;
     positions[n.id] = { x: cx + Rx * 0.5, y: cy };
@@ -216,10 +216,10 @@ function computePresetPositions(
   return positions;
 }
 
-/** Deterministyczny post-pass rozpychający kolizje węzłów.
- *  Elipsa kolizji musi pomieścić ETYKIETĘ: wrapowana etykieta ma do 170px szerokości
- *  i renderuje się pod węzłem, stąd półosie 150/84px.
- *  Kotwice (ofiara, aktywny podejrzany) są nieruchome — cały push idzie w ruchomy węzeł. */
+/**
+ * Rozpychanie kolizji. Elipsa kolizji mieści etykietę (do 170 px szerokości pod węzłem), stąd półosie 150/84
+ * px. Ofiara i aktywny podejrzany się nie ruszają.
+ */
 function resolveCollisions(
   positions: Record<string, { x: number; y: number }>,
   nodes: TestimonyNode[],
@@ -238,7 +238,7 @@ function resolveCollisions(
         const b = positions[ids[j]];
         let dx = b.x - a.x;
         let dy = b.y - a.y;
-        // Węzły dokładnie w tym samym punkcie — sztuczne przesunięcie żeby dało się rozepchnąć.
+        // Węzły w tym samym punkcie — małe przesunięcie, żeby dało się je rozepchnąć.
         if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) {
           dx = (i % 2 === 0 ? 1 : -1) * 5;
           dy = (j % 2 === 0 ? 1 : -1) * 5;
@@ -270,8 +270,7 @@ function resolveCollisions(
   }
 }
 
-/** Widok całej sprawy jest z natury oddalony — bazowe 12 px po dopasowaniu dałoby podpisy po kilka
- *  pikseli. Tu podpisy są większe (skalują się razem z grafem) i zawsze widoczne. */
+/** Widok całej sprawy jest oddalony, więc podpisy są większe i zawsze widoczne. */
 const ALL_SCOPE_STYLE: StylesheetJson = [
   {
     selector: 'node[role != "group"]',
@@ -304,19 +303,16 @@ const stylesheet: StylesheetJson = [
       'border-width': 2,
       'border-color': '#020617',
       'text-wrap': 'wrap',
-      // 150px = pozioma półoś elipsy kolizji (RX w resolveCollisions) — etykiety
-      // sąsiadujących węzłów fizycznie nie mogą się nałożyć w poziomie.
+      // 150 px = pozioma półoś elipsy kolizji.
       'text-max-width': '150px',
-      // Przy oddaleniu etykiety znikają zamiast zlewać się w „kulę nitek" — wracają przy
-      // przybliżeniu. Dotyczy zwłaszcza zbiorczego widoku całej sprawy.
+      // Przy oddaleniu etykiety znikają i wracają przy przybliżeniu.
       'min-zoomed-font-size': 8,
       'transition-property': 'opacity, border-color, border-width',
       'transition-duration': 200,
     } as any,
   },
   {
-    // Przyznanie się — najmocniejszy materiał w sprawie. Własny kształt i obwódka, żeby nie
-    // ginęło jako zwykła szara encja między innymi wątkami.
+    // Przyznanie — własny kształt i obwódka.
     selector: 'node[role = "admission"]',
     style: {
       width: 46,
@@ -331,13 +327,12 @@ const stylesheet: StylesheetJson = [
     } as any,
   },
   {
-    // Przyznanie do SAMEGO czynu — największy element grafu. Przyznanie do zabrania laptopa nie
-    // może wyglądać ważniej niż przyznanie do zabicia.
+    // Przyznanie do samego czynu — największy element grafu.
     selector: 'node[role = "admission"][scope = "act"]',
     style: { width: 60, height: 60, 'border-width': 4, 'border-color': '#fde047', 'font-size': 14, 'z-index': 12 } as any,
   },
   {
-    // Przyznanie do elementu pobocznego (zacieranie śladów) — mniejsza, bursztynowa gwiazda.
+    // Przyznanie do elementu czynu — mniejsza, bursztynowa gwiazda.
     selector: 'node[role = "admission"][scope = "element"]',
     style: { width: 36, height: 36, 'border-width': 2, 'border-color': '#f59e0b', 'font-size': 12, color: '#fcd34d' } as any,
   },
@@ -411,19 +406,18 @@ const stylesheet: StylesheetJson = [
     } as any,
   },
   {
-    // Etykiety osób, ramek i węzłów istotnych (przyznania, sprzeczności, alibi) zostają widoczne
-    // przy oddalonym widoku — inaczej „kto jest kim" wynikało wyłącznie z koloru.
+    // Etykiety osób, ramek i węzłów istotnych zostają widoczne przy oddaleniu.
     selector:
       'node[role = "group"], node[role = "suspect"], node[role = "victim"], node[role = "admission"], node[role = "contradiction"], node[role = "supporting"], node[weight = "high"]',
     style: { 'min-zoomed-font-size': 0 } as any,
   },
   {
-    // Fakt bez żadnego ustalenia wycofuje się w tło: mniejszy i przygaszony.
+    // Fakt bez ustalenia — mniejszy i przygaszony.
     selector: 'node[weight = "low"]',
     style: { width: 20, height: 20, 'font-size': 10, opacity: 0.7, 'font-weight': 400 } as any,
   },
   {
-    // Istotne dla zarzutu: większe, z grubszą obwódką, na wierzchu.
+    // Istotne dla zarzutu — większe, z grubszą obwódką, na wierzchu.
     selector: 'node[weight = "high"]',
     style: { width: 44, height: 44, 'border-width': 4, 'font-size': 13, 'font-weight': 800, 'z-index': 12 } as any,
   },
@@ -499,13 +493,13 @@ const stylesheet: StylesheetJson = [
 
 const allScopeStylesheet: StylesheetJson = [...stylesheet, ...ALL_SCOPE_STYLE];
 
-/** Najmniejszy rozmiar podpisu NA EKRANIE w widoku całej sprawy (piksele): materiał i osoby / ramki osób. */
+/** Najmniejszy rozmiar podpisu na ekranie w widoku całej sprawy (px): materiał i osoby / ramki. */
 const READABLE_PX = { fact: 12, person: 15 };
 
-/** Podpisy w widoku całej sprawy rosną odwrotnie do powiększenia. Po dopasowaniu do panelu graf całej
- *  sprawy bywa mocno oddalony i stała czcionka dałaby podpisy po kilka pikseli — nieczytelne bez
- *  przybliżania. Rozmiar w jednostkach grafu: co najmniej bazowy, nie więcej niż 3× bazowego (przy limicie
- *  1,8× podpisy całej sprawy miałyby po 8 px). W karcie świadka — bez zmian (nadpisania są zdejmowane). */
+/**
+ * W widoku całej sprawy podpisy rosną odwrotnie do powiększenia, od rozmiaru bazowego do 3×. Na karcie świadka
+ * bez zmian.
+ */
 function keepLabelsReadable(cy: Core, allScope: boolean): void {
   const zoom = Math.max(cy.zoom(), 0.05);
   cy.batch(() => {
@@ -557,8 +551,7 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
   const [activeNode, setActiveNode] = useState<TestimonyNode | null>(null);
   const lastLayoutSignature = useRef('');
   const containerRef = useRef<HTMLDivElement | null>(null);
-  // attachEvents biega tylko raz — handlery czytają nody i callback przez refy,
-  // inaczej zamykałyby się nad wartościami z pierwszego renderu (stale closure).
+  // attachEvents działa raz, więc handlery czytają dane przez refy.
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const onNodeHoverRef = useRef(onNodeHover);
@@ -577,18 +570,18 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
           type: n.type,
           bg: colorFor(n, caseData, role),
           weight: n.weight ?? '',
-          // Widok całej sprawy: węzeł należący do jednej osoby leży w jej ramce.
+          // Widok całej sprawy: węzeł jednej osoby leży w jej ramce.
           ...(scope === 'all' && groupOf(n, caseData) ? { parent: groupOf(n, caseData) } : {}),
         },
       });
     }
-    // Ramki osób w widoku całej sprawy — grupowanie zamiast jednej płaskiej chmury węzłów.
+    // Ramki osób w widoku całej sprawy.
     if (scope === 'all') {
       const used = new Set(nodes.map((n) => groupOf(n, caseData)).filter((g): g is string => !!g));
       for (const s of caseData.suspects) {
         const id = `group:${s.id}`;
         if (!used.has(id)) continue;
-        // Ramka bez podpisu: osobę nazywa jej węzeł w środku ramki — podpis ramki powtarzał to samo nazwisko.
+        // Ramka bez podpisu — osobę nazywa jej węzeł.
         els.unshift({ data: { id, label: '', role: 'group', bg: SUSPECT_HEX[s.color] ?? '#94a3b8' } });
       }
     }
@@ -608,16 +601,14 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
     return els;
   }, [nodes, links, caseData, scope]);
 
-  /** Aplikuje układ: ręczne pozycje na karcie jednego świadka, fcose dla całej sprawy. */
+  /** Układ: ręczne pozycje na karcie świadka, fcose dla całej sprawy. */
   const applyPresetLayout = (cy: Core, animate: boolean) => {
     const w = cy.width();
     const h = cy.height();
     if (w <= 0 || h <= 0) return;
 
     if (scope === 'all') {
-      // Ręczny układ ma jedno centrum i jeden łuk — przy kilku podejrzanych naraz nie da się
-      // z niego zrobić czytelnego obrazu. fcose rozkłada wiele skupisk siłowo, deterministycznie
-      // (`randomize: false`), więc ten sam materiał daje ten sam obraz przy każdym otwarciu.
+      // Kilka osób naraz rozkłada fcose; `randomize: false` daje ten sam obraz za każdym razem.
       cy.layout({
         name: 'fcose',
         quality: 'proof',
@@ -626,12 +617,9 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
         animationDuration: 400,
         fit: true,
         padding: 50,
-        // Etykiety wliczone w rozmiar węzła — podpisy nie wchodzą na siebie.
+        // Etykiety wliczone w rozmiar węzła.
         nodeDimensionsIncludeLabels: true,
-        // Mocniejsze odpychanie i dłuższe krawędzie — przy kilkudziesięciu węzłach domyślne
-        // wartości dają zbitą „kulę nitek". Skupiska osób rozkładają się osobno (packComponents).
-        // Widok całej sprawy pokazuje tylko najważniejsze węzły — układ może być ciaśniejszy, dzięki
-        // czemu po dopasowaniu podpisy są większe.
+        // Mocniejsze odpychanie i dłuższe krawędzie; skupiska osób osobno (packComponents).
         nodeSeparation: 160,
         idealEdgeLength: 170,
         nodeRepulsion: 70000,
@@ -644,8 +632,7 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
       return;
     }
 
-    // Karta osoby z wieloma węzłami: siatka czasowa na całą szerokość panelu. Gwiazda (każdy węzeł
-    // na osobnym promieniu) zajęłaby środek panelu, a etykiety po dopasowaniu miałyby kilka pikseli.
+    // Karta osoby z wieloma węzłami — siatka czasowa na całą szerokość.
     const positions =
       nodes.length > DENSE_CARD_NODES ? computeGridPositions(nodes, caseData, w, h) : computePresetPositions(nodes, caseData, w, h);
     if (animate) {
@@ -661,16 +648,11 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
     }
   };
 
-  // Ref na najświeższą wersję layoutu — ResizeObserver biega raz i nie może
-  // zamknąć się nad przestarzałym `nodes`.
+  // Ref na aktualny layout dla ResizeObservera.
   const applyLayoutRef = useRef(applyPresetLayout);
   applyLayoutRef.current = applyPresetLayout;
 
-  // Re-layout gdy zmieni się ZBIÓR węzłów (nie sama liczba!) — przełączenie karty
-  // podejrzanego podmienia zbiór przy tej samej liczbie, a nowe elementy bez layoutu
-  // lądowałyby wszystkie w punkcie (0,0).
-  // Zakres wchodzi do sygnatury: przełączenie „Karta świadka" ↔ „Wszyscy" może zostawić ten sam
-  // zbiór węzłów (sprawa o jednym podejrzanym), a mimo to wymaga innego układu.
+  // Nowy layout przy zmianie zbioru węzłów (nie tylko liczby) albo zakresu widoku.
   const nodeSignature = useMemo(
     () => `${scope}::${nodes.map((n) => n.id).sort().join('|')}`,
     [nodes, scope]
@@ -687,7 +669,7 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
     }
   }, [nodeSignature]);
 
-  // Zmiana rozmiaru kontenera → przelicz pozycje (layout skaluje się z width/height panelu).
+  // Zmiana rozmiaru kontenera — przeliczenie pozycji.
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -712,8 +694,7 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
     };
   }, []);
 
-  // Focus zewnętrzny (klik w dowód w protokole). `focusSeq` w zależnościach pozwala wskazać
-  // ten sam węzeł ponownie — bez niego drugi klik w ten sam dowód nie robił nic.
+  // Fokus z zewnątrz (klik w dowód). `focusSeq` pozwala wskazać ten sam węzeł ponownie.
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy || !focusedNodeId) return;
@@ -727,7 +708,7 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
   const attachEvents = (cy: Core) => {
     cy.on('mouseover', 'node', (evt) => {
       const node = evt.target;
-      // Ramka osoby (widok całej sprawy) nie jest węzłem materiału — najechanie na nią nie gasi grafu.
+      // Ramka osoby nie jest węzłem materiału — najechanie nie przygasza grafu.
       if (node.data('role') === 'group') return;
       const neighborhood = node.closedNeighborhood();
       cy.elements().addClass('faded');
@@ -751,20 +732,20 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
     cy.on('tap', (evt) => {
       if (evt.target === cy) setActiveNode(null);
     });
-    // Auto-fit po każdym zakończonym re-layoucie — czekamy klatkę żeby animacja się skończyła.
+    // Dopasowanie widoku po każdym layoucie (po klatce animacji).
     cy.on('layoutstop', () => {
       requestAnimationFrame(() => smartFit(cy));
     });
-    // Przybliżanie i oddalanie w widoku całej sprawy — podpisy trzymają czytelny rozmiar na ekranie.
+    // Zoom w widoku całej sprawy — podpisy trzymają czytelny rozmiar.
     cy.on('zoom', () => keepLabelsReadable(cy, scopeRef.current === 'all'));
   };
 
-  /** Fit — pozwala cytoscape swobodnie dopasować widok, tak żeby wszystkie węzły były widoczne. */
+  /** Dopasowanie widoku do wszystkich węzłów. */
   const smartFitRef = useRef<(cy: Core) => void>(() => undefined);
   const smartFit = (cy: Core) => {
     cy.fit(cy.elements(), 30);
     if (legendOpenRef.current) {
-      // Legenda zajmuje prawy pas panelu — graf mieści się w pozostałej szerokości.
+      // Legenda zajmuje prawy pas panelu.
       const w = cy.width();
       const lw = Math.min(290, w * 0.4);
       cy.zoom({ level: (cy.zoom() * (w - lw)) / w, renderedPosition: { x: 0, y: cy.height() / 2 } });
@@ -791,7 +772,7 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
     cy.zoom({ level: cy.zoom() / 1.3, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
   };
 
-  // Skróty klawiaturowe: F = fit, +/- zoom, Escape = reset.
+  // Skróty: F — dopasuj, +/- zoom, Escape — reset.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const cy = cyRef.current;
@@ -826,8 +807,7 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
         </h3>
       </div>
 
-      {/* Legenda: nakładka w rogu, zwijana jednym kliknięciem (stan zapamiętany). Na dole panelu
-          zasłaniała węzły, a „Dopasuj widok" dopasowywał je pod nią. */}
+      {/* Legenda w rogu, zwijana (stan zapamiętany). */}
       {legendOpen && (
         <div className="absolute bottom-3 right-4 z-30 w-[270px] max-h-[calc(100%-4.5rem)] overflow-y-auto flex flex-col gap-1.5 text-[9px] font-mono uppercase tracking-widest bg-slate-950/95 border border-slate-700 px-3 py-2 rounded-lg shadow-xl">
           <div className="flex items-center justify-between mb-0.5">
@@ -840,9 +820,7 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
         <span className="flex items-center gap-1.5 text-slate-300">
           <span className="w-2 h-2 rounded-full bg-red-600" /> Ofiara
         </span>
-        {/* Węzeł osoby ma JEJ kolor ze sprawy (ten sam co zakładka i karta), a nie jeden kolor
-            kategorii — legenda pokazywała bursztyn i nie zgadzała się z grafem u nikogo poza osobą
-            o bursztynowym kolorze. Próbka wymienia paletę, żeby opis odpowiadał regule. */}
+        {/* Węzeł osoby ma jej kolor ze sprawy; próbka w legendzie pokazuje paletę. */}
         <span className="flex items-center gap-1.5 text-slate-300">
           <span className="flex">
             {['#f43f5e', '#06b6d4', '#f59e0b', '#8b5cf6', '#10b981'].map((hex) => (
@@ -881,7 +859,7 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
               </div>
       )}
 
-      {/* Przyciski sterowania: zoom in/out + dopasuj widok. */}
+      {/* Przyciski: zoom i dopasowanie widoku. */}
       <div className="absolute top-3 right-4 z-30 flex items-center gap-1">
         <button
           type="button"
@@ -941,8 +919,7 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
         const relatedSuspects = activeNode.suspects
           .map((sid) => caseData.suspects.find((s) => s.id === sid))
           .filter((s): s is (typeof caseData.suspects)[number] => Boolean(s));
-        // Kto to zeznał — węzeł o jednej osobie wypowiedziany przez inną stoi na jej karcie
-        // i bez podpisu wyglądałby jak jej własne słowa.
+        // Kto to zeznał — gdy węzeł o jednej osobie pochodzi od innej.
         const speakers = (activeNode.saidBy ?? [])
           .map((sid) => caseData.suspects.find((s) => s.id === sid))
           .filter((s): s is (typeof caseData.suspects)[number] => Boolean(s));

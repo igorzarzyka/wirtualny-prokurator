@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { countLabel, plForm, pluralize } from './plural';
 
-// Rzeczywiste trójki używane w UI — testy trzymają dokładny tekst, a nie samą nazwę formy,
-// żeby błąd typu "1 miejsc" był widoczny wprost w komunikacie asercji.
+// Prawdziwe formy z UI — asercje na pełnym tekście.
 const MIEJSCE = ['miejsce', 'miejsca', 'miejsc'] as const;
 const DOWOD = ['dowód', 'dowody', 'dowodów'] as const;
 

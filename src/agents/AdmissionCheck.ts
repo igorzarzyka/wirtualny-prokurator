@@ -2,48 +2,48 @@
 import { callLLMJson, MODEL_REASONING } from './llmClient';
 
 export interface AdmissionReadingInput {
-  /** Zdanie przesłuchiwanego, z którego pochodzi przyznanie (przy `intent` puste — czytana jest cała odpowiedź). */
+  /** Zdanie z przyznaniem (przy `intent` puste — czytana jest cała odpowiedź). */
   sentence: string;
-  /** Zdania bezpośrednio przed nim — do rozwiązania zaimków („go", „mu"). */
+  /** Zdania przed nim — do rozwiązania zaimków. */
   context?: string;
   /** Pytanie, na które odpowiadał. */
   question: string;
   speakerName: string;
   victimName: string;
-  /** Czego dotyczy przyznanie — krótki opis faktu. */
+  /** Czego dotyczy przyznanie. */
   claim: string;
   scope: 'act' | 'element' | 'intent' | 'kind';
-  /** Cytat, który Parser uznał za opis stanu sprawcy przy ataku (tylko przy `act`). */
+  /** Cytat uznany przez Parser za opis stanu sprawcy przy ataku (tylko `act`). */
   mannerQuote?: string;
-  /** Cała odpowiedź — przy `intent`. */
+  /** Cała odpowiedź (przy `intent`). */
   answer?: string;
 }
 
 export interface AdmissionReading {
-  /** `true` — zdanie jest przyznaniem; `false` — nie; `null` — nie udało się odczytać. */
+  /** `true` — przyznanie, `false` — nie, `null` — brak odczytu. */
   admits: boolean | null;
-  /** Czy `mannerQuote` opisuje stan sprawcy w chwili ataku (`null` — nie pytano albo brak odczytu). */
+  /** Czy `mannerQuote` opisuje chwilę ataku (`null` — nie pytano albo brak odczytu). */
   mannerAtAct?: boolean | null;
-  /** Dosłowny fragment, w którym osoba mówi, że nie chciała śmierci ani krzywdy ofiary — albo `null`. */
+  /** Fragment o braku zamiaru albo `null`. */
   noIntent?: string | null;
-  /** Rodzaj czynności przy elemencie: ukrycie, zabranie albo coś innego (`null` — brak odczytu). */
+  /** Rodzaj czynności: ukrycie, zabranie albo inny (`null` — brak odczytu). */
   kind?: ElementKind | null;
 }
 
 export type ElementKind = 'hide' | 'take' | 'other';
 const ELEMENT_KINDS: readonly ElementKind[] = ['hide', 'take', 'other'];
 
-/** Wynik odczytania: sam werdykt przyznania albo werdykt z oceną cytatu o okolicznościach. */
+/** Wynik odczytu: przyznanie i ewentualnie ocena cytatu o okolicznościach. */
 export type AdmissionReader = (input: AdmissionReadingInput) => Promise<boolean | null | AdmissionReading>;
 
-/** Ujednolica wynik czytnika (testy i starsze czytniki zwracają samo `boolean`). */
+/** Ujednolica wynik (starsze czytniki zwracają `boolean`). */
 export function asReading(value: boolean | null | AdmissionReading): AdmissionReading {
   if (value === null) return { admits: null };
   if (value === true || value === false) return { admits: value };
   return value;
 }
 
-/** Odpowiedź do pytania o zamiar — przycięta, żeby krótkie wywołanie pozostało krótkie. */
+/** Odpowiedź przycięta do pytania o zamiar. */
 const ANSWER_LIMIT = 1800;
 
 const SYSTEM = `Czytasz fragment protokołu przesłuchania i odpowiadasz na pytania. Odpowiadasz WYŁĄCZNIE surowym JSON.`;
@@ -92,7 +92,7 @@ Czym jest czynność „${claim}" opisana w tym zdaniu?
 wiadomości) albo coś upozorował, żeby zatrzeć ślady lub ukryć przebieg zdarzeń;
 "take" — przesłuchiwany zabrał coś;
 "other" — wszystko inne: uwolnienie się, pomoc albo ratowanie osoby, zwykła czynność, coś, co mu się przydarzyło
-(wypadło, upadło), a także słowa — kłamstwo, zeznanie, milczenie.
+(wypadło, upadło), a także słowa — kłamstwo, zeznanie, milczenie, wymyślenie albo zmyślenie historii („to wymyśliłem").
 {"kind": "hide"} albo {"kind": "take"} albo {"kind": "other"}`,
       20
     );
@@ -122,12 +122,8 @@ Pytanie 2: czy fragment „${mannerQuote}" mówi o STANIE lub ZAMIARZE przesłuc
 gdy użył siły wobec osoby: ${victimName}? "false", gdy opisuje coś innego — to, co robił przed albo po zdarzeniu (wysłanie
 wiadomości, ucieczkę, zacieranie śladów) — albo gdy tylko opisuje sam ruch lub cios, bez stanu i zamiaru.`
     : '';
-  // Przy ataku na ofiarę pytamy o WETO: zaprzeczenie, hipotezę, cudzy czyn. Pytanie „czy wprost
-  // przyznaje…" model rozstrzyga na „nie", gdy zdanie nie wymienia ofiary z nazwiska
-  // („uderzyłem go raz w głowę") — i gubi prawdziwe przyznanie. Pytanie o „atak" model czyta jak ocenę
-  // prawną: odepchnięcie kogoś, kto chwilę wcześniej chwycił mówiącego, uznaje za obronę, a nie atak,
-  // i wetuje przyznanie (fakt znika z protokołu). Dlatego pytamy o samo użycie siły i jego sprawcę —
-  // obrona, przypadek i brak zamiaru to okoliczności czynu, nie zaprzeczenie.
+  // Przy ataku pytamy tylko o weto: zaprzeczenie, hipotezę albo cudzy czyn. Pytamy o samo użycie siły i sprawcę
+  // — obrona czy brak zamiaru to okoliczności czynu, a nie zaprzeczenie.
   const parsed = await ask<{ veto?: unknown; mannerAtAct?: unknown }>(
     `Pytanie prokuratora: "${question}"
 ${context ? `Wcześniej w tej samej odpowiedzi: "${context}"\n` : ''}Zdanie przesłuchiwanego (${speakerName}): "${sentence}"

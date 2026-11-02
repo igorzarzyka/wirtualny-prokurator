@@ -14,12 +14,10 @@ describe('resolveTimeoutMs — czas per wywołanie', () => {
   });
 });
 
-// Testy są całkowicie offline — dotykają wyłącznie parsera odpowiedzi, nigdy fetcha.
-// Każdy przypadek to realny kształt uszkodzenia obserwowany na Llamie 3.3 70B przy
-// odpowiedzi uciętej limitem tokenów, nie sztuczna łamigłówka.
+// Testy offline — tylko parser odpowiedzi. Przypadki to kształty uszkodzeń obserwowane przy odpowiedzi uciętej
+// limitem tokenów.
 
-/** tryParseJSON celowo krzyczy do konsoli, gdy nic nie da się sparsować — tutaj tylko
- *  wyciszamy ten log, żeby nie zaśmiecał wyjścia testów. */
+/** Wyciszenie logu tryParseJSON w testach. */
 function parseQuietly<T>(raw: string): T | undefined {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   try {
@@ -74,7 +72,7 @@ describe('repairTruncatedJSON — domykanie odpowiedzi uciętej limitem tokenów
     expect(repairTruncatedJSON('{"a":"tekst z [nawiasem" ,"b":2')).toBe(
       '{"a":"tekst z [nawiasem" ,"b":2}'
     );
-    // Urwanie w środku stringa pełnego nawiasów: stos wciąż zna tylko jeden otwarty obiekt.
+    // Urwanie w środku stringa z nawiasami.
     expect(repairTruncatedJSON('{"a":"{{{ [[[')).toBe('{"a":"{{{ [[["}');
   });
 
@@ -109,8 +107,7 @@ describe('tryParseJSON — kolejność prób i odporność na obcięcie', () => 
   });
 
   it('nie gubi oskarżenia, gdy uzasadnienie zostało ucięte w pół zdania', () => {
-    // Taka odpowiedź nie może dać undefined: wołający wziąłby fallback z accusedId: null
-    // i awaria techniczna udawałaby „sprawę nierozstrzygniętą”.
+    // Taka odpowiedź nie może dać undefined.
     const raw =
       '{"accusedId":"S2","confidence":0.78,"reasoning":"Podejrzany S2 nie potrafił wyjaśnić, skąd';
     expect(tryParseJSON<any>(raw).accusedId).toBe('S2');
@@ -136,7 +133,7 @@ describe('tryParseJSON — kolejność prób i odporność na obcięcie', () => 
   });
 
   it('rozpoznaje tablicę najwyższego poziomu, choć w środku są obiekty', () => {
-    // Sztywne „najpierw klamra” zwróciłoby tu pojedynczy obiekt zamiast tablicy.
+    // Tablica najwyższego poziomu, a nie pierwszy obiekt.
     expect(tryParseJSON('[{"a":1}]')).toEqual([{ a: 1 }]);
   });
 

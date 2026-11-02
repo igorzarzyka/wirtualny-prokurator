@@ -32,17 +32,17 @@ const said = (id: string, suspectId: string, text: string): Message => ({ id, se
 
 describe('quoteSpeaker — czyje słowa przytacza pytanie', () => {
   const earlier = [
-    said('a1', 'S1', 'Nie wiem, bo nie było mnie wtedy w biurze.'),
-    said('a2', 'S2', 'Nie, bo mnie tam wtedy nie było. Od ósmej byłem w kinie.'),
+    said('a1', 'S1', 'Siedziałam wtedy sama w biurze, w biurze siedziałam do końca.'),
+    said('a2', 'S2', 'W biurze siedziałam wtedy sama. Od ósmej byłam w kinie.'),
   ];
 
   it('dosłowny cytat przesłuchiwanego wygrywa z podobnym zdaniem innej osoby', () => {
-    expect(quoteSpeaker('mnie tam wtedy nie było', earlier, 'S2')).toBe('S2');
-    expect(quoteSpeakers('mnie tam wtedy nie było', earlier)).toEqual(['S2']);
+    expect(quoteSpeaker('W biurze siedziałam wtedy sama', earlier, 'S2')).toBe('S2');
+    expect(quoteSpeakers('W biurze siedziałam wtedy sama', earlier)).toEqual(['S2']);
   });
 
   it('liczą się tylko wypowiedzi sprzed pytania', () => {
-    expect(quoteSpeaker('Od ósmej byłem w kinie', earlier.slice(0, 1), 'S1')).toBeNull();
+    expect(quoteSpeaker('Od ósmej byłam w kinie', earlier.slice(0, 1), 'S1')).toBeNull();
   });
 
   it('podobieństwo słów u dwóch innych osób nie daje podpisu', () => {

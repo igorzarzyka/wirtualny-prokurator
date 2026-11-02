@@ -1,38 +1,28 @@
-/** Tolerancyjne rozpoznawanie odwołań do podejrzanego zwracanych przez LLM (Llama 3.3 70B).
- *  Model proszony o czyste id ("S1") regularnie oddaje "S1 — Jan Kowalski", "s1", ["S1"],
- *  {id:"S1"} albo samo nazwisko. Naiwna walidacja przez porównanie z listą id zamienia takie
- *  wskazanie na null, czyli PRAWDZIWE oskarżenie ląduje w werdykcie jako "sprawa
- *  nierozstrzygnięta" — to nie jest ostrożność, to zgubiona treść odpowiedzi modelu.
- *
- *  Moduł rozstrzyga kaskadowo (pierwsze trafienie wygrywa) i NIGDY nie zgaduje: przy dwóch
- *  podejrzanych pasujących nazwiskiem/imieniem zwraca null z powodem 'ambiguous_*'.
- *  Zwrócić może wyłącznie id faktycznie obecne w przekazanej liście podejrzanych —
- *  halucynacja typu "S4" w sprawie trzyosobowej zostaje nierozpoznana. */
+/**
+ * Rozpoznawanie odwołań do podejrzanego w odpowiedzi modelu („S1 — Jan Kowalski”, „s1”, ["S1"], {id:"S1"}, samo
+ * nazwisko). Kolejne reguły, pierwsze trafienie wygrywa. Przy niejednoznacznym dopasowaniu zwraca null; zwraca
+ * tylko id z listy podejrzanych.
+ */
 
 import type { CharacterBrief, SuspectId } from '../types';
 
-/** Wynik rozpoznania. `coerced` = wejście NIE było już czystym, poprawnym id — sygnał dla
- *  warstwy wyżej (telemetria jakości modelu), a nie powód do odrzucenia wskazania. */
+/** Wynik rozpoznania. `coerced` — wejście nie było czystym id. */
 export interface SuspectRefResolution {
   id: SuspectId | null;
   coerced: boolean;
   reason: string;
 }
 
-/** Świadome "nie wskazuję nikogo" — odróżniamy je od śmieci, bo to poprawna odpowiedź
- *  prokuratora, nie błąd parsowania (stąd `coerced: false`). */
+/** Świadome „nikogo nie wskazuję” — poprawna odpowiedź (`coerced: false`). */
 const EXPLICIT_NULL = new Set(['', 'null', 'brak', 'none', '-', 'nieustalony']);
 
-/** Interpunkcja zamieniana na spację, a nie kasowana: "S1—Jan" musi rozpaść się na
- *  ["s1", "jan"], żeby zadziałał wzorzec wiodącego id. Kasowanie skleiłoby to w "s1jan". */
+/** Interpunkcja zamieniana na spację, żeby „S1—Jan” dało ["s1", "jan"]. */
 const PUNCTUATION = /[—–\-,.:;"'«»„“”‘’()[\]]/g;
 
 const ID_ONLY = /^s[1-4]$/;
 const LEADING_ID = /^(s[1-4])\b/;
 
-/** Normalizacja do porównań: bez znaków diakrytycznych, małymi literami, bez interpunkcji,
- *  ze zwiniętymi spacjami. NFD nie rozkłada "ł" (to osobna litera, nie l + kreska), więc
- *  mapujemy ją ręcznie — inaczej "Malinowski" od modelu nie trafiłby w "Malinowski" ze sprawy. */
+/** Normalizacja: bez diakrytyków, małe litery, bez interpunkcji. „ł” mapujemy ręcznie (NFD go nie rozkłada). */
 function normalizeRef(s: string): string {
   return s
     .normalize('NFD')
@@ -44,9 +34,7 @@ function normalizeRef(s: string): string {
     .trim();
 }
 
-/** Zdejmuje opakowania, w które model lubi ubrać id: ["S1"], {id:"S1"}, {suspectId:"S1"},
- *  a nawet [{id:"S1"}]. Obiekt BEZ pola id zostaje nietknięty — po stringify wyjdzie z niego
- *  "[object Object]" i trafi do 'unmatched', bo śmieci nie wolno mylić z "brak wskazania". */
+/** Zdejmuje opakowania id: ["S1"], {id:"S1"}, {suspectId:"S1"}. Obiekt bez id zostaje. */
 function unwrapRef(raw: unknown): unknown {
   let current: unknown = raw;
   for (let depth = 0; depth < 4; depth++) {
@@ -60,7 +48,7 @@ function unwrapRef(raw: unknown): unknown {
       const hasKey = 'id' in obj || 'suspectId' in obj;
       if (!hasKey) return current;
       const inner = obj.id ?? obj.suspectId;
-      // {id: null} to jawne "nikogo nie wskazuję", nie uszkodzony obiekt.
+      // {id: null} to „nikogo nie wskazuję”.
       if (inner === null || inner === undefined) return '';
       current = inner;
       continue;
@@ -76,7 +64,7 @@ function stringifyRef(value: unknown): string {
   return String(value);
 }
 
-/** Zamienia znormalizowany token na id, ale TYLKO gdy taki podejrzany istnieje w sprawie. */
+/** Token → id, tylko gdy taki podejrzany istnieje. */
 function idFromToken(token: string, available: Set<SuspectId>): SuspectId | null {
   if (!ID_ONLY.test(token)) return null;
   const id = token.toUpperCase() as SuspectId;
@@ -92,19 +80,19 @@ function lastToken(name: string): string {
   return parts[parts.length - 1] ?? '';
 }
 
-/** Rozpoznaje odwołanie do podejrzanego. Kaskada: id → wiodące id → id w środku tekstu →
- *  pełne imię i nazwisko → nazwisko → imię. Dopasowania po nazwisku i imieniu wymagają
- *  JEDNOZNACZNOŚCI — dwóch braci Nowaków daje 'ambiguous_surname' i null, bo oskarżenie
- *  niewłaściwej osoby jest gorsze niż brak oskarżenia. */
+/**
+ * Rozpoznaje odwołanie do podejrzanego: id → id na początku → id w tekście → imię i nazwisko → nazwisko → imię.
+ * Dopasowanie po nazwisku i imieniu musi być jednoznaczne.
+ */
 export function resolveSuspectRef(raw: unknown, suspects: CharacterBrief[]): SuspectRefResolution {
   const list = Array.isArray(suspects) ? suspects.filter((s) => s && typeof s.id === 'string') : [];
   const available = new Set<SuspectId>(list.map((s) => s.id));
-  // Czyste, poprawne id — jedyny przypadek, w którym niczego nie naginamy.
+  // Czyste, poprawne id.
   const wasExact = typeof raw === 'string' && available.has(raw as SuspectId);
   const hit = (id: SuspectId, reason: string): SuspectRefResolution => ({ id, coerced: !wasExact, reason });
 
   const normalized = normalizeRef(stringifyRef(unwrapRef(raw)));
-  // Sentinele sprawdzamy po normalizacji: "-", "—", "Brak." i "" to ten sam przypadek.
+  // „-”, „—”, „Brak.” i „” to ten sam przypadek.
   if (EXPLICIT_NULL.has(normalized)) return { id: null, coerced: false, reason: 'explicit_null' };
 
   const direct = idFromToken(normalized, available);
@@ -139,4 +127,3 @@ export function resolveSuspectRef(raw: unknown, suspects: CharacterBrief[]): Sus
 
   return { id: null, coerced: true, reason: 'unmatched' };
 }
-

@@ -1,6 +1,7 @@
-/** Katalog dowodów podawany werdyktowi decyduje, czy materiał w ogóle dociera do wyrokowania.
- *  Te testy blokują dwa sposoby, w jakie dowód potrafił „zniknąć" po drodze do werdyktu:
- *  brak informacji, kogo dotyczy, i brak dowodów nieprzedstawionych w przesłuchaniu. */
+/**
+ * Katalog dowodów dla werdyktu: każdy dowód ma informację, kogo dotyczy, i trafia do werdyktu także wtedy, gdy
+ * nie był przedstawiony.
+ */
 
 import { describe, expect, it } from 'vitest';
 import type { CaseData, Message } from '../types';
@@ -8,17 +9,17 @@ import { EXAMPLE_PEOPLE, WORKED_EXAMPLE, buildEvidenceCatalog, normalizeVerdictR
 import { EMPTY_FINDINGS, type Confirmation, type EngineLie, type Findings, type WitnessSupport } from '../lib/findings';
 import type { Fact } from '../lib/facts';
 
-/** Nagłe emocje przy ataku — kwalifikacja z §1 dostaje uwagę (148 §4 / 156 §3), przepis zostaje modelu. */
+/** Nagłe emocje przy ataku — kwalifikacja dostaje uwagę (148 §4 / 156 §3). */
 const suddenEmotion = [{ suspectId: 'S1', quote: 'Nie planowałem tego', kind: 'sudden_emotion' as const }];
-/** Brak zamiaru skutku — art. 148 jest wykluczony (zabójstwo wymaga zamiaru). */
+/** Brak zamiaru — art. 148 wykluczony. */
 const noIntent = [{ suspectId: 'S1', quote: 'Nie chciałem go zabić', kind: 'no_intent' as const }];
 
-/** Fakt z akt — tak, jak ustala go ekstrakcja faktów dowodów. */
+/** Fakt z akt w postaci z ekstrakcji. */
 function evidenceFact(id: string, evidenceId: string, quote: string, subject = 'S1'): Fact {
   return { id, origin: { kind: 'evidence', evidenceId }, subject, predicate: 'presence', polarity: 'affirmed', quote };
 }
 
-/** Ustalenie silnika: twierdzenie osoby obalone faktem z dowodu albo jej późniejszą wersją. */
+/** Ustalenie silnika: twierdzenie obalone dowodem albo późniejszą wersją. */
 function engineLie(overrides: Partial<EngineLie>): EngineLie {
   return {
     suspectId: 'S1',
@@ -45,8 +46,7 @@ function caseData(): CaseData {
     caseCode: 'T-1',
     synopsis: '',
     crimeDate: '2026-01-01',
-    // Okno zgonu jest zakresem (tak wypełnia je edytor) — pojedyncza godzina sprawiała, że
-    // zdania werdyktu o przedziale wprowadzały godzinę, której w sprawie nie ma.
+    // Okno zgonu jako zakres, tak jak w edytorze.
     victim: { fullName: 'Jan Ofiara', role: 'prezes', deathTime: '21:00–22:00' },
     suspects: [
       { id: 'S1', fullName: 'Kamil Grabowski', role: 'syn', color: 'rose', gender: 'M', publicProfile: '' },
@@ -77,8 +77,7 @@ const cited = (evidenceId: string): Message => ({
 
 describe('przykład w promptcie werdyktu', () => {
   it('poza chronionymi postaciami przykład nie zawiera żadnego innego „Imię Nazwisko"', () => {
-    // Zmiana przykładu bez dopisania nowej postaci do EXAMPLE_PEOPLE zapali ten test — inaczej nowe
-    // nazwisko mogłoby przeciekać do raportów prawdziwych spraw bez żadnej ochrony.
+    // Nowa postać w przykładzie musi trafić do EXAMPLE_PEOPLE.
     expect(EXAMPLE_PEOPLE.every((p) => p.pattern.test(WORKED_EXAMPLE))).toBe(true);
     const stripped = EXAMPLE_PEOPLE.reduce((text, p) => text.replace(new RegExp(p.pattern.source, 'g'), ' '), WORKED_EXAMPLE);
     expect(stripped).not.toMatch(/[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+ [A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+/);
@@ -130,15 +129,14 @@ describe('normalizeVerdictReasoning', () => {
     );
     expect(v.justification).not.toMatch(/ev-[a-z]/);
     expect(v.justification).not.toMatch(/(?<![\w])S1(?![\w])/);
-    // „obciążają S1" → biernik, nie mianownik po czasowniku.
+    // „obciążają S1” → biernik.
     expect(v.justification).toContain('obciążają Kamila Grabowskiego');
-    // Cytat z akt bez nazwiska dostaje osobę, której dotyczy fakt — inaczej „Odcisk palca." nie mówi czyj.
+    // Cytat z akt bez nazwiska dostaje osobę, której dotyczy.
     expect(v.establishedFacts).toEqual([{ fact: 'Kamil Grabowski — odcisk palca.', sourceEvidenceIds: ['ev-odcisk'] }]);
   });
 
   it('kłamstwa pochodzą WYŁĄCZNIE z ustaleń silnika — lista modelu nie jest źródłem', () => {
-    // Kłamstwo nie może stać na „własnym zeznaniu" świadka, które niczemu nie przeczy, ani na
-    // dowodzie, który wersję buduje — relację liczy silnik z faktów.
+    // Kłamstwo wymaga sprzeczności ustalonej przez silnik.
     const own = [said('S2', 'Nie łączył mnie z nim romans.'), said('S2', 'Łączył nas romans, ale to nie miało znaczenia.')];
     const modelOnly = normalizeVerdictReasoning(
       {
@@ -174,8 +172,7 @@ describe('normalizeVerdictReasoning', () => {
   });
 
   it('przyznanie wypisane przez model poza faktami przesłuchania nie trafia do werdyktu', () => {
-    // Model czytał zaprzeczenie w wypowiedzi złożonej jako przyznanie. Przyznanie istnieje tylko
-    // jako fakt odpowiedzi — przekazany przez aplikację z zakresem.
+    // Przyznanie pochodzi tylko z faktu odpowiedzi.
     const v = normalizeVerdictReasoning(
       { accusedId: 's1', admissions: [{ suspectId: 'S1', statement: 'Uderzyłem go statuetką' }] },
       caseData(),
@@ -236,7 +233,7 @@ describe('normalizeVerdictReasoning', () => {
   });
 
   it('jawne „skłamałam" bez ustalenia treści NIE jest kłamstwem z zaślepką — trafia do podstawy wskazania; z ustaleniem — nie dubluje go', () => {
-    // Sam wpis „Wcześniejsza wersja, odwołana w trakcie przesłuchania" nie mówi, CO było nieprawdą.
+    // Odwołana wersja musi mówić, co było nieprawdą.
     const bare = normalizeVerdictReasoning({ accusedId: 'S2', detectedLies: [] }, caseData(), {
       messages,
       retractions: [{ suspectId: 'S2', quote: 'Dobrze, skłamałam' }],
@@ -310,7 +307,7 @@ describe('normalizeVerdictReasoning', () => {
       ],
     });
     expect(sudden.chargeReview).toContain('puściły mi nerwy');
-    // Okoliczność innej osoby niż wskazana nie dotyczy tej kwalifikacji.
+    // Okoliczność innej osoby nie dotyczy tej kwalifikacji.
     expect(sudden.chargeReview).not.toContain('nie chciałam tego');
   });
 
@@ -399,7 +396,7 @@ describe('normalizeVerdictReasoning', () => {
   });
 
   it('nazwisko postaci z przykładu w promptcie nie trafia do raportu — proza z nim wypada w całości', () => {
-    // Raport pisał „Anna Zając i Marek Duda mają potwierdzone alibi" — Anna Zając to postać z przykładu.
+    // Postać z przykładu nie może trafić do raportu.
     const v = normalizeVerdictReasoning(
       {
         accusedId: 'S1',
@@ -450,7 +447,7 @@ describe('normalizeVerdictReasoning', () => {
       caseData(),
       {
         messages,
-        // Miejsce zdarzenia to MIEJSCE z rejestru sprawy, a nie etykieta dowodu oględzin.
+        // Miejsce zdarzenia z rejestru, a nie etykieta dowodu oględzin.
         registry: { places: [{ key: 'biuro', name: 'biuro prezesa' }], objects: [], scenePlaces: ['biuro'] },
         admissions: [{ suspectId: 'S1', quote: 'Uderzyłem go statuetką', scope: 'act' }],
         findings: findings({
@@ -468,7 +465,7 @@ describe('normalizeVerdictReasoning', () => {
   });
 
   it('łańcuch przy wskazaniu zawiera wyłącznie kroki o wskazanej osobie, a wskazanie bez ustaleń nazywa wprost', () => {
-    // Łańcuch uzasadniający zarzut wobec jednej osoby zawierał kroki o innych świadkach.
+    // Łańcuch dotyczy tylko wskazanej osoby.
     const both = [...messages, said('S2', 'Byłam wtedy w biurze.')];
     const v = normalizeVerdictReasoning({ accusedId: 'S1' }, caseData(), {
       messages: both,
@@ -489,8 +486,7 @@ describe('normalizeVerdictReasoning', () => {
   });
 
   it('potwierdzenia między świadkami pochodzą z ustaleń silnika — z osobą, której wersję potwierdzono', () => {
-    // Model potrafi podpisać potwierdzenie osobą, o której jest fakt („potwierdza: Agnieszka Rams"), albo
-    // świadkiem, który tego nie powiedział — dlatego lista modelu nie jest źródłem.
+    // Potwierdzenia nie bierzemy z listy modelu.
     const v = normalizeVerdictReasoning(
       { accusedId: 'S1', crossWitnessSupport: [{ fact: 'Ewa Nowicka była w budynku o 20:40.', confirmedBy: ['S2'] }] },
       caseData(),
@@ -505,8 +501,7 @@ describe('normalizeVerdictReasoning', () => {
   });
 
   it('kłamstwo „obalone" dowodem, który go nie dotyczy, nie trafia do raportu', () => {
-    // Model zgłasza, że alibi sąsiadki obala uwagę o oknach salonu, a zwrot klucza — zdanie o tym, kogo świadek
-    // widział.
+    // Relacje dowodów zgłoszone przez model nie są źródłem kłamstw.
     const v = normalizeVerdictReasoning(
       {
         accusedId: 'S1',
@@ -608,9 +603,7 @@ describe('normalizeVerdictReasoning', () => {
   });
 
   it('uzasadnienie nie opisze dowodu, którego w sprawie nie ma — proza ze zdaniem bez pokrycia wypada w całości', () => {
-    // Proza powołuje się na rejestr logowań, którego nikt nie wprowadził. Wycięcie samego zdania
-    // zostawiłoby akapit urwany w pół wywodu („Ponadto, …"), więc proza modelu wchodzi w całości
-    // albo wcale — podstawa wskazania z ustaleń zostaje zawsze.
+    // Proza z wymyślonym dowodem odpada w całości; podstawa z ustaleń zostaje.
     const v = normalizeVerdictReasoning(
       {
         accusedId: 'S1',
@@ -666,7 +659,7 @@ describe('normalizeVerdictReasoning', () => {
   });
 
   it('opis osoby składa silnik z jej materiału — liczby z tej samej listy co liczniki', () => {
-    // Proza modelu mówiła o innej liczbie kłamstw niż licznik obok.
+    // Proza z inną liczbą kłamstw niż licznik.
     const v = normalizeVerdictReasoning(
       {
         accusedId: 'S1',
@@ -700,8 +693,6 @@ describe('normalizeVerdictReasoning', () => {
     expect(v.crossWitnessSupport).toHaveLength(0);
   });
 
-
-
   it('wykryta wątpliwość co do kwalifikacji oznacza werdykt jako wymagający przeglądu', () => {
     const v = normalizeVerdictReasoning({ accusedId: 'S1', charge: 'Art. 148 §1 KK — Zabójstwo', chargeRationale: 'Zamiar.' }, caseData(), {
       messages,
@@ -726,8 +717,7 @@ describe('normalizeVerdictReasoning', () => {
   });
 
   it('cytat przyznania NIE jest zlepkiem zdań — cytat bez dosłownego pokrycia w protokole odpada', () => {
-    // Raport: cytat bywał sklejany z kilku odległych momentów przesłuchania i traktowany jako
-    // jedno twierdzenie. Fakt przesłuchania ma cytat dosłowny — zlepek nie przejdzie.
+    // Cytat sklejony z kilku momentów nie przechodzi.
     const talk = [said('S1', 'Wszedłem do biura po 21:00. Potem uderzyłem go statuetką.')];
     const spliced = normalizeVerdictReasoning({ accusedId: 'S1' }, caseData(), {
       messages: talk,
@@ -742,8 +732,7 @@ describe('normalizeVerdictReasoning', () => {
   });
 
   it('twierdzenie kłamstwa wraca w brzmieniu protokołu, nie w parafrazie modelu', () => {
-    // Raport: waga tego samego wpisu zmieniała się między przebiegami identycznej sprawy —
-    // bo zmieniała się parafraza, a od treści zależy klasyfikacja.
+    // Waga wpisu stała między przebiegami.
     const talk = [said('S2', 'Nie było mnie wtedy w biurze, portier mnie nie widział przy wejściu.')];
     const v = normalizeVerdictReasoning(
       {
@@ -760,8 +749,7 @@ describe('normalizeVerdictReasoning', () => {
       caseData(),
       { messages: talk }
     );
-    // Treść wpisu pochodzi z protokołu, a nie z parafrazy modelu — i jest zawężona do członu,
-    // którego dowód (zapis portiera) faktycznie dotyczy.
+    // Treść wpisu z protokołu, zawężona do członu, którego dotyczy dowód.
     const statement = v.detectedLies[0]?.statement ?? '';
     expect(statement).not.toContain('twierdzi');
     expect(talk[0].text).toContain(statement.replace(/\.$/, ''));
@@ -797,8 +785,7 @@ describe('normalizeVerdictReasoning', () => {
     });
     expect(v.accusedId).toBe('S1');
     expect(v.justification).toContain('Pełna analiza modelu była niedostępna');
-    // Wskazanie z reguły po awarii NADAL jest awarią analizy — `decisionSource` mówi, SKĄD
-    // wzięło się wskazanie, a ta flaga, czy w ogóle było co oceniać.
+    // Wskazanie z reguły po awarii nadal oznacza awarię analizy.
     expect(v.decisionSource).toBe('admission_rule');
     expect(v.analysisFailed).toBe(true);
   });
@@ -1114,7 +1101,7 @@ describe('motyw osoby, która przyznała się do czynu', () => {
   const said = (suspectId: 'S1' | 'S2', text: string): Message => ({ id: `mot${++n}`, sender: 'suspect', text, timestamp: new Date(0), suspectId } as Message);
   it('powód z porzuconej wersji (dlaczego zatarła ślad) nie jest motywem; motywem jest powód z przyznania', () => {
     const base = caseData();
-    const early = said('S1', 'Skasowałem nagranie. Bałem się, że wszyscy pomyślą, że to ja.');
+    const early = said('S1', 'Spaliłem list. Obawiałem się, że ktoś go znajdzie.');
     const confession = said('S1', 'To ja go uderzyłem. Zrobiłem to, bo chciał mnie zwolnić.');
     const erased: Fact = {
       id: 't:early#0',
@@ -1122,10 +1109,10 @@ describe('motyw osoby, która przyznała się do czynu', () => {
       subject: 'S1',
       predicate: 'action',
       actionType: 'conceal',
-      object: 'other:nagranie',
+      object: 'other:list',
       crimeLink: 'element',
       polarity: 'affirmed',
-      quote: 'Skasowałem nagranie',
+      quote: 'Spaliłem list',
     };
     const blow: Fact = {
       id: 't:conf#0',
@@ -1140,7 +1127,7 @@ describe('motyw osoby, która przyznała się do czynu', () => {
       messages: [early, confession],
       claims: [erased, blow],
       motives: [
-        { suspectId: 'S1', quote: 'Bałem się, że wszyscy pomyślą, że to ja', kind: 'reason' },
+        { suspectId: 'S1', quote: 'Obawiałem się, że ktoś go znajdzie', kind: 'reason' },
         { suspectId: 'S1', quote: 'Zrobiłem to, bo chciał mnie zwolnić', kind: 'reason' },
       ],
     });
@@ -1153,8 +1140,35 @@ describe('kwalifikacja z zamiarem cytuje przygotowanie czynu', () => {
     const v = normalizeVerdictReasoning(
       { accusedId: 'S1', charge: 'Art. 148 §1 KK — Zabójstwo', chargeRationale: 'Przyznał się do zabójstwa.' },
       caseData(),
-      { messages: [], circumstances: [{ suspectId: 'S1', quote: 'Planowałem to od miesiąca, wcześniej kupiłem linkę', kind: 'planned' }] }
+      { messages: [], circumstances: [{ suspectId: 'S1', quote: 'Przygotowałem to dzień wcześniej, kupiłem łom', kind: 'planned' }] }
     );
-    expect(v.chargeRationale).toContain('przygotowanie czynu: „Planowałem to od miesiąca, wcześniej kupiłem linkę"');
+    expect(v.chargeRationale).toContain('przygotowanie czynu: „Przygotowałem to dzień wcześniej, kupiłem łom"');
+  });
+});
+
+describe('motyw z przyznania wypiera powody sprzed niego', () => {
+  let n = 100;
+  const said = (text: string): Message => ({ id: `mz${++n}`, sender: 'suspect', text, timestamp: new Date(0), suspectId: 'S1' } as Message);
+  it('gdy w przyznaniu osoba podała powód, wcześniejsza wymówka nie stoi obok niego', () => {
+    const early = said('Wyszedłem na spacer. Było mi głupio, że go zostawiłem bez pomocy.');
+    const confession = said('To ja go uderzyłem. Zrobiłem to, bo chciał mnie zwolnić.');
+    const blow: Fact = {
+      id: 't:mz#0',
+      origin: { kind: 'testimony', messageId: confession.id, speakerId: 'S1', seq: 3 },
+      subject: 'S1',
+      predicate: 'violence',
+      object: 'victim',
+      polarity: 'affirmed',
+      quote: 'To ja go uderzyłem',
+    };
+    const v = normalizeVerdictReasoning({ accusedId: 'S1', motive: null }, caseData(), {
+      messages: [early, confession],
+      claims: [blow],
+      motives: [
+        { suspectId: 'S1', quote: 'Było mi głupio, że go zostawiłem bez pomocy', kind: 'conflict' },
+        { suspectId: 'S1', quote: 'Zrobiłem to, bo chciał mnie zwolnić', kind: 'reason' },
+      ],
+    });
+    expect(v.motive).toBe('Kamil Grabowski sam wskazał powód: „Zrobiłem to, bo chciał mnie zwolnić".');
   });
 });

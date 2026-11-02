@@ -1,4 +1,4 @@
-/** Raport z ustaleń silnika — kolejność i postać ustalonych faktów. */
+/** Raport z ustaleń — kolejność i postać faktów. */
 
 import { describe, expect, it } from 'vitest';
 import { at, evid } from './factFixtures';

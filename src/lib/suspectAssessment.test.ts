@@ -284,7 +284,7 @@ describe('assessSuspects — priorytet werdyktu', () => {
     const a = byId(assess({ caseData, messages, nodes, reasoning }), 'S1');
     expect(a.standing).toBe('cleared');
     expect(a.summary).toBe('Wersja potwierdzona przez recepcjonistkę.');
-    // Surowy materiał zostaje na karcie nietknięty — ocena modelu go nie kasuje.
+    // Ocena modelu nie usuwa materiału z karty.
     expect(a.contradictionCount).toBe(1);
   });
 
@@ -388,9 +388,7 @@ describe('closingStatement', () => {
   });
 
   it('przyznanie tylko do ELEMENTU nie może być nazwane przyznaniem do czynu', () => {
-    // Sekcja „Przyznanie się" tagowała ten sam cytat jako [ELEMENT CZYNU], a wnioski wobec
-    // przesłuchiwanych pisały o nim „przyznał się do czynu" — jeden dokument mówił o tym samym
-    // zdaniu dwie różne rzeczy.
+    // Ten sam cytat nazwany tak samo w całym raporcie.
     const reasoning = reasoningWith({ accusedId: 'S1', charge: 'Art. 148 §1 KK' });
     const text = closingStatement(
       assessmentFor('S1', { standing: 'accused', answersGiven: 2, admissions: ['Zabrałem laptopa'], actAdmitted: false }),
@@ -427,7 +425,7 @@ describe('closingStatement', () => {
     );
     const cleared = closingStatement(assessmentFor('S2', { standing: 'cleared', answersGiven: 2 }), caseData, reasoning);
     expect(accused).not.toBe(cleared);
-    // „Wobec" wymaga dopełniacza — mianownik po przyimku („Wobec Marek Nowak") to błąd.
+    // „Wobec” wymaga dopełniacza.
     expect(accused.startsWith('Wobec Marka Nowaka')).toBe(true);
     expect(cleared.startsWith('Wobec Anny Kowalskiej')).toBe(true);
     expect(accused).toContain('wnosi o postawienie zarzutu');
@@ -456,7 +454,7 @@ describe('closingStatement', () => {
     );
     expect(text).toContain('materiał pozostaje niejednoznaczny');
     expect(text).toContain('2 sprzeczności');
-    // Bez wniosku o zarzut osoba jest świadkiem, nie podejrzaną.
+    // Bez wniosku o zarzut osoba jest świadkiem.
     expect(text).toContain('świadka');
     expect(text).not.toContain('podejrzan');
   });
@@ -607,8 +605,7 @@ describe('kłamstwa i odpowiedzi wymijające na karcie osoby', () => {
   });
 
   it('awaria analizy NIE jest tym samym co niejednoznaczny materiał', () => {
-    // Badge „materiał niejednoznaczny" opisywał oba stany naraz: awarię pipeline'u i uczciwy
-    // wynik, w którym dowody nie rozstrzygają. To dwie różne informacje dla użytkownika.
+    // Awaria i wynik niejednoznaczny mają różne oznaczenia.
     const caseData = caseWith([suspect('S1'), suspect('S2')]);
     const messages = [ask('S1'), answer('S1'), ask('S2'), answer('S2')];
     const reasoning = reasoningWith({ analysisFailed: true, decisionSource: 'technical' });
@@ -618,7 +615,7 @@ describe('kłamstwa i odpowiedzi wymijające na karcie osoby', () => {
   });
 
   it('po awarii analizy nikt nie zostaje „oczyszczony" pustą listą kłamstw', () => {
-    // Lista kłamstw jest pusta, bo analiza się nie odbyła — nie dlatego, że nikt nie skłamał.
+    // Pusta lista kłamstw wynika z braku analizy.
     const caseData = caseWith([suspect('S1')]);
     const nodes = [node({ id: 'ev-1', label: 'Bilet', polarity: 'exculpatory', outcomeBy: ['S1'] })];
     const reasoning = reasoningWith({ analysisFailed: true });
@@ -648,8 +645,7 @@ describe('kłamstwa i odpowiedzi wymijające na karcie osoby', () => {
   });
 
   it('sprzeczność osoby jest rozpisana: co powiedziała i co temu przeczy', () => {
-    // Sekcja sprzeczności nie może pokazywać samej etykiety — wpis musi dać się zweryfikować,
-    // tak jak w sekcji kłamstw, gdzie jest cytat i dowód.
+    // Wpis sprzeczności ma treść i podstawę.
     const caseData = caseWith([suspect('S1')], [ev({ id: 'ev-kamera', label: 'Nagranie z kamery' })]);
     const nodes = [
       node({ id: 'ev-kamera', label: 'Nagranie z kamery', status: 'contradiction', outcomeBy: ['S1'] }),
@@ -674,8 +670,7 @@ describe('kłamstwa i odpowiedzi wymijające na karcie osoby', () => {
 });
 
 describe('assessSuspects — karta liczy z ustaleń silnika faktów', () => {
-  // Licznik sprzeczności na karcie nie może być liczbą bez treści ani liczyć czego innego niż graf
-  // i raport — karta, raport i graf czytają tę samą listę ustaleń.
+  // Karta, raport i graf liczą z tej samej listy ustaleń.
   const S1 = suspect('S1');
   const S2 = suspect('S2');
   const data = caseWith([S1, S2], [ev({ id: 'ev-kamera', label: 'Nagranie z kamery' }), ev({ id: 'ev-rachunek', label: 'Rachunek z restauracji' })]);
@@ -696,7 +691,7 @@ describe('assessSuspects — karta liczy z ustaleń silnika faktów', () => {
     ...EMPTY_FINDINGS,
     lies: [
       lie({}),
-      // Zmiana wersji dotycząca czynu: liczy się do sprzeczności, ale nie do „istotnych" kłamstw wobec dowodów.
+      // Zmiana wersji o czyn liczy się do sprzeczności, ale nie do kłamstw wobec dowodów.
       lie({ claimId: 't:b#0', statement: 'Nie rozmawiałem z nim', evidenceId: '', basis: 'rozmawialiśmy chwilę', kind: 'internal', relevance: 'charge' }),
     ],
     confirmations: [{ suspectId: 'S2', evidenceId: 'ev-rachunek', claimId: 't:c#0', evidenceFactId: 'ev:ev-rachunek#0', alibi: true }],

@@ -1,4 +1,4 @@
-/** Warstwa opisowa wolno budować WYŁĄCZNIE ze słów i godzin, które w sprawie padły. */
+/** Opis tylko ze słów i godzin, które padły w sprawie. */
 
 import { describe, expect, it } from 'vitest';
 import type { CaseData, Message } from '../types';
@@ -30,7 +30,7 @@ describe('caseVocabulary', () => {
   const vocabulary = caseVocabulary(caseData(), [said('Byłem w galerii i rozmawiałem z portierem.')]);
 
   it('wymyślony przedmiot dowodowy to słowa spoza sprawy', () => {
-    // Uzasadnienie powołuje się na rejestr logowań, którego nikt nie wprowadził.
+    // Uzasadnienie z dowodem, którego nie ma w sprawie.
     expect(foreignWords('Rejestr logowań pokazuje otwarcie drzwi.', vocabulary).length).toBeGreaterThanOrEqual(2);
   });
 
@@ -55,9 +55,7 @@ describe('inventedEvidenceKinds — rodzaj poszlaki musi być w sprawie', () => 
   const vocabulary = caseVocabulary(caseData(), [said('Byłem w galerii i rozmawiałem z portierem.')]);
 
   it('rodzaj dowodu, którego nikt nie wprowadził, jest wymysłem', () => {
-    // Trzeci, za każdym razem inny przypadek tego samego zjawiska: proza dopisała poszlakę
-    // fizyczną, której nie ma na liście dowodów. Krótkie słowa („krew", „ślad") w ogóle nie
-    // przechodzą przez regułę obcych słów.
+    // Rodzaj dowodu spoza akt (także krótkie słowa).
     expect(inventedEvidenceKinds('Na miejscu ujawniono ślady krwi.', vocabulary)).toContain('krew');
     expect(inventedEvidenceKinds('Badanie DNA wskazuje na podejrzanego.', vocabulary)).toContain('DNA');
   });
@@ -84,4 +82,3 @@ describe('foreignSpelledTimes — godzina słowna w pytaniu musi padać w materi
     expect(foreignSpelledTimes('Co Pan robił koło dziewiątej?', caseData, [{ id: 'b', sender: 'suspect', text: 'O 21:00 byłem w domu.', timestamp: new Date(0) }] as any)).toEqual([]);
   });
 });
-

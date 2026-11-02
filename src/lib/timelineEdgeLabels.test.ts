@@ -1,5 +1,4 @@
-/** Godziny krańców podświetlonych przedziałów na osi czasu nie mogą się zlewać — przy dowolnej liczbie przedziałów w
- *  dowolnie gęstym oknie. */
+/** Godziny krańców podświetlonych przedziałów nie nachodzą na siebie. */
 
 import { describe, expect, it } from 'vitest';
 import { edgeLabelWidthPx, placeRangeEdgeLabels, type RangeEdgeInput } from './timelineLanes';

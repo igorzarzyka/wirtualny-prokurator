@@ -1,10 +1,8 @@
-/** Czy zdanie mówi o innej porze niż badany okres — data, dzień tygodnia, pora dnia, „następnego dnia".
- *
- *  Zeznanie opowiada też to, co działo się rano, dzień wcześniej albo w sobotę po zdarzeniu („rano
- *  każde z nas pojechało do pracy", „18 listopada kupiłem przewód", „w sobotę usunęłam rozmowę").
- *  Takie zdarzenie nie jest częścią badanego wieczoru: nie może przeczyć „nigdzie nie wychodziłem"
- *  powiedzianemu o wieczorze ani stać na osi czasu tamtego dnia. Reguła jest językowa — nazwy miesięcy,
- *  dni tygodnia, pór dnia i określenia dnia względem innego to klasy zamknięte — i nie zna żadnej sprawy. */
+/**
+ * Czy zdanie mówi o innej porze niż badany okres: data, dzień tygodnia, pora dnia, „następnego dnia”. Takie
+ * zdarzenie nie przeczy zeznaniom o badanym czasie i nie trafia na oś. Nazwy miesięcy, dni i pór dnia to
+ * zamknięte klasy języka.
+ */
 
 import type { CaseData } from '../types';
 import { clockMentions } from './polishClock';
@@ -16,18 +14,19 @@ const E = `(?![${LETTER}])`;
 
 const MONTHS = ['stycznia', 'lutego', 'marca', 'kwietnia', 'maja', 'czerwca', 'lipca', 'sierpnia', 'września', 'października', 'listopada', 'grudnia'];
 const MONTH_DATE = new RegExp(`${B}([0-3]?\\d)\\s+(${MONTHS.join('|')})${E}`, 'gi');
-/** Data cyframi — tylko z rokiem: samo „18.11" bywa godziną („18.11" = 18:11). */
+/** Data cyframi — tylko z rokiem („18.11” bywa godziną). */
 const DIGIT_DATE = /(?<![\d.])([0-3]?\d)\.([01]?\d)\.(\d{2}|\d{4})(?![\d.])/g;
 
-/** Dni tygodnia po „w"/„we" (biernik), z jednym słowem pomiędzy („w zeszły czwartek"); liczba mnoga
- *  („w piątki") to zwyczaj, nie dzień. Indeks jak w `Date.getDay()` (0 = niedziela). */
+/**
+ * Dzień tygodnia po „w”/„we” (z jednym słowem pomiędzy). Liczba mnoga („w piątki”) to zwyczaj. Indeks jak w
+ * `Date.getDay()`.
+ */
 const WEEKDAYS: Array<[string, number]> = [
   ['niedzielę', 0], ['poniedziałek', 1], ['wtorek', 2], ['środę', 3], ['czwartek', 4], ['piątek', 5], ['sobotę', 6],
 ];
 const WEEKDAY = new RegExp(`${B}we?\\s+(?:[${LETTER}]+\\s+)?(${WEEKDAYS.map(([w]) => w).join('|')})${E}`, 'gi');
 
-/** Pory dnia z przybliżonym zakresem godzin. Przyimek granicy przed porą („do rana", „od rana",
- *  „aż do wieczora") robi z niej granicę czasu, a nie porę zdarzenia — takie wzmianki pomijamy. */
+/** Pory dnia z przybliżonym zakresem godzin. Pora po przyimku granicy („do rana”) jest granicą, więc ją pomijamy. */
 const DAY_PARTS: Array<{ source: string; from: number; to: number }> = [
   { source: 'przed\\s+południem|przedpołudniem', from: 8 * 60, to: 12 * 60 },
   { source: 'po\\s+południu|popołudniu', from: 12 * 60, to: 18 * 60 },
@@ -39,7 +38,7 @@ const DAY_PARTS: Array<{ source: string; from: number; to: number }> = [
 ];
 const BOUND_BEFORE = new RegExp(`${B}(?:do|od|aż|przed|po|około|koło|pod)\\s*$`, 'i');
 
-/** Dzień względem dnia zdarzenia — zawsze inny dzień niż badany. */
+/** Dzień względem dnia zdarzenia — zawsze inny dzień. */
 const OTHER_DAY = new RegExp(
   `${B}(?:nazajutrz|następnego\\s+dnia|kolejnego\\s+dnia|poprzedniego\\s+dnia|dzień\\s+(?:wcześniej|później|przed)|tydzień\\s+(?:wcześniej|później)|w\\s+zeszłym\\s+tygodniu|sprzed\\s+tygodnia)${E}`,
   'gi'
@@ -67,7 +66,7 @@ function crimeDay(caseData: CaseData): { day: number; month: number; weekday: nu
   return { day: Number(m[3]), month: Number(m[2]), weekday: date.getUTCDay() };
 }
 
-/** Wzmianki o czasie w zdaniu: czy wskazują badany okres, czy inny. */
+/** Wzmianki o czasie w zdaniu: badany okres czy inny. */
 export function temporalMentions(sentence: string, caseData: CaseData): TemporalMention[] {
   const text = sentence ?? '';
   const lower = text.toLowerCase();
@@ -95,13 +94,18 @@ export function temporalMentions(sentence: string, caseData: CaseData): Temporal
       out.push({ index: at, inPeriod: overlapsAxis(part.from, part.to, axis) });
     }
   }
-  for (const c of clockMentions(text)) out.push({ index: c.index, inPeriod: overlapsAxis(c.minutes, c.minutes, axis) });
+  // Godzina słowna jest dwuznaczna co do pory doby — liczy się, gdy którakolwiek z dwóch pór leży w okresie.
+  for (const c of clockMentions(text)) {
+    const later = c.minutes < 720 ? c.minutes + 720 : c.minutes;
+    out.push({ index: c.index, inPeriod: overlapsAxis(c.minutes, c.minutes, axis) || overlapsAxis(later, later, axis) });
+  }
   return out.sort((a, b) => a.index - b.index);
 }
 
-/** Czy fragment zdania (cytat faktu) dotyczy innej pory niż badany okres. Decyduje wzmianka o czasie
- *  najbliższa cytatowi: w nim albo przed nim, a gdy przed nim żadnej nie ma — pierwsza po nim. „Rano
- *  pojechałem do pracy, a wieczorem byłem w domu" — wyjazd jest poza okresem, pobyt w domu — nie. */
+/**
+ * Czy cytat faktu dotyczy innej pory niż badany okres. Decyduje najbliższa wzmianka o czasie: w cytacie albo
+ * przed nim, a gdy przed nim nic nie ma — tuż po nim, w tym samym członie.
+ */
 export function outsidePeriod(quote: string, sentence: string, caseData: CaseData): boolean {
   const mentions = temporalMentions(sentence, caseData);
   if (mentions.length === 0) return false;
@@ -111,6 +115,8 @@ export function outsidePeriod(quote: string, sentence: string, caseData: CaseDat
   const inside = mentions.filter((m) => m.index >= at && m.index < end);
   if (inside.length > 0) return inside.every((m) => !m.inPeriod);
   const before = mentions.filter((m) => m.index < at);
-  const nearest = before.length > 0 ? before[before.length - 1] : mentions.find((m) => m.index >= end);
-  return !!nearest && !nearest.inPeriod;
+  if (before.length > 0) return !before[before.length - 1].inPeriod;
+  const next = mentions.find((m) => m.index >= end);
+  const adjacent = !!next && next.index - end <= 12 && !/[,;:.!?—–]/.test(lower.slice(end, next.index));
+  return adjacent && !next!.inPeriod;
 }

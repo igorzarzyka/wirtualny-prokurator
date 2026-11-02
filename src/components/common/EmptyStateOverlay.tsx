@@ -2,12 +2,11 @@ import type { ReactNode } from 'react';
 
 interface EmptyStateOverlayProps {
   children: ReactNode;
-  /** 'subtle' = tylko tekst (dla ciemnego, pustego canvasu grafu); 'pill' = tekst w kapsule
-   *  z tłem (dla widoków z jaśniejszym/zajętym podkładem, np. mapa z kafelkami). */
+  /** 'subtle' — sam tekst (pusty graf); 'pill' — tekst w kapsule z tłem (np. mapa). */
   variant?: 'subtle' | 'pill';
 }
 
-/** Wspólny, spójny wygląd "brak jeszcze danych" dla grafu, mapy i osi czasu. */
+/** Wspólny komunikat „brak danych” dla grafu, mapy i osi czasu. */
 export function EmptyStateOverlay({ children, variant = 'subtle' }: EmptyStateOverlayProps) {
   return (
     <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-[900]">

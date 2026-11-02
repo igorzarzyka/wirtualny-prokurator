@@ -1,6 +1,4 @@
-/** Godzina wypowiedziana słowami musi znaczyć dla silnika to samo co zapisana cyframi.
- *  Bez tego prawdziwe kłamstwo o godzinie byłoby niewidzialne, a hierarchia istotności wychodziłaby
- *  odwrotnie: osoba z zarzutem miałaby zero kłamstw „istotnych dla zarzutu". */
+/** Godzina słowami znaczy to samo co cyframi. */
 
 import { describe, expect, it } from 'vitest';
 import { allClockTimes, clockMentioned, clockMentions, spelledClockTimes } from './polishClock';
@@ -78,7 +76,7 @@ describe('konstrukcje zegarowe — „za kwadrans", „kwadrans po", „przed dz
 
 describe('pełne liczebniki minut', () => {
   it('„N po godzinie" dla dowolnej liczby minut', () => {
-    expect(spelledClockTimes('Wszedłem dwanaście po siódmej.')).toEqual(['07:12']);
+    expect(spelledClockTimes('Wszedłem siedemnaście po ósmej.')).toEqual(['08:17']);
     expect(spelledClockTimes('Było dwadzieścia trzy po ósmej.')).toEqual(['08:23']);
     expect(spelledClockTimes('Zadzwonił około dwudziestu po dziewiątej.')).toEqual(['09:20']);
     expect(spelledClockTimes('Wyszedłem pięć minut po ósmej.')).toEqual(['08:05']);
@@ -90,7 +88,7 @@ describe('pełne liczebniki minut', () => {
   });
 
   it('minuty po godzinie słowami', () => {
-    expect(spelledClockTimes('Wszedłem o dziewiętnastej dwanaście.')).toEqual(['19:12']);
+    expect(spelledClockTimes('Wszedłem o dwudziestej siedemnaście.')).toEqual(['20:17']);
     expect(spelledClockTimes('Wyszedłem o dwudziestej trzydzieści osiem.')).toEqual(['20:38']);
   });
 
@@ -101,9 +99,9 @@ describe('pełne liczebniki minut', () => {
 });
 
 describe('clockMentions — miejsce wzmianki to początek całej konstrukcji', () => {
-  it('„pięć po szóstej" zaczyna się od „pięć", więc „po" nie jest granicą czasu', () => {
-    const text = 'Wróciłem z pracy pięć po szóstej.';
-    expect(clockMentions(text)).toEqual([{ minutes: 6 * 60 + 5, index: text.indexOf('pięć') }]);
+  it('„kwadrans po dziewiątej" zaczyna się od „kwadrans", więc „po" nie jest granicą czasu', () => {
+    const text = 'Wróciłem ze spaceru kwadrans po dziewiątej.';
+    expect(clockMentions(text)).toEqual([{ minutes: 9 * 60 + 15, index: text.indexOf('kwadrans'), end: text.indexOf('.') }]);
   });
 
   it('„wpół do" i „za kwadrans" — od pierwszego słowa konstrukcji', () => {

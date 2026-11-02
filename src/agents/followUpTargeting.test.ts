@@ -113,8 +113,7 @@ describe('pickFollowUpFocus — ranking po niewyjaśnieniu, nie po ogólnikowoś
   });
 
   it('w pytaniach szczegółowych dowód nie wypiera pytania o relację z ofiarą', () => {
-    // Osoba z dowodami to zwykle ta najważniejsza — dowód nie może jej zawsze odbierać pytania
-    // o motyw, wygrywając ranking. Dowód przedstawi konfrontacja.
+    // Dowód nie odbiera osobie pytania o motyw — przedstawi go konfrontacja.
     const caseData = caseWith({
       synopsis: 'Ofiara prowadziła spółkę razem ze wspólnikiem, trwał spór o udziały i sukcesję.',
       keyEvidence: [{ id: 'ev-1', label: 'Odcisk', type: 'evidence', description: '', suspectIds: ['S1'] }],
@@ -178,7 +177,7 @@ describe('contradictionInAnswer — sprzeczność ustalona przez silnik faktów 
   };
   const caseData = caseWith({ keyEvidence: [kamera] });
   const denial = 'Nie wchodziłem do biura po 21:00, żadnego wejścia nie było.';
-  // Ustalenie silnika: fakt z odpowiedzi a1 przeczy faktowi z nagrania.
+  // Ustalenie silnika: fakt z odpowiedzi a1 przeczy nagraniu.
   const lie: EngineLie = {
     suspectId: 'S1',
     claimId: 't:a1#0',

@@ -1,4 +1,4 @@
-/** Odpowiedź wymijająca: reguła na kategoriach nadanych przez model, nie na liście ogólników. */
+/** Odpowiedź wymijająca na podstawie kategorii od modelu. */
 
 import { describe, expect, it } from 'vitest';
 import { acceptEvasive } from './evasiveness';

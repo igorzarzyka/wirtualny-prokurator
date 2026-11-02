@@ -1,27 +1,12 @@
-/** Odmiana polskich rzeczowników przez liczebniki (bez zależności od Reacta/DOM/Intl).
- *  Doklejony na sztywno dopełniacz mnogi ("{n} dowodów", "{n} miejsc") jest poprawny tylko dla
- *  części liczb — przy 1 i przy 2–4 wychodzą potworki typu "1 miejsc" / "3 dowodów". Ten moduł
- *  jest jedynym źródłem prawdy o formie. */
+/** Odmiana rzeczowników po liczebnikach. */
 
-/** Trzy formy gramatyczne polskiego rzeczownika po liczebniku:
- *  'one' = mianownik lp. ("1 miejsce"), 'few' = mianownik lm. ("3 miejsca"),
- *  'many' = dopełniacz lm. ("5 miejsc"). */
+/** Formy: 'one' („1 miejsce”), 'few' („3 miejsca”), 'many' („5 miejsc”). */
 export type PluralForm = 'one' | 'few' | 'many';
 
-/** Wybiera formę gramatyczną dla liczby.
- *
- *  Pułapka, przez którą naiwne `n % 10 >= 2 && n % 10 <= 4` daje zły wynik: nastolatki.
- *  12/13/14 kończą się cyfrą 2/3/4, ale wymagają dopełniacza ("12 dowodów", nie "12 dowody"),
- *  i dotyczy to każdej setki — 112, 213, 1014 też. Dlatego oprócz `n % 10` sprawdzamy
- *  `n % 100`, żeby wyciąć końcówki 12–14.
- *
- *  Druga pułapka: forma 'one' należy się WYŁĄCZNIE liczbie 1, nie każdemu `n % 10 === 1` —
- *  21 to "21 dowodów" (dopełniacz), a nie "21 dowód".
- *
- *  Znak i ułamki: o formie decyduje wartość bezwzględna (−3 odmienia się jak 3), a liczby
- *  niecałkowite (oraz NaN/Infinity, które też nie są całkowite) dostają 'many' — po ułamku
- *  polszczyzna wymaga dopełniacza ("2,5 dowodu"/"0,5 miejsca"), więc to bezpieczny domyślny
- *  wybór zamiast losowej formy z reszty dzielenia. */
+/**
+ * Forma dla liczby. 12–14 (także 112, 213…) wymagają dopełniacza, a 'one' dotyczy tylko liczby 1. Decyduje
+ * wartość bezwzględna; ułamki, NaN i Infinity dostają 'many'.
+ */
 export function plForm(n: number): PluralForm {
   if (!Number.isInteger(n)) return 'many';
   const abs = Math.abs(n);
@@ -32,8 +17,7 @@ export function plForm(n: number): PluralForm {
   return 'many';
 }
 
-/** Zwraca SAM rzeczownik w formie pasującej do `n` (bez liczby) — do miejsc, gdzie liczba
- *  jest renderowana osobno, np. w innym elemencie/kolorze niż tekst. */
+/** Sam rzeczownik w formie dla `n`. */
 export function pluralize(n: number, one: string, few: string, many: string): string {
   const form = plForm(n);
   if (form === 'one') return one;
@@ -41,9 +25,7 @@ export function pluralize(n: number, one: string, few: string, many: string): st
   return many;
 }
 
-/** Zwraca gotową etykietę "liczba + rzeczownik" ("3 dowody", "0 dowodów", "1 miejsce").
- *  Liczba trafia do wyniku dokładnie taka, jaką podano — forma zależy od wartości
- *  bezwzględnej, ale minus czy ułamek nie znika z tekstu. */
+/** Liczba z rzeczownikiem („3 dowody”, „0 dowodów”). Liczba zostaje taka, jaką podano. */
 export function countLabel(n: number, one: string, few: string, many: string): string {
   return `${n} ${pluralize(n, one, few, many)}`;
 }

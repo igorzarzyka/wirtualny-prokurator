@@ -3,7 +3,7 @@ import { isNamedPlace } from './placeNames';
 
 describe('isNamedPlace — nazwa albo adres, rozpoznane po zapisie, nie po słowach', () => {
   it('adres z numerem i nazwa własna w środku zdania to miejsca do mapy', () => {
-    expect(isNamedPlace('Różanej 11b', 'Wstąpiłem do sklepu na Różanej 11b po piwo.')).toBe(true);
+    expect(isNamedPlace('Klonowej 4', 'Wstąpiłem do sklepu na Klonowej 4 po piwo.')).toBe(true);
     expect(isNamedPlace('Trattoria Nova', 'Byłem wtedy w Trattoria Nova z żoną.')).toBe(true);
   });
 

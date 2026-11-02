@@ -1,17 +1,9 @@
-/** Ocena KAŻDEJ przesłuchiwanej osoby osobno — materiał, który ją dotyczy, i wynikające
- *  z niego stanowisko prokuratora (czysta logika, bez Reacta/DOM).
- *
- *  Trzy reguły ogólne, ważne dla dowolnej sprawy autorskiej:
- *
- *  1. Status karty nie jest funkcją JEDNEGO globalnego `verdictReasoning.accusedId`. Przy braku
- *     wskazania sprawcy (poprawny, uczciwy wynik) każda osoba dostaje stanowisko wyprowadzone
- *     z WŁASNEGO materiału — osoba z trzema sprzecznościami i osoba nieprzesłuchana nie mogą mieć
- *     tej samej karty „Sprawa nierozstrzygnięta".
- *  2. Dowody dowiązuje się do osoby od faktu (kto realnie dostał ten dowód w transkrypcie), a dopiero
- *     potem po deklaracjach sprawy — edytor spraw nie tworzy pola `e.confrontation?.targetSuspectId`.
- *  3. Potwierdzone alibi jest węzłem `contradiction` (bo przeczy innej wersji) i jednocześnie
- *     `exculpatory`. Naiwne liczenie sprzeczności obciążałoby człowieka dowodem, który go
- *     oczyszcza — dlatego polaryzacja `exculpatory` jest z licznika wykluczona. */
+/**
+ * Ocena każdej przesłuchiwanej osoby osobno: materiał, który jej dotyczy, i stanowisko prokuratora. Bez
+ * wskazanego sprawcy każda osoba dostaje stanowisko z własnego materiału. Dowód przypisujemy najpierw osobie,
+ * której go przedstawiono, a dopiero potem według danych sprawy. Fakty oczyszczające nie liczą się do
+ * sprzeczności.
+ */
 
 import type {
   CaseData,
@@ -31,10 +23,10 @@ import { countLabel } from './plural';
 import { genitiveOf } from './polishNames';
 import { sameQuote, sharedTokenCount } from './textLabels';
 
-/** Stanowisko wobec pojedynczej osoby. `not_interrogated` i `not_assessed` nie występują
- *  w werdykcie modelu — to stany wyprowadzane z transkryptu i ze statusu analizy:
- *  „brak wyjaśnień" to co innego niż „brak dowodów", a awaria analizy to co innego niż
- *  uczciwy wynik „materiał niejednoznaczny". */
+/**
+ * Stanowisko wobec osoby. `not_interrogated` i `not_assessed` wynikają z protokołu i ze stanu analizy, a nie z
+ * werdyktu modelu.
+ */
 export type Standing = 'accused' | 'cleared' | 'unresolved' | 'not_interrogated' | 'not_assessed';
 
 export interface SuspectAssessment {
@@ -47,58 +39,53 @@ export interface SuspectAssessment {
   unconfrontedEvidence: Array<{ id: string; label: string }>;
   contradictionCount: number;
   liesAgainst: VerdictReasoning['detectedLies'];
-  /** Kłamstwa obalone DOWODEM — podzbiór `liesAgainst`. Sprzeczności z własną wersją liczy
-   *  `contradictionCount`; bez tego rozdziału ten sam wpis liczyłby się w obu miejscach. */
+  /** Kłamstwa obalone dowodem (część `liesAgainst`). */
   evidenceLies?: number;
   confirmedFacts: VerdictReasoning['crossWitnessSupport'];
   crossWitnessConflicts: CrossWitnessContradiction[];
-  /** Kłamstwa obalone dowodem, istotne dla zarzutu (czyn, alibi, obecność) — podzbiór `evidenceLies`. */
+  /** Kłamstwa obalone dowodem, istotne dla zarzutu (część `evidenceLies`). */
   chargeLies: number;
-  /** Odpowiedzi wymijające na pytania o konkret — słaby sygnał, pokazywany osobno. */
+  /** Odpowiedzi wymijające na pytania o konkret. */
   evasiveAnswers: number;
-  /** Dosłowne cytaty przyznań (werdykt + węzły przyznania z grafu), przyznanie do czynu pierwsze. */
+  /** Cytaty przyznań; przyznanie do czynu pierwsze. */
   admissions: string[];
-  /** Czy wśród przyznań jest przyznanie do SAMEGO czynu (a nie tylko do elementu pobocznego). */
+  /** Czy jest przyznanie do samego czynu. */
   actAdmitted: boolean;
-  /** Fakty oczyszczające tę osobę (potwierdzone alibi, dowód na jej korzyść). */
+  /** Fakty oczyszczające (potwierdzone alibi, dowód na korzyść). */
   exculpatory: Array<{ id: string; label: string }>;
-  /** Dowody, które potwierdzają ALIBI tej osoby (pobyt gdzie indziej w oknie zgonu) — podzbiór `exculpatory`. */
+  /** Dowody potwierdzające alibi (część `exculpatory`). */
   alibi?: Array<{ id: string; label: string }>;
-  /** Sprzeczności osoby rozpisane: co powiedziała i co temu przeczy. */
+  /** Sprzeczności osoby: co powiedziała i co temu przeczy. */
   contradictions: ContradictionDetail[];
 }
 
-/** Sprzeczność w zeznaniach jednej osoby, rozpisana tak samo jak kłamstwo: co zostało
- *  powiedziane i na jakiej podstawie uznano to za sprzeczność.
- *
- *  Sama liczba i etykieta nie pozwalają sprawdzić, czy wpis jest zasadny, a to jest warunek, żeby
- *  raport dało się w ogóle zweryfikować. */
+/** Sprzeczność w zeznaniach jednej osoby: co powiedziano i co temu przeczy. */
 export interface ContradictionDetail {
   /** Czego dotyczy — etykieta węzła. */
   label: string;
-  /** Słowa osoby, jeśli węzeł je niesie. */
+  /** Słowa osoby, jeśli węzeł je ma. */
   said?: string;
-  /** Co tej wersji przeczy: dowód z akt albo nota sprzeczności z przesłuchania. */
+  /** Co przeczy tej wersji: dowód albo nota z przesłuchania. */
   basis?: string;
-  /** Pozostałe wypowiedzi tej samej sprzeczności (po scaleniu powtórzeń). */
+  /** Pozostałe wypowiedzi tej sprzeczności. */
   more?: string[];
 }
 
 export interface ContradictionTally {
   /** Własne sprzeczności osoby: kłamstwa wobec dowodów, zmiany i niespójności wersji. */
   perSuspect: Record<string, number>;
-  /** Suma kart — nagłówek „N sprzeczności". */
+  /** Suma kart — nagłówek „N sprzeczności”. */
   total: number;
   /** Rozbieżności z innymi świadkami, w których osoba jest stroną. */
   crossPerSuspect: Record<string, number>;
-  /** Rozbieżności między świadkami — każda RAZ na całą sprawę. */
+  /** Rozbieżności między świadkami — każda raz na sprawę. */
   crossTotal: number;
 }
 
-/** Liczniki z JEDNEJ listy wpisów (`caseContradictions`).
- *
- *  Sprzeczności własne osoby: nagłówek jest SUMĄ kart. Rozbieżność między dwoma świadkami należy do
- *  obojga, więc ma osobny licznik i w nagłówku liczy się raz, a nie raz na każdej karcie. */
+/**
+ * Liczniki z jednej listy (`caseContradictions`). Nagłówek to suma kart; rozbieżność dwóch świadków liczy się w
+ * nagłówku raz.
+ */
 export function contradictionTally(list: CaseContradiction[], suspectIds: string[]): ContradictionTally {
   const perSuspect: Record<string, number> = Object.fromEntries(suspectIds.map((id) => [id, 0]));
   const crossPerSuspect: Record<string, number> = Object.fromEntries(suspectIds.map((id) => [id, 0]));
@@ -126,10 +113,8 @@ export function contradictionDetails(
   );
   return contradictionsFor(nodes, suspectId).map((n) => {
     const fromCase = evidence.find((e) => e.id === n.id);
-    // Nota z przesłuchania opisuje sprzeczność słowami prokuratora. Dopasowanie po dwóch wspólnych
-    // rdzeniach bywa za ostre i wpis zostawałby z ogólnikiem „wersja niezgodna z pozostałym
-    // materiałem", którego nie da się zweryfikować. Wystarcza jeden wspólny rdzeń, a gdy i to
-    // nie trafia — bierzemy OSTATNIĄ notę tej osoby, bo to ona opisuje bieżący spór.
+    // Notę z przesłuchania dopasowujemy po jednym wspólnym rdzeniu, a gdy się nie uda — bierzemy ostatnią notę
+    // tej osoby.
     const matched = notes.find((m) => sharedTokenCount(m.contradictionNote ?? '', n.label, 4) >= 1);
     const note = (matched ?? notes[notes.length - 1])?.contradictionNote;
     const basis = fromCase
@@ -142,22 +127,19 @@ export function contradictionDetails(
   });
 }
 
-/** Węzły oczyszczające osobę: polaryzacja `exculpatory`, przypisane po tym, KTO był konfrontowany (`outcomeBy`), a
- *  gdy tego brak — po tym, kogo fakt dotyczy. */
+/** Węzły oczyszczające osobę: przypisane po `outcomeBy`, a gdy go brak — po podmiocie faktu. */
 export function exculpatoryFor(nodes: TestimonyNode[], suspectId: string): TestimonyNode[] {
   return (nodes ?? []).filter(
     (n) =>
       n.polarity === 'exculpatory' &&
       !n.admission &&
-      // Dowód, który obalił twierdzenie tej osoby, nie może jednocześnie figurować na jej karcie jako
-      // oczyszczający — nawet gdy w trakcie przesłuchania model ocenił go na jej korzyść.
+      // Dowód, który obalił twierdzenie osoby, nie jest na jej karcie oczyszczający.
       !(n.refutesClaimOf ?? []).includes(suspectId) &&
       (n.outcomeBy && n.outcomeBy.length > 0 ? n.outcomeBy : n.suspects ?? []).includes(suspectId)
   );
 }
 
-/** Przyznania osoby: z werdyktu i z węzłów przyznania, które TA osoba wypowiedziała. Ta sama
- *  wypowiedź w wersji uciętej i pełnej liczy się raz; przyznanie do czynu stoi pierwsze. */
+/** Przyznania osoby z werdyktu i z węzłów przyznania. Wersja ucięta i pełna liczą się raz; czyn stoi pierwszy. */
 function admissionsFor(
   suspectId: string,
   nodes: TestimonyNode[],
@@ -181,34 +163,31 @@ function admissionsFor(
   return { quotes: found.map((x) => x.quote), actAdmitted: found.some((x) => x.act) };
 }
 
-/** Węzły realnie obciążające: sporne i nie oczyszczające. Jedno źródło dla nagłówka raportu,
- *  kart osób i protokołu, żeby ta sama sprzeczność nie liczyła się na karcie dwa razy. */
+/** Węzły obciążające: sporne i nieoczyszczające. Wspólne dla nagłówka, kart i protokołu. */
 export function incriminatingContradictions(nodes: TestimonyNode[]): TestimonyNode[] {
   return (nodes ?? []).filter((n) => n.status === 'contradiction' && n.polarity !== 'exculpatory');
 }
 
-/** Sprzeczności przypisane osobie: po tym, KTO wszedł w sprzeczność (`outcomeBy`), a dopiero gdy
- *  tej informacji brak — po tym, kogo fakt dotyczy. Podzbiór `incriminatingContradictions`,
- *  więc licznik osoby nigdy nie przekroczy licznika sprawy. */
+/** Sprzeczności osoby: po `outcomeBy`, a gdy go brak — po podmiocie faktu. */
 export function contradictionsFor(nodes: TestimonyNode[], suspectId: string): TestimonyNode[] {
   return incriminatingContradictions(nodes).filter((n) =>
     (n.outcomeBy && n.outcomeBy.length > 0 ? n.outcomeBy : n.suspects ?? []).includes(suspectId)
   );
 }
 
-/** Jedna sprzeczność sprawy — wpis sekcji „Wykryte sprzeczności" i jednostka licznika w nagłówku. */
+/** Jedna sprzeczność sprawy — wpis w sekcji „Wykryte sprzeczności”. */
 export interface CaseContradiction {
   id: string;
   kind: EngineLie['kind'] | 'cross';
-  /** Czego dotyczy wpis. */
+  /** Czego dotyczy. */
   label: string;
-  /** Kogo dotyczy (kto złożył sprzeczne twierdzenie; przy rozbieżności — obie strony). */
+  /** Kogo dotyczy (przy rozbieżności — obie strony). */
   suspectIds: string[];
-  /** Co zostało powiedziane. */
+  /** Co powiedziano. */
   said: string;
   /** Co temu przeczy. */
   basis: string;
-  /** Pozostałe wypowiedzi (albo fragmenty akt) tej samej sprzeczności — po scaleniu powtórzeń. */
+  /** Pozostałe wypowiedzi albo fragmenty akt tej sprzeczności. */
   more?: string[];
 }
 
@@ -218,10 +197,7 @@ const LIE_LABEL: Record<EngineLie['kind'], string> = {
   inconsistency: 'Dwie wykluczające się wersje',
 };
 
-/** Sprzeczności sprawy z ustaleń silnika — każda z treścią i podstawą.
- *
- *  Licznik w nagłówku i sekcja to ta sama lista ustaleń, a każdy wpis mówi, co powiedziano i co temu
- *  przeczy — nie ma liczby sprzeczności, której nie dałoby się sprawdzić. */
+/** Sprzeczności sprawy z ustaleń silnika, każda z treścią i podstawą. */
 export function caseContradictions(findings: Findings | undefined, caseData: CaseData): CaseContradiction[] {
   const name = (id: string) => (caseData?.suspects ?? []).find((s) => s.id === id)?.fullName ?? id;
   const out: CaseContradiction[] = [];
@@ -264,21 +240,16 @@ export interface AssessSuspectsInput {
   nodes: TestimonyNode[];
   crossWitness: CrossWitnessContradiction[];
   reasoning: VerdictReasoning | null;
-  /** Ustalenia silnika faktów. Gdy są, karta liczy z nich — tak samo jak raport i graf — a nie
-   *  z kolorów węzłów, które bywały oceną modelu z jednej tury. */
+  /** Ustalenia silnika faktów — jeśli są, karta liczy z nich. */
   findings?: Findings;
 }
 
 type Evidence = CaseData['keyEvidence'][number];
 
-/** Stanowiska, jakie model może zadeklarować w `perSuspect`. Wartość spoza tej listy
- *  (Llama potrafi oddać „guilty", „nierozstrzygnięte" albo puste pole) traktujemy jak brak
- *  wpisu i schodzimy do wyprowadzenia z danych — zamiast wpisywać na kartę śmieć. */
+/** Stanowiska, które model może podać w `perSuspect`. Inna wartość oznacza brak wpisu. */
 const MODEL_STANDINGS = new Set<string>(['accused', 'cleared', 'unresolved']);
 
-/** Kto realnie dostał dany dowód w przesłuchaniu: podejrzany z PIERWSZEGO pytania prokuratora,
- *  które ten dowód cytuje. To jedyna prawda naocznie potwierdzona przez transkrypt —
- *  deklaracje sprawy mówią tylko o zamiarze. */
+/** Komu przedstawiono dowód: osoba z pierwszego pytania, które go cytuje. */
 function runtimeEvidenceTargets(messages: Message[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const m of messages ?? []) {
@@ -288,13 +259,10 @@ function runtimeEvidenceTargets(messages: Message[]): Map<string, string> {
   return out;
 }
 
-/** Złączenie dowód → osoba, w ścisłej kolejności priorytetów. Zwraca źródło dowiązania
- *  (albo `null`, gdy dowód tej osoby nie dotyczy), żeby priorytet był widoczny w kodzie,
- *  a nie tylko w komentarzu.
- *
- *  Kluczowe: gdy dowód ma cel RUNTIME'owy, rozstrzyga on wyłącznie — dowód przedstawiony
- *  S2 nie może jednocześnie wisieć na karcie S1 tylko dlatego, że sprawa wymienia obie
- *  osoby w `suspectIds`. Dopiero brak faktu otwiera drogę deklaracjom. */
+/**
+ * Przypisanie dowodu do osoby według priorytetu. Dowód przedstawiony konkretnej osobie należy tylko do niej;
+ * dane sprawy liczą się dopiero bez tego. Zwraca źródło przypisania albo `null`.
+ */
 function joinSource(
   e: Evidence,
   suspectId: string,
@@ -306,10 +274,7 @@ function joinSource(
   return null;
 }
 
-/** Czyje jest kłamstwo, którego model nie podpisał (`suspectId` bywa pominięte lub
- *  zhalucynowane jako id spoza sprawy). Ta sama kaskada co przy dowodach — a przy dowodzie
- *  wskazującym kilka osób NIE zgadujemy: nieprzypisane kłamstwo nie trafia na żadną kartę,
- *  bo przypisanie go niewłaściwej osobie jest gorsze niż brak przypisania. */
+/** Czyje jest kłamstwo bez `suspectId`. Przy dowodzie dotyczącym kilku osób nie zgadujemy. */
 function lieOwner(
   lie: VerdictReasoning['detectedLies'][number],
   known: Set<string>,
@@ -328,18 +293,12 @@ function lieOwner(
   return null;
 }
 
-/** Jak nazwać przyznanie w prozie raportu — JEDNO źródło dla wszystkich zdań.
- *
- *  Sekcja „Przyznanie się" i „Wnioski wobec przesłuchiwanych" nie mogą mówić dwóch różnych rzeczy
- *  o tym samym zdaniu (raz [ELEMENT CZYNU], raz „przyznał się do czynu"). `admissionsFor` sortuje czyn
- *  przed elementem, więc `actAdmitted` opisuje dokładnie ten cytat, który trafia do raportu. */
+/** Jak nazwać przyznanie w raporcie — wspólne dla wszystkich zdań. */
 export function admissionScopePhrase(actAdmitted: boolean): string {
   return actAdmitted ? 'do czynu' : 'do elementu czynu';
 }
 
-/** Człony opisujące materiał obciążający — bez imiesłowów, bo te musiałyby zgadzać się
- *  liczbą z policzonym rzeczownikiem („5 kłamstw wykazanych", ale „1 kłamstwo wykazane").
- *  Frazy przyimkowe są odporne na każdą z trzech polskich form. */
+/** Opis materiału obciążającego frazami przyimkowymi, żeby liczba zgadzała się z każdą formą rzeczownika. */
 function incriminatingParts(a: SuspectAssessment): string[] {
   const parts: string[] = [];
   if (a.admissions.length > 0) parts.push(`przyznanie się ${admissionScopePhrase(a.actAdmitted)}`);
@@ -356,8 +315,7 @@ function incriminatingParts(a: SuspectAssessment): string[] {
   return parts;
 }
 
-/** Stanowisko wyprowadzone WYŁĄCZNIE z żywych danych — używane, gdy werdykt nie ocenił
- *  tej osoby z osobna (albo gdy werdyktu jeszcze nie ma). */
+/** Stanowisko z samych danych, gdy werdykt nie ocenił osoby (albo go jeszcze nie ma). */
 function deriveStanding(a: SuspectAssessment): { standing: Standing; summary: string } {
   if (a.answersGiven === 0) {
     const summary =
@@ -367,7 +325,7 @@ function deriveStanding(a: SuspectAssessment): { standing: Standing; summary: st
     return { standing: 'not_interrogated', summary };
   }
 
-  // Przyznanie się do czynu to najmocniejszy materiał w sprawie — nigdy „niejednoznaczny".
+  // Przyznanie do czynu nigdy nie jest „niejednoznaczne”.
   if (a.actAdmitted) {
     return { standing: 'accused', summary: `Przyznanie się do czynu: „${a.admissions[0]}".` };
   }
@@ -403,9 +361,10 @@ function deriveStanding(a: SuspectAssessment): { standing: Standing; summary: st
   return { standing: 'unresolved', summary: 'Brak materiału obciążającego, brak niezależnego potwierdzenia.' };
 }
 
-/** Materiał osoby wyłącznie ją oczyszcza: jest potwierdzenie (dowód albo świadek), nie ma
- *  obciążających sprzeczności, kłamstw o czyn ani przyznania. Rozbieżność ze wskazanym sprawcą
- *  jej nie obciąża — sprawca kłamie o innych z definicji. */
+/**
+ * Materiał tylko oczyszcza osobę: jest potwierdzenie, a nie ma sprzeczności obciążających, kłamstw o czyn ani
+ * przyznania. Rozbieżność ze wskazanym sprawcą jej nie obciąża.
+ */
 function onlyExculpatory(a: SuspectAssessment, accusedId: string): boolean {
   if (a.exculpatory.length === 0 && a.confirmedFacts.length === 0) return false;
   if (a.contradictionCount > 0 || a.chargeLies > 0 || a.admissions.length > 0) return false;
@@ -414,9 +373,10 @@ function onlyExculpatory(a: SuspectAssessment, accusedId: string): boolean {
   );
 }
 
-/** Osoba z przyznaniem DO CZYNU, której werdykt nie wskazał — nigdy „oczyszczona". Przyznanie do
- *  elementu (zabranie rzeczy, zacieranie śladów) nie nadpisuje stanowiska werdyktu — ktoś mógł
- *  zacierać ślady po cudzym czynie; zdanie o nim jest dopisywane do opisu (`withElementAdmission`). */
+/**
+ * Osoba z przyznaniem do czynu, której werdykt nie wskazał, nie jest „oczyszczona”. Przyznanie do elementu nie
+ * zmienia stanowiska, tylko trafia do opisu.
+ */
 function admissionNotChosen(a: SuspectAssessment): { standing: Standing; summary: string } {
   return {
     standing: 'unresolved',
@@ -424,17 +384,14 @@ function admissionNotChosen(a: SuspectAssessment): { standing: Standing; summary
   };
 }
 
-/** Przyznanie do elementu czynu nie znika z karty osoby, której werdykt nie wskazał — opis mówi
- *  o nim wprost, choć stanowiska nie zmienia. */
+/** Dopisuje do opisu przyznanie do elementu czynu. */
 function withElementAdmission(a: SuspectAssessment, r: { standing: Standing; summary: string }): { standing: Standing; summary: string } {
   if (a.actAdmitted || a.admissions.length === 0 || r.standing === 'accused') return r;
   if (r.summary.includes(a.admissions[0])) return r;
   return { ...r, summary: `${r.summary} Zarejestrowano przyznanie się do elementu czynu: „${a.admissions[0]}".` };
 }
 
-/** Zdanie o osobie oczyszczonej wskazaniem kogoś innego — z NAZWISKAMI, bez zaimków.
- *  „materiał dotyczący tej osoby ją oczyszcza" nie mówiło, o kim mowa: o wskazanym sprawcy czy
- *  o osobie, której karta jest opisywana. */
+/** Zdanie o osobie oczyszczonej wskazaniem kogoś innego — z nazwiskami. */
 function clearedByOtherSummary(a: SuspectAssessment, caseData: CaseData, reasoning: VerdictReasoning): string {
   const suspect = (caseData?.suspects ?? []).find((s) => s.id === a.suspectId);
   const name = suspect?.fullName?.trim() || a.suspectId;
@@ -447,12 +404,7 @@ function accusedDisplayName(caseData: CaseData, reasoning: VerdictReasoning): st
   return fromCase?.fullName?.trim() || reasoning.accusedName?.trim() || String(reasoning.accusedId);
 }
 
-/** Stanowisko po AWARII analizy — pipeline nie zwrócił wyniku, więc nie ma czego oceniać.
- *
- *  Awaria modelu (błąd, przekroczony czas) i poprawny wynik „materiał niejednoznaczny" nie mogą
- *  dzielić jednego badge'a — to dwa różne stany: tam prokurator zważył materiał i nie rozstrzygnął,
- *  tutaj nie zważył go wcale. Zdanie wymienia to, co silnik ustalił z protokołu sam, bez modelu —
- *  ta część materiału nie przepada. Reguła działa tak samo w każdej sprawie. */
+/** Stanowisko po awarii analizy. Wymienia to, co silnik ustalił bez modelu. */
 function notAssessed(a: SuspectAssessment): { standing: Standing; summary: string } {
   const parts = incriminatingParts(a);
   const head = 'Nie zajęto stanowiska: pełna analiza materiału nie powstała (błąd albo przekroczony czas).';
@@ -465,11 +417,10 @@ function notAssessed(a: SuspectAssessment): { standing: Standing; summary: strin
   };
 }
 
-/** Stanowisko wobec osoby — kolejność priorytetów jest tu całą treścią funkcji:
- *  1. własna ocena modelu dla TEJ osoby (`perSuspect`) — najbogatsza informacja, jaką mamy;
- *  2. wskazanie sprawcy;
- *  3. wskazanie KOGO INNEGO (wtedy ta osoba jest oczyszczona przez sam werdykt);
- *  4. wyprowadzenie z materiału. Punkt 4 jest tym, co ratuje raport przy `accusedId === null`. */
+/**
+ * Stanowisko wobec osoby, w kolejności: ocena modelu dla tej osoby, wskazanie jej jako sprawcy, wskazanie kogoś
+ * innego, wyprowadzenie z materiału.
+ */
 function resolveStanding(
   a: SuspectAssessment,
   caseData: CaseData,
@@ -479,11 +430,8 @@ function resolveStanding(
   if (!reasoning) return derived;
   const otherAccused = !!reasoning.accusedId && reasoning.accusedId !== a.suspectId;
 
-  // Analiza padła: żadne stanowisko merytoryczne nie ma pokrycia. Brak wyjaśnień zostaje
-  // (to fakt z protokołu, nie ocena), wskazanie z reguły przyznania zostaje (cytat sprawdzony
-  // w protokole) — wszystko inne dostaje własny, rozróżnialny stan. Bez tego osoba, której
-  // materiału nikt nie zważył, wyszłaby jako „oczyszczona" tylko dlatego, że lista kłamstw
-  // jest pusta — a jest pusta, bo analiza się nie odbyła.
+  // Po awarii analizy zostaje brak wyjaśnień i wskazanie z reguły przyznania; reszta dostaje stan „nie
+  // oceniono”.
   if (reasoning.analysisFailed && reasoning.accusedId !== a.suspectId) {
     return derived.standing === 'not_interrogated' ? derived : notAssessed(a);
   }
@@ -491,8 +439,7 @@ function resolveStanding(
   const entry = (reasoning.perSuspect ?? []).find((p) => p?.suspectId === a.suspectId);
   if (entry && MODEL_STANDINGS.has(entry.standing)) {
     if (entry.standing === 'cleared' && a.actAdmitted) return admissionNotChosen(a);
-    // Model zostawił „nierozstrzygnięte" osobie, której cały materiał ją oczyszcza, a sprawcą
-    // wskazał kogoś innego — to sprzeczność wewnątrz werdyktu, nie ostrożność.
+    // Model zostawił „nierozstrzygnięte” osobie, którą materiał oczyszcza, a wskazał kogoś innego.
     if (entry.standing === 'unresolved' && otherAccused && onlyExculpatory(a, reasoning.accusedId as string)) {
       return { standing: 'cleared', summary: clearedByOtherSummary(a, caseData, reasoning) };
     }
@@ -517,13 +464,12 @@ function resolveStanding(
     });
   }
 
-  // Werdykt jest i nikogo nie wskazał (np. przyznania kilku osób się wykluczają) — wyprowadzone
-  // „oskarżenie" z samego przyznania byłoby sprzeczne z werdyktem.
+  // Werdykt nikogo nie wskazał — samo przyznanie nie daje tu oskarżenia.
   if (derived.standing === 'accused') return admissionNotChosen(a);
   return derived;
 }
 
-/** Ocena wszystkich przesłuchiwanych, w kolejności z `caseData.suspects`. */
+/** Ocena wszystkich przesłuchiwanych w kolejności z `caseData.suspects`. */
 export function assessSuspects(input: AssessSuspectsInput): SuspectAssessment[] {
   const { caseData, reasoning } = input;
   const messages = input.messages ?? [];
@@ -535,13 +481,11 @@ export function assessSuspects(input: AssessSuspectsInput): SuspectAssessment[] 
   const evidence = caseData?.keyEvidence ?? [];
   const byId = new Map(evidence.map((e) => [e.id, e]));
   const runtimeTargets = runtimeEvidenceTargets(messages);
-  // Dowód sceny to kontekst, nie materiał konfrontacji — na kartę trafia TYLKO wtedy, gdy
-  // prokurator faktycznie go komuś przedstawił (wtedy przemilczenie tego byłoby kłamstwem).
+  // Dowód sceny trafia na kartę tylko wtedy, gdy komuś go przedstawiono.
   const candidates = evidence.filter((e) => e.kind !== 'scene' || runtimeTargets.has(e.id));
 
   const findings = input.findings;
-  // Przed werdyktem karta pokazuje ustalenia silnika wprost — to te same wpisy, które werdykt
-  // przejmie jako kłamstwa, więc karta i raport nie mogą się rozjechać.
+  // Przed werdyktem karta pokazuje ustalenia silnika.
   const lieSource = reasoning ? reasoning.detectedLies ?? [] : findings ? toDetectedLies(findings, caseData) : [];
   const lies = lieSource.map((lie) => ({
     lie,
@@ -560,8 +504,7 @@ export function assessSuspects(input: AssessSuspectsInput): SuspectAssessment[] 
 
     const ownLies = lies.filter((l) => l.owner === s.id);
     const ownInternal = ownLies.filter((l) => !l.lie.evidenceId);
-    // Dwie twierdzące, wykluczające się wersje tej samej osoby — sprzeczność do wyjaśnienia (nie
-    // kłamstwo: nie wiadomo, która wersja jest nieprawdziwa), ale należy do jej karty.
+    // Dwie wykluczające się wersje tej samej osoby — sprzeczność do wyjaśnienia, a nie kłamstwo.
     const ownInconsistencies = (findings?.lies ?? []).filter((l) => l.kind === 'inconsistency' && l.suspectId === s.id);
     const ownConfirmations = (findings?.confirmations ?? []).filter((c) => c.suspectId === s.id);
     const asEvidence = (list: typeof ownConfirmations) =>
@@ -579,8 +522,7 @@ export function assessSuspects(input: AssessSuspectsInput): SuspectAssessment[] 
       answersGiven: countAnswersFrom(messages, s.id),
       confrontedEvidence,
       unconfrontedEvidence,
-      // Z ustaleniami: sprzeczność w wyjaśnieniach = własna wersja obalona późniejszą wersją tej
-      // samej osoby, z cytatem i podstawą. Bez nich (dane historyczne) — z węzłów grafu.
+      // Z ustaleniami: wersja obalona późniejszą wersją tej samej osoby. Bez nich — z węzłów grafu.
       contradictionCount: findings ? ownInternal.length + ownInconsistencies.length : contradictionsFor(nodes, s.id).length,
       contradictions: findings
         ? [
@@ -595,8 +537,7 @@ export function assessSuspects(input: AssessSuspectsInput): SuspectAssessment[] 
         : contradictionDetails(nodes, messages, caseData, s.id),
       liesAgainst: ownLies.map((l) => l.lie),
       ...(findings ? { evidenceLies: ownLies.length - ownInternal.length } : {}),
-      // Podzbiór kłamstw obalonych DOWODEM — karta pisze „Kłamstwa wobec dowodów: N (istotne dla zarzutu: M)", więc
-      // M nie może liczyć zmian wersji (bez dowodu), bo wychodziło „1 (istotne: 3)".
+      // Kłamstwa obalone dowodem; liczba istotnych nie obejmuje zmian wersji.
       chargeLies: ownLies.filter((l) => !!l.lie.evidenceId && l.lie.relevance === 'charge').length,
       evasiveAnswers: messages.filter((m) => m.sender === 'suspect' && m.suspectId === s.id && m.isEvasive).length,
       ...(() => {
@@ -605,7 +546,7 @@ export function assessSuspects(input: AssessSuspectsInput): SuspectAssessment[] 
       })(),
       exculpatory: findings ? confirmedByEvidence : exculpatoryFor(nodes, s.id).map((n) => ({ id: n.id, label: n.label })),
       ...(findings && alibiEvidence.length > 0 ? { alibi: alibiEvidence } : {}),
-      // Potwierdzenie liczy się osobie, której wersję potwierdzono (`about`), a nie potwierdzającej.
+      // Potwierdzenie liczy się osobie, której wersję potwierdzono (`about`).
       confirmedFacts: support.filter((f) => (f.about ? f.about === s.id : (f.confirmedBy ?? []).includes(s.id))),
       crossWitnessConflicts: crossWitness.filter(
         (c) => c.statementA?.suspectId === s.id || c.statementB?.suspectId === s.id
@@ -619,10 +560,7 @@ export function assessSuspects(input: AssessSuspectsInput): SuspectAssessment[] 
   });
 }
 
-/** Zdanie zamykające dla jednej osoby — deterministyczny szablon, ODMIENIONY według `gender`
- *  ze sprawy. Werdykt prozą pisze model, ale to zdanie musi brzmieć tak samo przy każdym
- *  wygenerowaniu raportu, więc nie ma tu ani jednego wywołania LLM. Brak osoby w sprawie
- *  (dane niespójne) nie może wysadzić raportu — wtedy zamiast nazwiska idzie samo id. */
+/** Zdanie zamykające dla osoby — stały szablon odmieniony według płci. Bez osoby w sprawie używamy id. */
 export function closingStatement(
   a: SuspectAssessment,
   caseData: CaseData,
@@ -631,11 +569,9 @@ export function closingStatement(
   const suspect = (caseData?.suspects ?? []).find((s) => s.id === a.suspectId);
   const fullName = suspect?.fullName?.trim() || a.suspectId;
   const f = suspect?.gender === 'F';
-  // „Podejrzany" wyłącznie przy wniosku o zarzut — pozostałe osoby przesłuchiwano jako świadków.
+  // „Podejrzany” tylko przy wniosku o zarzut; pozostali byli świadkami.
   const osoba = a.standing === 'accused' ? (f ? 'podejrzanej' : 'podejrzanego') : 'świadka';
-  // „Wobec" wymaga dopełniacza. Gdy odmiana jest pewna — „Wobec Kamila Grabowskiego…"; gdy nie
-  // (nazwisko nieregularne, obce) — konstrukcja bez przypadka „Kamil Grabowski: …". Nigdy
-  // mianownik po przyimku („Wobec Alicja Sońska").
+  // „Wobec” wymaga dopełniacza. Gdy odmiana jest niepewna, piszemy „Jan Kowalski: …”.
   const genitive = suspect ? genitiveOf(fullName, suspect.gender) : null;
   const wobec = (rest: string) => (genitive ? `Wobec ${genitive} ${rest}` : `${fullName}: ${rest}`);
 
@@ -657,8 +593,7 @@ export function closingStatement(
   if (a.standing === 'accused') {
     const byVerdict = reasoning?.accusedId === a.suspectId;
     const charge = byVerdict ? reasoning?.charge?.trim() : undefined;
-    // Przed werdyktem stanowisko „oskarżenie" pochodzi wyłącznie z przyznania — zdanie mówi to
-    // wprost, zamiast przypisywać prokuratorowi wniosek, którego jeszcze nie złożył.
+    // Przed werdyktem oskarżenie wynika tylko z przyznania i zdanie mówi to wprost.
     const head = !byVerdict
       ? wobec('zarejestrowano przyznanie się do czynu; werdykt nie został jeszcze wydany.')
       : namesLegalArticle(charge)
@@ -682,13 +617,11 @@ export function closingStatement(
     if (admission) return `${head}${admission}`;
     const parts = incriminatingParts(a);
     if (parts.length > 0) return `${head} Podstawa: ${parts.join(', ')}.`;
-    // Dowody przedstawiono, ale żaden nie obalił wyjaśnień — to trzeba powiedzieć dokładnie tak,
-    // a nie „nie przedstawiono żadnego dowodu" (fałsz) ani „materiał obciążający" (nadużycie).
+    // Dowody przedstawiono, ale żaden nie obalił wyjaśnień.
     if (a.confrontedEvidence.length > 0) {
       return `${head} Przedstawione dowody: ${a.confrontedEvidence.map((e) => e.label).join(', ')} — żaden nie obalił zeznań ${osoba}; zarzut opiera się na ocenie prokuratora.`;
     }
-    // Uczciwie: oskarżenie bez jednego skonfrontowanego dowodu i bez sprzeczności musi
-    // powiedzieć wprost, że materiału w tym przesłuchaniu nie przedstawiono.
+    // Oskarżenie bez skonfrontowanego dowodu i bez sprzeczności.
     return `${head} W przesłuchaniu nie przedstawiono ${osoba} żadnego dowodu ani sprzeczności.`;
   }
 
@@ -706,8 +639,7 @@ export function closingStatement(
   }
 
   const parts = incriminatingParts(a);
-  // Zdanie nie może przeczyć ustaleniom: gdy wersję osoby potwierdza dowód albo świadek, raport
-  // mówi to wprost, nawet jeśli prokurator nie uznał tego za wystarczające do oczyszczenia.
+  // Gdy wersję osoby potwierdza dowód albo świadek, raport o tym mówi.
   const support = [
     ...((a.alibi ?? []).length > 0 ? [`alibi potwierdza dowód: ${a.alibi!.map((e) => e.label).join(', ')}`] : []),
     ...(a.exculpatory.length > (a.alibi ?? []).length

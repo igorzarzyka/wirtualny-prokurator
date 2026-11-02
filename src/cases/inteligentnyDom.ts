@@ -1,9 +1,9 @@
 import { CaseData } from '../types';
 
-/** Sprawa fikcyjna, zainspirowana prawdziwą sprawą z USA (2015): dane z opaski fitness ofiary
- *  i z systemu alarmowego domu obaliły wersję męża o napadzie zamaskowanego intruza.
- *  Sprawa jest wyłącznie DANYMI — bez skryptu przesłuchania (prokurator wyprowadza pytania
- *  i werdykt z materiału). Notatki scenariusza czyta tylko symulacja w trybie automatycznym. */
+/**
+ * Sprawa fikcyjna, inspirowana prawdziwą sprawą z USA (2015). Same dane, bez skryptu przesłuchania. Notatki
+ * scenariusza czyta tylko tryb Auto.
+ */
 export const CASE_DATA_INTELIGENTNY_DOM: CaseData = {
   id: 'builtin-inteligentny-dom',
   caseTitle: 'Dom, który pamiętał',

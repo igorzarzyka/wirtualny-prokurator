@@ -1,30 +1,22 @@
-/** Pokrycie materiału dowodowego w przesłuchaniu — ile z zaplanowanych dowodów faktycznie
- *  poszło do konfrontacji, a co przepadło (czysta logika, bez Reacta/DOM).
- *
- *  Liczba dowodów skonfrontowanych BEZ mianownika nic nie mówi: „4 dowody" wygląda tak samo, gdy
- *  sprawa miała ich cztery i gdy miała czternaście, więc ciche zgubienie dziesięciu byłoby
- *  niewykrywalne. Mianownik (`planned`) i różnica (`skipped`) są jedyną drogą, żeby taka strata
- *  była widoczna. */
+/** Pokrycie materiału dowodowego: ile zaplanowanych dowodów przedstawiono, a ile pominięto. */
 
 import type { CaseData, Message } from '../types';
 import { effectiveConfrontationSequence } from '../agents/pipeline';
 
 export interface EvidenceCoverage {
-  /** Mianownik: dowody, które przesłuchanie zamierzało wykorzystać. */
+  /** Dowody, które przesłuchanie miało wykorzystać. */
   planned: string[];
-  /** Zaplanowane dowody, które faktycznie padły w pytaniu prokuratora. */
+  /** Zaplanowane dowody przywołane w pytaniu prokuratora. */
   confronted: string[];
-  /** Zaplanowane, a nigdy nieużyte — to jest ta cicha strata materiału. */
+  /** Zaplanowane, ale nieużyte. */
   skipped: string[];
-  /** Zacytowane, choć nie było ich w planie (np. dowód sceny przywołany przez model). */
+  /** Przywołane spoza planu (np. dowód sceny). */
   extraCited: string[];
-  /** Dowody-konteksty (miejsce znalezienia ciała) — nigdy nie są materiałem konfrontacji. */
+  /** Dowody-kontekst (miejsce znalezienia ciała). */
   sceneEvidence: string[];
 }
 
-/** Zachowuje kolejność pierwszego wystąpienia. Sekwencja pisana ręcznie przez autora sprawy
- *  bywa zdublowana, a zdublowany wpis podbijałby mianownik i sam z siebie generował
- *  „brakujący" dowód w `skipped`. */
+/** Bez powtórzeń, w kolejności pierwszego wystąpienia. */
 function dedupe(ids: string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -36,16 +28,10 @@ function dedupe(ids: string[]): string[] {
   return out;
 }
 
-/** Rozliczenie materiału dowodowego sprawy względem transkryptu.
- *
- *  Dwie decyzje, które trzymają ten licznik uczciwym w DOWOLNEJ sprawie:
- *  1. `planned` przechodzi przez `effectiveConfrontationSequence`, czyli tę samą kolejność,
- *     z której korzysta przesłuchanie — nie przez surowe `caseData.confrontationSequence`,
- *     puste w każdej sprawie z formularza (mianownik wychodziłby wtedy zerowy).
- *  2. Z planu wypadają dowody `kind === 'scene'` (kontekst, nie materiał) oraz id bez
- *     odpowiadającego dowodu w sprawie — skryptowa sekwencja może wskazywać dowód, który
- *     autor już usunął, a taki duch wisiałby na zawsze w `skipped` jako fałszywy alarm.
- *     Rozpoznanie po zadeklarowanym `kind`, NIGDY po treści etykiety. */
+/**
+ * Rozliczenie dowodów względem protokołu. `planned` bierzemy z `effectiveConfrontationSequence` (tej samej
+ * kolejności co przesłuchanie). Pomijamy dowody `kind === 'scene'` i id bez dowodu w sprawie.
+ */
 export function computeEvidenceCoverage(caseData: CaseData, messages: Message[]): EvidenceCoverage {
   const evidence = caseData?.keyEvidence ?? [];
   const byId = new Map(evidence.map((e) => [e.id, e]));
@@ -56,8 +42,7 @@ export function computeEvidenceCoverage(caseData: CaseData, messages: Message[])
     return !!e && e.kind !== 'scene';
   });
 
-  // Cytowanie liczy się wyłącznie z pytania prokuratora: to prokurator przedstawia dowód,
-  // wypowiedź świadka co najwyżej go komentuje.
+  // Liczy się tylko przywołanie w pytaniu prokuratora.
   const cited = dedupe(
     (messages ?? [])
       .filter((m) => m.sender === 'prosecutor' && m.citedEvidenceId)

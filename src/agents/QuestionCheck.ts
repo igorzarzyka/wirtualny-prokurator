@@ -1,15 +1,8 @@
-/** Drugie spojrzenie na pytanie prokuratora — w sprawach, których reguła na słowach nie rozstrzygnie.
- *
- *  - Forma na „ty" w trybie rozkazującym („odnieś się do dowodu"). Form rozkaźnika nie da się wyliczyć
- *    bez fałszywych trafień, więc kod wskazuje tylko KANDYDATA — kształt rozkaźnika przed „się/sobie/mi/nam"
- *    (`imperativeCandidates`) — a rozstrzyga lżejszy model.
- *  - To samo pytanie innymi słowami do osoby, która już na nie odpowiedziała („czy widział Pan kogoś po
- *    20:30" trzy razy, za każdym razem inaczej sformułowane). Porównanie słów tego nie widzi. Kandydatem
- *    jest wcześniejsze pytanie do tej osoby, które ma z nowym wspólną godzinę albo co najmniej dwa wspólne
- *    rdzenie treści (bez imion i nazwisk osób sprawy) i na które padła odpowiedź; rozstrzyga lżejszy model,
- *    widząc pytania RAZEM z odpowiedziami.
- *
- *  Bez kandydata nie ma wywołania — zwykła tura nic nie kosztuje. Awaria odczytu zostawia pytanie. */
+/**
+ * Drugie sprawdzenie pytania prokuratora tańszym modelem. Kod wskazuje kandydatów: kształt rozkaźnika na „ty”
+ * (`imperativeCandidates`) i wcześniejsze pytania do tej osoby z tą samą godziną albo co najmniej dwoma
+ * wspólnymi rdzeniami, na które padła odpowiedź. Bez kandydatów nie ma wywołania. Przy błędzie pytanie zostaje.
+ */
 
 import type { Message } from '../types';
 import { callLLMJson, MODEL_FAST } from './llmClient';
@@ -24,21 +17,21 @@ export interface PriorExchange {
 
 export interface QuestionCheckInput {
   question: string;
-  /** Fragmenty o kształcie trybu rozkazującego — kandydaci na formę na „ty". */
+  /** Fragmenty w kształcie rozkaźnika. */
   informalHits: string[];
-  /** Wcześniejsze pytania do tej osoby (z jej odpowiedziami), podobne do nowego. */
+  /** Wcześniejsze podobne pytania do tej osoby (z odpowiedziami). */
   previous: PriorExchange[];
 }
 
 export interface QuestionCheckResult {
   informal: boolean | null;
-  /** Indeks pytania z `previous`, które nowe pytanie powtarza — albo `null`. */
+  /** Indeks powtórzonego pytania z `previous` albo `null`. */
   repeatOf: number | null;
 }
 
 export type QuestionReader = (input: QuestionCheckInput) => Promise<QuestionCheckResult>;
 
-/** Najwięcej wcześniejszych wymian pokazywanych modelowi. */
+/** Najwięcej wcześniejszych wymian w prompcie. */
 const PRIOR_LIMIT = 6;
 const CLIP = 320;
 
@@ -47,12 +40,13 @@ function clip(text: string): string {
   return t.length > CLIP ? `${t.slice(0, CLIP)}…` : t;
 }
 
-/** Zwroty grzecznościowe — są w każdym pytaniu, więc o podobieństwie nie świadczą. */
+/** Zwroty grzecznościowe nie świadczą o podobieństwie. */
 const ADDRESS = 'Panie Pani Pana Panu Panią Panem Państwo Proszę';
 
-/** Wcześniejsze pytania do tej osoby, na które odpowiedziała, i które mają z nowym pytaniem wspólną godzinę
- *  albo co najmniej dwa wspólne rdzenie treści. Imiona i nazwiska osób sprawy (`ignore`) się nie liczą —
- *  inaczej każde pytanie wymieniające ofiarę byłoby „podobne" do każdego innego. */
+/**
+ * Wcześniejsze pytania z odpowiedzią, z tą samą godziną albo co najmniej dwoma wspólnymi rdzeniami. Imiona i
+ * nazwiska (`ignore`) się nie liczą.
+ */
 export function repeatCandidates(question: string, messages: Message[], targetId: string, ignore: string[] = []): PriorExchange[] {
   const skip = new Set([...ignore, ADDRESS].flatMap((t) => [...contentTokens(t, 5)]));
   const tokens = (t: string) => new Set([...contentTokens(t, 5)].filter((x) => !skip.has(x)));
@@ -114,7 +108,7 @@ powtórzeniem. "repeat": numer powtórzonego pytania albo 0.`);
 
 export type SecondLook = { informal: string[] } | { repeat: string } | null;
 
-/** Wynik drugiego spojrzenia: forma na „ty" (z fragmentami), powtórzone pytanie (jego treść) albo `null`. */
+/** Wynik: forma na „ty”, powtórzone pytanie albo `null`. */
 export async function secondLook(
   question: string,
   opts: { messages: Message[]; targetId: string; names: string[]; checkRepeat: boolean },

@@ -1,5 +1,4 @@
-/** Rozpoznanie osoby w tekście decyduje, czy potwierdzający jest podmiotem potwierdzanego faktu.
- *  Musi działać w każdym przypadku gramatycznym i nie może mylić osób o tym samym nazwisku. */
+/** Rozpoznanie osoby w każdym przypadku, bez mylenia osób o tym samym nazwisku. */
 
 import { describe, expect, it } from 'vitest';
 import { mentionsPerson } from './personMentions';

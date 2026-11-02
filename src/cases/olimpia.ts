@@ -93,8 +93,7 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
     {
       id: 'ev-ofiara',
       label: 'Wiktor Nowak — ofiara',
-      // Kontekst sprawy, nie materiał do konfrontacji — zadeklarowane wprost, bo runtime
-      // nie zgaduje już roli dowodu z treści etykiety ani z identyfikatora.
+      // Kontekst sprawy, nie materiał do konfrontacji.
       kind: 'scene',
       type: 'event',
       description: 'Właściciel restauracji La Bella. Okno zgonu 22:30–00:30. Rana od szklanej popielniczki.',
@@ -357,8 +356,7 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
     },
   ],
 
-
-  // Pytania szczegółowe dla każdego z podejrzanych.
+  // Pytania szczegółowe dla każdego podejrzanego.
   szczegolowePerSuspect: {
     S1: {
       text: 'proszę podać konkretne nazwiska 3-4 osób z baru Neon które mogłyby potwierdzić Pani obecność tam, oraz numer telefonu kierowcy taksówki Bolt, którym Pani wracała.',
@@ -440,7 +438,7 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
     },
   },
 
-  // Kolejność prezentowania dowodów w fazie konfrontacji.
+  // Kolejność dowodów w konfrontacji.
   confrontationSequence: [
     'ev-neon',
     'ev-paragon',
@@ -451,7 +449,7 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
     'ev-meksyk',
   ],
 
-  // Pytania weryfikacyjne kierowane do prawdomównych świadków pomiędzy konfrontacjami oskarżonego.
+  // Pytania weryfikacyjne do świadków między konfrontacjami.
   verificationQuestions: [
     {
       targetSuspectId: 'S2',

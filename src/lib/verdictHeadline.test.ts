@@ -50,7 +50,7 @@ describe('verdictHeadline', () => {
 
 describe('kwalifikacja zastępcza nie łamie zdania', () => {
   it('komunikat stanu nie trafia do nawiasu po nazwisku', () => {
-    // Nie: „…zarzutu wobec: X (Brak rozstrzygnięcia — odpowiedź modelu była niekompletna.)".
+    // Komunikat stanu nie trafia do nawiasu.
     const text = verdictHeadline(
       reasoning({ accusedId: 'S1', accusedName: 'Wiktor Sowa', charge: 'Brak rozstrzygnięcia — odpowiedź modelu była niekompletna.' })
     );

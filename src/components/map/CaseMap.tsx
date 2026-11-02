@@ -23,7 +23,7 @@ import { EmptyStateOverlay } from '../common/EmptyStateOverlay';
 import { cn } from '../../lib/cn';
 import { useLegendOpen } from '../../lib/legendState';
 
-// Ścieżki domyślnych ikon znaczników Leafleta (po zbudowaniu przez Vite lokalne ścieżki się gubią).
+// Ścieżki domyślnych ikon Leafleta (po buildzie Vite się gubią).
 delete (L.Icon.Default.prototype as any)._getIconUrl;
 L.Icon.Default.mergeOptions({
   iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
@@ -31,11 +31,9 @@ L.Icon.Default.mergeOptions({
   shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
 });
 
-/** Ikona markera. Kolor przychodzi gotowy z `buildMapMarkers` — jedna reguła dla pinezki,
- *  listy i legendy. */
+/** Ikona markera; kolor z `buildMapMarkers`. */
 function coloredIcon(color: string, prominence: Prominence, shift: { dx: number; dy: number } = { dx: 0, dy: 0 }): L.DivIcon {
-  // Miejsce znalezienia ciała: INNY KSZTAŁT (romb) i ciemne wypełnienie z ✖ — samą czerwienią
-  // nie dało się go odróżnić od osoby w kolorze „rose".
+  // Miejsce znalezienia ciała: romb z ciemnym wypełnieniem i ✖.
   if (prominence === 'crime') {
     const size = 30;
     return L.divIcon({
@@ -44,16 +42,14 @@ function coloredIcon(color: string, prominence: Prominence, shift: { dx: number;
         background: ${CRIME_FILL_HEX};
         border: 3px solid ${CRIME_HEX};
         transform: rotate(45deg);
-        /* Biały pierścień — znacznik musi zostać czytelny, gdy pinezka sąsiedniego adresu
-           (kilkadziesiąt metrów dalej) styka się z nim przy oddaleniu mapy. */
+        /* Biały pierścień, żeby znacznik był czytelny obok sąsiedniej pinezki. */
         outline: 2px solid #f8fafc;
         box-shadow: 0 2px 10px rgba(0,0,0,0.85);
         display: flex; align-items: center; justify-content: center;
       "><span style="transform: rotate(-45deg); color: #f8fafc; font-weight: 900; font-size: 15px; line-height: 1;">✖</span></div>`,
       className: '',
       iconSize: [size, size],
-      // Przesunięcie rozsuwające ikony, które na ekranie zachodzą na siebie — kotwica idzie
-      // w przeciwną stronę, bo to ona ląduje na punkcie geograficznym.
+      // Przesunięcie ikon, które zachodzą na siebie na ekranie.
       iconAnchor: [size / 2 - shift.dx, size / 2 - shift.dy],
       popupAnchor: [0, -size / 2],
     });
@@ -82,22 +78,18 @@ function coloredIcon(color: string, prominence: Prominence, shift: { dx: number;
   });
 }
 
-/** Promień korpusu ikony w pikselach — do wykrywania kolizji na ekranie. */
+/** Promień ikony w pikselach (do wykrywania kolizji). */
 function iconRadius(prominence: Prominence): number {
-  // Znacznik miejsca znalezienia ciała jest duży (romb ~40 px) — przy promieniu 15 px rozsuwanie
-  // zostawiało sąsiednią pinezkę (np. kawiarnia dwa budynki dalej) częściowo pod nim.
+  // Romb miejsca znalezienia ciała jest większy (~40 px).
   return prominence === 'crime' ? 24 : prominence === 'cited' ? 16 : 14;
 }
 
-/** O ile pikseli środek korpusu leży NAD punktem geograficznym. Romb miejsca zbrodni siedzi na
- *  punkcie środkiem, zwykła pinezka dotyka go szpicem — przez tę różnicę kotwic romb może wylądować
- *  dokładnie na korpusie sąsiedniej pinezki. */
+/** O ile pikseli środek ikony leży nad punktem (romb jest kotwiczony środkiem, pinezka szpicem). */
 function iconCentreDy(prominence: Prominence): number {
   return prominence === 'crime' ? 0 : -iconRadius(prominence);
 }
 
-/** Miniatura znacznika miejsca znalezienia ciała — TA SAMA kompozycja co pinezka na mapie (ciemny romb, czerwona
- *  obwódka, biały ✖). */
+/** Miniatura znacznika miejsca znalezienia ciała. */
 function CrimeGlyph({ size = 12 }: { size?: number }) {
   return (
     <span
@@ -113,11 +105,10 @@ function CrimeGlyph({ size = 12 }: { size?: number }) {
 
 interface Props {
   caseData: CaseData;
-  /** Dowód → osoba, której go przedstawiono (z transkryptu). Dowody spoza tej mapy nie są
-   *  jeszcze na mapie — mapa rośnie razem z przesłuchaniem. */
+  /** Dowód → osoba, której go przedstawiono. Mapa rośnie razem z przesłuchaniem. */
   citedTargets: Record<string, string>;
   locationMentions: LocationMention[];
-  /** Najechanie na pin — App podświetla powiązane zdarzenia/pasma na osi czasu. */
+  /** Najechanie na pin — App podświetla powiązane wpisy osi czasu. */
   onMarkerHover?: (marker: { id: string; label: string } | null) => void;
 }
 
@@ -135,7 +126,7 @@ const FitBounds: React.FC<{ points: L.LatLngExpression[] }> = ({ points }) => {
   return null;
 };
 
-/** Dolatuje do wybranego markera i otwiera jego popup — reaguje na kliknięcie karty w panelu. */
+/** Przybliża do wybranego markera i otwiera jego popup. */
 const FlyToSelected: React.FC<{
   selectedId: string | null;
   markers: MapMarker[];
@@ -153,13 +144,10 @@ const FlyToSelected: React.FC<{
   return null;
 };
 
-/** Liczy przesunięcia ikon, które na EKRANIE zachodzą na siebie, i oddaje je rodzicowi.
- *
- *  Scalanie geograficzne (60 m) rozwiązuje inny problem — ten sam budynek geokodowany dwa razy.
- *  Tu chodzi o dwa RÓŻNE adresy, słusznie nie scalone, które przy oddaleniu mapy zajmują ten sam
- *  punkt ekranu: romb miejsca zbrodni (kotwiczony środkiem) ląduje wtedy na korpusie sąsiedniej
- *  pinezki (kotwiczonej szpicem, więc leżącym NAD swoim punktem). Przeliczamy przy każdej zmianie
- *  widoku, bo kolizja zależy od zoomu, a nie od odległości w metrach. */
+/**
+ * Liczy przesunięcia ikon, które zachodzą na siebie na ekranie (różne adresy w tym samym punkcie przy
+ * oddaleniu). Przeliczane przy każdej zmianie widoku.
+ */
 const SpreadShifts: React.FC<{
   markers: MapMarker[];
   onShifts: (shifts: Map<string, { dx: number; dy: number }>) => void;
@@ -193,14 +181,11 @@ const SpreadShifts: React.FC<{
   return null;
 };
 
-/** Ile razy wracamy do adresu, na który usługa geokodowania nie odpowiedziała, i po jakim czasie.
- *  Limit jest po to, żeby trwała awaria sieci nie zamieniła się w pętlę zapytań. */
+/** Ile razy i po jakim czasie ponawiamy geokodowanie adresu po błędzie usługi. */
 const GEO_MAX_RETRIES = 3;
 const GEO_RETRY_MS = 4000;
 
-/** Dowody z adresem, które mają się pojawić na mapie, a nie mają jeszcze rozstrzygnięcia.
- *  Kolejność jest STAŁA (po identyfikatorze) — ta sama sprawa pyta usługę zawsze tak samo,
- *  więc wynik nie zależy od tego, która odpowiedź wróciła pierwsza. */
+/** Dowody z adresem, które mają być na mapie, a nie mają jeszcze wyniku. Kolejność stała (po id). */
 function pendingEvidence(
   caseData: CaseData,
   citedTargets: Record<string, string>,
@@ -229,8 +214,7 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
   const suspectById = useMemo(() => new Map(caseData.suspects.map((s) => [s.id as string, s])), [caseData]);
 
   const mentionNames = useMemo(() => Array.from(new Set(locationMentions.map((m) => m.name))), [locationMentions]);
-  // Nazwa ze zeznania, którą opisuje dowód z akt, dostaje lokalizację TEGO dowodu — adres wpisany
-  // ręcznie przez autora ma pierwszeństwo przed zgadywaniem geokodera.
+  // Nazwa ze zeznania opisana dowodem dostaje lokalizację tego dowodu.
   const mentionEvidence = useMemo(() => {
     const out: Record<string, string> = {};
     const known = caseData.knownLocations ?? {};
@@ -243,15 +227,11 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
   }, [mentionNames, caseData]);
   const mentionEvidenceKey = Object.values(mentionEvidence).sort().join('|');
 
-  // Adresy dowodów bez współrzędnych geokodujemy w trakcie przesłuchania — tylko to, co ma się
-  // pojawić na mapie (dowód przedstawiony, miejsce znalezienia ciała albo dowód opisujący miejsce
-  // wymienione przez świadka). Stabilny klucz zamiast obiektu: App tworzy nową mapę przy każdym
-  // renderze, a efekt restartowany co render przerywałby geokodowanie w połowie.
+  // Adresy dowodów geokodujemy w trakcie przesłuchania — tylko te, które mają się pojawić na mapie. Stabilny
+  // klucz zamiast obiektu, żeby efekt nie restartował się przy każdym renderze.
   const [evidenceGeo, setEvidenceGeo] = useState<Record<string, GeoLocation | null>>({});
   const citedKey = Object.keys(citedTargets).sort().join('|');
-  // Ponowienia po awarii usługi, liczone OSOBNO DLA KAŻDEGO adresu. Wspólny budżet wyczerpałby
-  // się na pierwszych kilku nieudanych zapytaniach i reszta adresów nie dostałaby już ani jednej
-  // próby — liczba pinezek różniłaby się między uruchomieniami tej samej sprawy.
+  // Ponowienia liczone osobno dla każdego adresu.
   const [geoAttempt, setGeoAttempt] = useState(0);
   const retriesLeft = useRef(new Map<string, number>());
   const scheduleRetry = (key: string) => {
@@ -261,8 +241,7 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
     window.setTimeout(() => setGeoAttempt((n) => n + 1), GEO_RETRY_MS);
   };
   useEffect(() => {
-    // Stała kolejność zapytań: ta sama sprawa pyta usługę zawsze o to samo i w tej samej
-    // kolejności, więc wynik nie zależy od tego, co akurat przyszło pierwsze.
+    // Stała kolejność zapytań.
     const pending = pendingEvidence(caseData, citedTargets, mentionEvidence, evidenceGeo);
     if (pending.length === 0) return;
     let cancelled = false;
@@ -270,8 +249,7 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
       for (const e of pending) {
         const res = await resolveLocation(e.address as string, caseData.mapConfig?.center);
         if (cancelled) return;
-        // Awaria usługi NIE jest odpowiedzią „nie znaleziono" — zostawiamy adres nierozstrzygnięty
-        // i wracamy do niego, zamiast trwale gubić pinezkę.
+        // Błąd usługi to nie „nie znaleziono” — wracamy do adresu później.
         if (res.kind === 'retry') {
           scheduleRetry(`ev:${e.id}`);
           return;
@@ -285,19 +263,14 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [caseData, citedKey, mentionEvidenceKey, geoAttempt]);
 
-  // Wolne nazwy z zeznań (bez dowodu, który by je opisywał) — geokodowane WYŁĄCZNIE w obszarze
-  // sprawy. Bez środka sprawy czekamy (np. aż ustali się miejsce znalezienia ciała), zamiast
-  // szukać po całym świecie. `undefined` = jeszcze nie sprawdzone, `null` = nie znaleziono.
-  // Czy jakikolwiek adres z akt czeka jeszcze na rozstrzygnięcie — dopóki czeka, środek sprawy
-  // może się jeszcze zmienić.
+  // Nazwy z zeznań bez dowodu geokodujemy tylko w obszarze sprawy. `undefined` — jeszcze nie sprawdzone, `null`
+  // — nie znaleziono. Czekamy, aż wszystkie adresy z akt zostaną rozstrzygnięte.
   const evidencePending = pendingEvidence(caseData, citedTargets, mentionEvidence, evidenceGeo).length > 0;
   const centre = caseCentre(caseData, evidenceGeo);
   const centreKey = centre ? `${centre.lat.toFixed(4)},${centre.lng.toFixed(4)}` : '';
   const [geocoded, setGeocoded] = useState<Record<string, GeoLocation | null>>({});
   useEffect(() => {
-    // Środek sprawy musi być USTALONY, zanim zaczniemy szukać wolnych nazw: obszar wyszukiwania
-    // liczy się od niego, a liczony w trakcie geokodowania dowodów bywał inny w każdym
-    // uruchomieniu — stąd różna liczba znalezionych miejsc dla tych samych danych.
+    // Środek sprawy musi być ustalony przed szukaniem nazw z zeznań.
     if (!centre || evidencePending) return;
     const known = caseData.knownLocations ?? {};
     const pending = mentionNames
@@ -322,8 +295,7 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mentionNames, mentionEvidenceKey, centreKey, caseData, evidencePending, geoAttempt]);
 
-  // Wzmianki, dla których nie ma ani dowodu z adresem, ani wyniku w obszarze sprawy — wymienione
-  // jawnie zamiast pinezki postawionej na ślepo w innym kraju.
+  // Wzmianki bez dowodu i bez wyniku w obszarze sprawy — wymienione na liście.
   const unlocatedMentions = mentionNames.filter(
     (name) => !(caseData.knownLocations ?? {})[name] && !mentionEvidence[name] && (geocoded[name] === null || !centre)
   );
@@ -339,8 +311,7 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
     : [52.23, 21.01];
   const zoom = caseData.mapConfig?.zoom ?? 12;
 
-  // Dowody, które powinny już stać na mapie, mają adres, ale współrzędnych nie udało się (jeszcze)
-  // ustalić — jawnie wymienione jako materiał POZA mapą, z powodem.
+  // Dowody z adresem bez ustalonych współrzędnych — wymienione z powodem.
   const unlocatedEvidence = useMemo(() => {
     const sceneId = crimeSceneEvidence(caseData)?.id;
     return (caseData.keyEvidence ?? [])
@@ -353,19 +324,17 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
   const unresolvedCount = unlocatedEvidence.filter((e) => e.geoStatus === 'not_found').length;
 
   const points: L.LatLngExpression[] = markers.map((m) => [m.location.lat, m.location.lng]);
-  // Liczymy WKŁADY, nie pinezki — kilka dowodów w jednym punkcie to jedna pinezka i kilka wkładów.
+  // Liczymy dowody, a nie pinezki.
   const citedCount = markers.reduce((sum, m) => sum + m.contributions.filter((c) => c.kind === 'cited').length, 0);
   const mentionedCount = markers.reduce((sum, m) => sum + m.mentions.length, 0);
   const hexOf = (id: string) => SUSPECT_HEX[suspectById.get(id)?.color ?? ''] ?? SHARED_HEX;
   const pinnedSuspects = caseData.suspects.filter((s) => markers.some((m) => m.people.includes(s.id)));
-  // Dowody przedstawione w przesłuchaniu (bez miejsca znalezienia ciała, które jest kontekstem).
+  // Dowody przedstawione w przesłuchaniu (bez miejsca znalezienia ciała).
   const presentedCount = Object.keys(citedTargets).filter((id) => id !== crimeSceneEvidence(caseData)?.id).length;
 
   return (
     <div className="w-full h-full bg-slate-950/50 rounded-lg border border-slate-800 relative overflow-hidden">
-      {/* Nagłówek mieści się obok panelu listy (zawija się zamiast uciekać pod przycisk) i mówi,
-          ile z przedstawionych dowodów MA lokalizację — „10 przedstawionych" obok „11/11" nie mówiło,
-          że jeden dowód (np. SMS) po prostu adresu nie ma. */}
+      {/* Nagłówek mówi, ile przedstawionych dowodów ma lokalizację. */}
       <div
         className={cn('absolute top-3 left-14 z-[1000] pointer-events-none', panelCollapsed ? 'right-16' : 'right-[320px]')}
       >
@@ -389,8 +358,7 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
         </h3>
       </div>
 
-      {/* Legenda opisuje DOKŁADNIE regułę z `buildMapMarkers` — jeden kolor = jedno znaczenie.
-          Zwijana jednym kliknięciem (stan zapamiętany) — rozwinięta przykrywała lewy dolny róg mapy. */}
+      {/* Legenda opisuje regułę z `buildMapMarkers`. Zwijana (stan zapamiętany). */}
       <button
         type="button"
         onClick={() => setLegendOpen(!legendOpen)}
@@ -407,8 +375,7 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
         <span className="flex items-center gap-1.5 text-slate-300">
           <CrimeGlyph size={13} /> {CRIME_SCENE_LABEL}
         </span>
-        {/* Legenda wymienia tylko osoby, które MAJĄ pinezkę na mapie — lista wszystkich osób sprawy
-            sugerowała miejsca, których nie ma. */}
+        {/* Legenda wymienia tylko osoby z pinezką na mapie. */}
         {pinnedSuspects.length > 0 && (
           <span className="text-slate-400 normal-case tracking-normal leading-snug">
             Kolor pinezki = osoba, której przedstawiono dowód albo która wspomniała miejsce:
@@ -472,13 +439,11 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
                     )}
                     <span className="text-[11px] font-bold text-slate-200 leading-snug break-words">{m.label}</span>
                   </div>
-                  {/* Adres zawijany, nie ucinany w pół słowa. */}
+                  {/* Adres zawijany, a nie ucinany. */}
                   <div className="text-[9px] text-slate-500 pl-3.5 leading-snug break-words line-clamp-2">{m.displayAddress}</div>
                   {m.contributions.length > 0 && (
                     <div className="pl-3.5 mt-1 space-y-0.5">
-                      {/* Osoba przy KAŻDYM dowodzie osobno. Suma osób pod całą pinezką sugerowała, że
-                          dowód bez przypisania (np. miejsce znalezienia ciała) dotyczy osób, którym
-                          przedstawiono INNE dowody spod tego samego adresu. */}
+                      {/* Osoba przy każdym dowodzie osobno. */}
                       {m.contributions.map((c, i) => (
                         <div key={i} className="text-[9px] text-slate-400 leading-snug break-words">
                           • {c.label}
@@ -493,7 +458,7 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
                       ))}
                     </div>
                   )}
-                  {/* Kto wspomniał to miejsce w zeznaniach — tylko osoby ze wzmianek. */}
+                  {/* Kto wspomniał to miejsce w zeznaniach. */}
                   {m.mentions.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 pl-3.5 mt-1">
                       <span className="text-[9px] text-slate-500">Wspomnieli:</span>
@@ -556,8 +521,7 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
         <FitBounds points={points} />
         <FlyToSelected selectedId={selectedMarkerId} markers={markers} markerRefs={markerRefs} />
         <SpreadShifts markers={markers} onShifts={setMarkerShifts} />
-        {/* Znacznik miejsca znalezienia ciała rysowany JAKO OSTATNI — inaczej pinezka wzmianki
-            z tego samego adresu potrafiła się na niego nałożyć i wyglądało to jak dwie ikony. */}
+        {/* Miejsce znalezienia ciała rysujemy na końcu. */}
         {[...markers]
           .sort((a, b) => (a.prominence === 'crime' ? 1 : 0) - (b.prominence === 'crime' ? 1 : 0))
           .map((m) => (
@@ -565,7 +529,7 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
             key={m.id}
             position={[m.location.lat, m.location.lng]}
             icon={coloredIcon(m.color, m.prominence, markerShifts.get(m.id))}
-            // Miejsce znalezienia ciała zawsze na wierzchu — nie może się schować pod sąsiednią pinezką.
+            // Miejsce znalezienia ciała zawsze na wierzchu.
             zIndexOffset={m.prominence === 'crime' ? 1000 : 0}
             ref={(ref) => {
               if (ref) markerRefs.current.set(m.id, ref);
@@ -577,16 +541,13 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
             }}
           >
             <Popup>
-              {/* `normal-case` jawnie: cytaty świadków to kilka zdań ciągłego tekstu i muszą być
-                  czytelne, niezależnie od tego, co narzuca warstwa mapy. */}
+              {/* `normal-case` — cytaty mają być czytelne niezależnie od stylów mapy. */}
               <div
                 className="text-xs normal-case"
                 style={{
                   minWidth: 240,
                   maxWidth: 320,
-                  // Dymek dziedziczy krój i funkcje typograficzne spoza naszego drzewa (warstwa
-                  // mapy ma własny font stack). Na czcionce zastępczej włączone „ss01/ss02"
-                  // renderowały cytaty świadków KAPITALIKAMI — nieczytelnie przy kilku zdaniach.
+                  // Dymek dziedziczy font z warstwy mapy; wyłączamy „ss01/ss02”, które dawały kapitaliki.
                   fontFamily: 'Inter, ui-sans-serif, system-ui, sans-serif',
                   fontVariant: 'normal',
                   fontFeatureSettings: 'normal',

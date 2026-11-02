@@ -1,16 +1,11 @@
-/** Jednozdaniowe rozstrzygnięcie wyświetlane nad raportem — czysta funkcja wyniku werdyktu.
- *
- *  Nagłówek jest wyłącznie funkcją analizy przesłuchania — także w sprawach wbudowanych, które mają
- *  w danych werdykt napisany z góry: raport nie może ogłaszać skryptowego sprawcy, gdy prokurator
- *  z materiału doszedł do innego wniosku. Uzasadnienie ma w raporcie własną sekcję i się tu nie
- *  powtarza. */
+/** Jednozdaniowe rozstrzygnięcie nad raportem — wynika tylko z analizy przesłuchania. */
 
 import type { VerdictReasoning } from '../types';
 import { CHARGE_UNSETTLED, namesLegalArticle } from './chargeText';
 
 export function verdictHeadline(reasoning: VerdictReasoning | null): string {
   if (!reasoning) {
-    // Awaria techniczna nie może wyglądać jak rozważona decyzja prokuratora.
+    // Awaria nie może wyglądać jak decyzja prokuratora.
     return 'Nie udało się przygotować uzasadnienia werdyktu z przyczyn technicznych — materiał dowodowy wymaga ponownej analizy.';
   }
   if (reasoning.accusedId === null) {
@@ -20,13 +15,11 @@ export function verdictHeadline(reasoning: VerdictReasoning | null): string {
   }
   const charge = (reasoning.charge ?? '').trim();
   const name = (reasoning.accusedName ?? '').trim() || String(reasoning.accusedId);
-  // Kwalifikacja w nawiasie tylko wtedy, gdy NAZYWA przepis. Komunikat stanu („Brak
-  // rozstrzygnięcia…") wstawiony w nawias dawał zdanie połamane gramatycznie.
+  // Kwalifikacja w nawiasie tylko wtedy, gdy nazywa przepis.
   const settled = namesLegalArticle(charge);
-  // Wskazanie z reguły przyznania mówi o swojej podstawie wprost — nie udaje pełnej analizy.
+  // Wskazanie z reguły przyznania mówi o swojej podstawie.
   const basis = reasoning.decisionSource === 'admission_rule' ? ' Podstawą wskazania jest przyznanie się do czynu.' : '';
-  // Wskazanie z reguły silnika po awarii analizy nie może wyglądać jak wynik pełnej oceny
-  // materiału — regułę stać na wskazanie, ale nie na rozważenie dowodów.
+  // Wskazanie z reguły po awarii analizy — bez sugerowania pełnej oceny.
   const failed = reasoning.analysisFailed
     ? ' Pełnej analizy materiału nie udało się przeprowadzić z przyczyn technicznych.'
     : '';

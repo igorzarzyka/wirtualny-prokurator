@@ -1,11 +1,10 @@
-/** Jeden producent ustaleń: kłamstwa, rozbieżności, potwierdzenia i przyznania z tej samej listy
- *  faktów. Scenariusze zapisane jako fakty — bez modelu. */
+/** Ustalenia z jednej listy faktów: kłamstwa, rozbieżności, potwierdzenia i przyznania. */
 
 import { describe, expect, it } from 'vitest';
 import { REGISTRY, at, between, claim, evid, t, testCase } from './factFixtures';
 import type { CaseRegistry } from './facts';
 import { relationContext } from './factRelations';
-import { anchorStays, closeOpenStays, deriveFindings, describeLie, findingsInvolving, toWitnessSupport } from './findings';
+import { EMPTY_FINDINGS, anchorStays, closeOpenStays, deriveFindings, describeLie, findingsInvolving, toCorroborations, toWitnessSupport } from './findings';
 
 const caseData = testCase();
 const ctx = relationContext(caseData, REGISTRY);
@@ -115,7 +114,7 @@ describe('deriveFindings — przyznania z faktów, nigdy z zaprzeczeń', () => {
   });
 
   it('element czynu wynika z KATEGORII czynności i związku z przestępstwem — nie z czasownika', () => {
-    // Zacieranie śladów — dowolnym słowem; decyduje kategoria i to, że zaszło po zdarzeniu.
+    // Zacieranie śladów — decyduje kategoria i czas po zdarzeniu.
     expect(
       run([
         claim('S1', {
@@ -130,7 +129,7 @@ describe('deriveFindings — przyznania z faktów, nigdy z zaprzeczeń', () => {
         }),
       ]).admissions
     ).toEqual([expect.objectContaining({ scope: 'element', label: 'Zacieranie śladów' })]);
-    // Ta sama czynność bez związku z przestępstwem („pomogłem mu coś przenieść") nie jest przyznaniem.
+    // Czynność bez związku z czynem nie jest przyznaniem.
     expect(run([claim('S1', { predicate: 'action', actionType: 'take', object: 'other:kurtka', crimeLink: 'none' })]).admissions).toEqual([]);
     expect(run([claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:list' })]).admissions).toEqual([]);
   });
@@ -149,8 +148,7 @@ describe('deriveFindings — przyznania z faktów, nigdy z zaprzeczeń', () => {
   });
 
   it('obecność na miejscu zdarzenia (nawet w oknie zgonu) to ustalony fakt, a nie przyznanie się do czynu', () => {
-    // Przyznaniem jest wyłącznie przemoc wobec ofiary albo czynność, którą model zaliczył do
-    // przestępstwa (crimeLink). Samo „byłem w sali o 21:30" trafia do faktów i osi czasu.
+    // Przyznaniem jest tylko przemoc wobec ofiary albo czynność z crimeLink.
     expect(run([claim('S1', { place: 'sala', time: at('21:30') })]).admissions).toEqual([]);
     expect(run([claim('S1', { place: 'sala', time: at('19:00') })]).admissions).toEqual([]);
   });
@@ -219,7 +217,7 @@ describe('deriveFindings — determinizm i filtrowanie', () => {
 
 describe('deriveFindings — jedna nieprawdziwa wersja to jedna sprzeczność', () => {
   it('twierdzenie obalone dowodem nie wraca jako kilka „wykluczających się wersji" z każdym późniejszym zdaniem', () => {
-    // „Resztę wieczoru" — pobyt do końca badanego okresu (Parser: to = "end" → granica osi, 02:00).
+    // „Resztę wieczoru” — pobyt do końca osi.
     const home = claim('S1', { place: 'dom:S1', time: between('20:45', '02:00'), quote: 'resztę wieczoru spędziłem u siebie' }, 1, 'a1');
     const later = ['21:35', '21:40', '21:50'].map((t, i) =>
       claim('S1', { place: 'galeria', time: at(t), quote: `byłem tam o ${t}` }, 5 + i, `a${5 + i}`)
@@ -362,7 +360,7 @@ describe('deriveFindings — powrót, zaprzeczenia i elementy czynu', () => {
     const camera = evid('ev-kamera', { predicate: 'departure', place: 'galeria', time: at('19:10') });
     const f = run([left, notBack], [camera]);
     expect(f.lies).toEqual([]);
-    // Ale powrót PO wyjeździe — nagrany — to już kłamstwo.
+    // Nagrany powrót po wyjeździe — kłamstwo.
     const back = run([left, notBack], [evid('ev-k2', { predicate: 'arrival', place: 'galeria', time: at('21:20') })]);
     expect(back.lies).toEqual([expect.objectContaining({ claimId: notBack.id, kind: 'evidence' })]);
   });
@@ -379,7 +377,7 @@ describe('deriveFindings — powrót, zaprzeczenia i elementy czynu', () => {
     const notThere = claim('S1', { subject: 'S2', place: 'galeria', polarity: 'denied', time: at('22:50'), quote: 'nikogo tam wtedy nie było' }, 2, 'k2');
     const left = claim('S2', { predicate: 'departure', place: 'galeria', time: at('22:50'), quote: 'wyszedłem bocznym wyjściem' }, 3, 'j1');
     expect(run([away, notThere, left]).crossWitness).toEqual([]);
-    // Ten sam świadek NA MIEJSCU — to już rozbieżność.
+    // Świadek na miejscu — rozbieżność.
     const there = claim('S1', { place: 'galeria', time: between('21:00', '23:00') }, 1, 'k1');
     expect(run([there, notThere, left]).crossWitness).toHaveLength(1);
   });
@@ -404,7 +402,7 @@ describe('deriveFindings — powrót, zaprzeczenia i elementy czynu', () => {
     const saw = claim('S3', { subject: 'S1', predicate: 'departure', place: 'galeria', time: at('19:15') }, 3, 'c');
     const f = run([own1, own2, saw]);
     expect(f.witnessSupport).toHaveLength(1);
-    // Podpis z pól faktu (to, co potwierdzono: wyjście z galerii), nie z podpisu modelu.
+    // Podpis z pól faktu.
     expect(toWitnessSupport(f, caseData)[0].fact).toBe('Adam Pierwszy — wyjście — galeria');
   });
 });
@@ -530,7 +528,7 @@ describe('deriveFindings — ruch, „nie wychodziłam", elementy i sprostowania
     const left = claim('S2', { predicate: 'departure', place: 'galeria', time: at('19:25'), quote: 'wyszedłem około 19:25' }, 1, 'a');
     const home = claim('S2', { predicate: 'arrival', place: 'dom:S2', time: at('19:25'), quote: 'pojechałem do domu' }, 3, 'c');
     expect(run([left, home]).lies).toEqual([]);
-    // Dwa przyjścia w dwa różne miejsca o tej samej chwili — to nadal wykluczające się wersje.
+    // Dwa przyjścia w różne miejsca o tej samej chwili — wykluczające się wersje.
     const there = claim('S2', { predicate: 'arrival', place: 'kawiarnia', time: at('19:25') }, 4, 'd');
     expect(run([home, there]).lies).toHaveLength(1);
   });
@@ -540,7 +538,7 @@ describe('deriveFindings — ruch, „nie wychodziłam", elementy i sprostowania
     const stayed = claim('S2', { predicate: 'departure', polarity: 'denied', quote: 'do rana nie ruszałem się z domu' }, 1, 'j');
     const out = evid('ev-wyjazd', { subject: 'S2', predicate: 'departure', place: 'dom:S2', time: at('20:30'), quote: 'start spod domu o 20:30' });
     expect(run([back, stayed], [out]).lies).toEqual([expect.objectContaining({ claimId: stayed.id, kind: 'evidence' })]);
-    // Zwykły pobyt („byłem w domu 19:50–23:00") wyjściem w środku obalony nie jest — można było wrócić.
+    // Zwykły pobyt nie jest obalony wyjściem w środku.
     const plain = claim('S2', { place: 'dom:S2', time: between('19:50', '23:00') }, 2, 'k');
     expect(run([plain], [out]).lies).toEqual([]);
   });
@@ -643,7 +641,7 @@ describe('zaprzeczenie po wyjeździe z tej samej odpowiedzi — od chwili wyjazd
     const leftAgain = claim('S1', { predicate: 'departure', place: 'galeria', time: at('19:12'), quote: 'po wyjeździe o 19:12' }, 2, 'k2');
     const f = run([left, notThere, leftAgain]);
     expect(f.lies).toEqual([]);
-    // Nagrany powrót PO wyjeździe nadal obala zaprzeczenie.
+    // Nagrany powrót po wyjeździe obala zaprzeczenie.
     const back = run([left, notThere], [evid('ev-kam', { subject: 'S1', predicate: 'arrival', place: 'galeria', time: at('21:20') })]);
     expect(back.lies).toEqual([expect.objectContaining({ claimId: notThere.id, kind: 'evidence' })]);
   });
@@ -695,11 +693,11 @@ describe('elementy czynu z jednego fragmentu odpowiedzi', () => {
 
 describe('pobyt „bez wyjścia" — od przyjścia, także z godziną końca', () => {
   it('początkiem jest przyjście podane w odpowiedzi, nie późniejsza chwila opowieści — wyjście pomiędzy przeczy', () => {
-    const came = claim('S1', { predicate: 'arrival', place: 'kawiarnia', time: at('18:05'), pos: 0, quote: 'przyszedłem pięć po szóstej' }, 1, 'k');
+    const came = claim('S1', { predicate: 'arrival', place: 'kawiarnia', time: at('18:20'), pos: 0, quote: 'przyszedłem dwadzieścia po szóstej' }, 1, 'k');
     const sat = claim('S1', { place: 'kawiarnia', time: between(undefined, '20:40'), pos: 40, quote: 'siedziałem przy barze do 20:40' }, 1, 'k');
     const stayed = claim('S1', { predicate: 'departure', place: 'kawiarnia', polarity: 'denied', pos: 90, quote: 'do zamknięcia nigdzie nie wychodziłem' }, 1, 'k');
     const out = evid('ev-kam', { subject: 'S1', predicate: 'departure', place: 'kawiarnia', time: at('19:20') });
-    expect(anchorStays([came, sat, stayed], ctx).find((x) => x.id === stayed.id)).toMatchObject({ stayed: true, time: { from: t('18:05') } });
+    expect(anchorStays([came, sat, stayed], ctx).find((x) => x.id === stayed.id)).toMatchObject({ stayed: true, time: { from: t('18:20') } });
     expect(run([came, sat, stayed], [out]).lies).toEqual([expect.objectContaining({ claimId: stayed.id, kind: 'evidence' })]);
   });
 
@@ -727,7 +725,7 @@ describe('zaprzeczenie powrotu podane samym końcem i koniec pobytu „bez wyjś
     const anchored = anchorStays([before, left, never], ctx).find((x) => x.id === never.id)!;
     expect(anchored.time).toEqual({ from: t('19:12'), to: t('01:59') });
     expect(run([before, left, never]).lies).toEqual([]);
-    // Nagrany powrót po wyjeździe nadal obala zaprzeczenie.
+    // Nagrany powrót po wyjeździe obala zaprzeczenie.
     const back = run([before, left, never], [evid('ev-kam', { subject: 'S1', predicate: 'arrival', place: 'galeria', time: at('21:20') })]);
     expect(back.lies).toEqual([expect.objectContaining({ claimId: never.id, kind: 'evidence' })]);
   });
@@ -912,11 +910,11 @@ describe('„już tam nie byłem" po wyjściu podanym we wcześniejszej odpowied
 });
 
 describe('zaprzeczenie spotkania wobec nagrania, na którym dwie osoby się spotykają', () => {
-  it('„tego dnia się z nią nie widziałem" jest obalone spotkaniem zapisanym w dowodzie', () => {
-    const denied = claim('S2', { predicate: 'sighting', object: 'victim', polarity: 'denied', quote: 'tego dnia się z nią nie widziałem' });
-    const meet = evid('ev-domofon', { subject: 'S2', predicate: 'sighting', object: 'victim', place: 'galeria', time: at('18:31') });
+  it('„tamtego dnia się z nim nie spotkałem" jest obalone spotkaniem zapisanym w dowodzie', () => {
+    const denied = claim('S2', { predicate: 'sighting', object: 'victim', polarity: 'denied', quote: 'tamtego dnia się z nim nie spotkałem' });
+    const meet = evid('ev-kamera', { subject: 'S2', predicate: 'sighting', object: 'victim', place: 'galeria', time: at('20:10') });
     const f = run([denied], [meet]);
-    expect(f.lies).toEqual([expect.objectContaining({ suspectId: 'S2', evidenceId: 'ev-domofon', kind: 'evidence' })]);
+    expect(f.lies).toEqual([expect.objectContaining({ suspectId: 'S2', evidenceId: 'ev-kamera', kind: 'evidence' })]);
   });
 });
 
@@ -924,13 +922,13 @@ describe('alibi z ciągu potwierdzonych miejsc pobytu', () => {
   it('wyjście z miejsca zdarzenia przed oknem + przyjście gdzie indziej i pobyt tam pokrywają okno — oba dowody to alibi', () => {
     const f = run(
       [
-        claim('S3', { predicate: 'departure', place: 'galeria', time: at('20:52'), quote: 'wyszedłem z galerii o 20:52' }, 1),
-        claim('S3', { predicate: 'arrival', place: 'kawiarnia', time: at('21:12'), quote: 'o 21:12 wszedłem do kawiarni' }, 1),
-        claim('S3', { place: 'kawiarnia', time: between('21:12', '23:30'), quote: 'siedziałem tam do wpół do dwunastej' }, 1),
+        claim('S3', { predicate: 'departure', place: 'galeria', time: at('20:35'), quote: 'wyszedłem z galerii o 20:35' }, 1),
+        claim('S3', { predicate: 'arrival', place: 'kawiarnia', time: at('21:05'), quote: 'o 21:05 wszedłem do kawiarni' }, 1),
+        claim('S3', { place: 'kawiarnia', time: between('21:05', '23:30'), quote: 'siedziałem tam do wpół do dwunastej' }, 1),
       ],
       [
-        evid('ev-drzwi', { subject: 'S3', predicate: 'departure', place: 'galeria', time: at('20:52') }),
-        evid('ev-kasa', { subject: 'S3', predicate: 'presence', place: 'kawiarnia', time: between('21:12', '23:30') }),
+        evid('ev-drzwi', { subject: 'S3', predicate: 'departure', place: 'galeria', time: at('20:35') }),
+        evid('ev-kasa', { subject: 'S3', predicate: 'presence', place: 'kawiarnia', time: between('21:05', '23:30') }),
       ]
     );
     expect(f.confirmations.filter((c) => c.alibi).map((c) => c.evidenceId).sort()).toEqual(['ev-drzwi', 'ev-kasa']);
@@ -947,65 +945,129 @@ describe('alibi z ciągu potwierdzonych miejsc pobytu', () => {
 
 describe('wersja porzucona po przyznaniu się do czynu', () => {
   it('twierdzenia o innych osobach bez potwierdzenia znikają z ustaleń; potwierdzone zostają', () => {
-    const attacker = claim('S1', { subject: 'S2', predicate: 'violence', object: 'S1', quote: 'rzucił się na mnie' }, 1);
+    const attacker = claim('S1', { subject: 'S2', predicate: 'violence', object: 'S1', quote: 'popchnął mnie na ścianę' }, 1);
     const saw = claim('S1', { predicate: 'sighting', object: 'S2', place: 'galeria', quote: 'widziałem go w sali' }, 1);
-    const came = claim('S1', { subject: 'S2', predicate: 'arrival', place: 'galeria', time: at('20:30'), quote: 'przyszedł o wpół do dziewiątej' }, 1);
+    const came = claim('S1', { subject: 'S2', predicate: 'arrival', place: 'galeria', time: at('20:10'), quote: 'przyszedł około dziesięć po ósmej' }, 1);
     const elsewhere = claim('S2', { place: 'kawiarnia', time: between('21:00', '23:00') }, 2);
-    const confess = claim('S1', { predicate: 'violence', object: 'victim', crimeLink: 'act', quote: 'to ja go zabiłem' }, 5, 'a5');
-    const f = run([attacker, saw, came, elsewhere, confess], [evid('ev-wejscie', { subject: 'S2', predicate: 'arrival', place: 'galeria', time: at('20:31') })]);
+    const confess = claim('S1', { predicate: 'violence', object: 'victim', crimeLink: 'act', quote: 'to ja go uderzyłem' }, 5, 'a5');
+    const f = run([attacker, saw, came, elsewhere, confess], [evid('ev-wejscie', { subject: 'S2', predicate: 'arrival', place: 'galeria', time: at('20:12') })]);
     expect(f.withdrawn).toEqual(expect.arrayContaining([attacker.id, saw.id]));
     expect(f.withdrawn).not.toContain(came.id);
     expect(f.crossWitness).toEqual([]);
   });
 
   it('zaprzeczenie w odpowiedzi z przyznaniem odwołuje dawną opowieść, a nie robi z niej zmiany wersji', () => {
-    const drove = claim('S1', { predicate: 'action', actionType: 'use', object: 'other:samochód', quote: 'wsiadłem do samochodu' }, 1);
-    const confess = claim('S1', { predicate: 'violence', object: 'victim', crimeLink: 'act', quote: 'to ja go zabiłem' }, 5, 'a5');
-    const invented = claim('S1', { predicate: 'action', actionType: 'use', object: 'other:samochód', polarity: 'denied', quote: 'jazdę samochodem wymyśliłem' }, 5, 'a5');
-    const f = run([drove, confess, invented]);
+    const rode = claim('S1', { predicate: 'action', actionType: 'use', object: 'other:rower', quote: 'wziąłem rower' }, 1);
+    const confess = claim('S1', { predicate: 'violence', object: 'victim', crimeLink: 'act', quote: 'to ja go uderzyłem' }, 5, 'a5');
+    const invented = claim('S1', { predicate: 'action', actionType: 'use', object: 'other:rower', polarity: 'denied', quote: 'przejażdżkę rowerem zmyśliłem' }, 5, 'a5');
+    const f = run([rode, confess, invented]);
     expect(f.lies).toEqual([]);
-    expect(f.withdrawn).toContain(drove.id);
+    expect(f.withdrawn).toContain(rode.id);
   });
 
   it('najpierw zaprzeczenie, potem przyznanie — to nadal zmiana wersji', () => {
     const denied = claim('S1', { predicate: 'contact', object: 'S2', channel: 'any', polarity: 'denied', quote: 'nie kontaktowałem się z nim' }, 1);
-    const confess = claim('S1', { predicate: 'violence', object: 'victim', crimeLink: 'act', quote: 'to ja go zabiłem' }, 5, 'a5');
-    const wrote = claim('S1', { predicate: 'contact', object: 'S2', channel: 'message', quote: 'napisałem do niego' }, 5, 'a5');
-    expect(run([denied, confess, wrote]).lies.map((l) => l.kind)).toEqual(['internal']);
+    const confess = claim('S1', { predicate: 'violence', object: 'victim', crimeLink: 'act', quote: 'to ja go uderzyłem' }, 5, 'a5');
+    const called = claim('S1', { predicate: 'contact', object: 'S2', channel: 'call', quote: 'zadzwoniłem do niego' }, 5, 'a5');
+    expect(run([denied, confess, called]).lies.map((l) => l.kind)).toEqual(['internal']);
   });
 });
 
 describe('przyznanie: jeden element opisany kilka razy i potwierdzenie dowodami', () => {
-  const confess = (seq: number, m: string) => claim('S1', { predicate: 'violence', object: 'victim', crimeLink: 'act', quote: 'to ja go zabiłem' }, seq, m);
+  const confess = (seq: number, m: string) => claim('S1', { predicate: 'violence', object: 'victim', crimeLink: 'act', quote: 'to ja go uderzyłem' }, seq, m);
 
   it('czynności tego samego rodzaju z jednego zdania i przedmiot nazwany w innym opisie to jeden element', () => {
-    const bag = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:torba', crimeLink: 'element', quote: 'wrzuciłem do rzeki torbę z łomem i rękawiczkami', pos: 40, sentenceAt: 30 }, 5, 'a5');
-    const knife = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:łom', crimeLink: 'element', quote: 'łom wyrzuciłem', pos: 10, sentenceAt: 0 }, 6, 'a6');
-    const alarm = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:alarm', crimeLink: 'element', relativeToAct: 'after', quote: 'wyłączyłem alarm', pos: 100, sentenceAt: 90 }, 6, 'a6');
-    const window = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:okno', crimeLink: 'element', relativeToAct: 'after', quote: 'wybiłem okno', pos: 120, sentenceAt: 90 }, 6, 'a6');
-    const f = run([confess(5, 'a5'), bag, knife, alarm, window]);
+    const bag = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:torba', crimeLink: 'element', quote: 'wrzuciłem do rzeki torbę z łomem i szalikiem', pos: 40, sentenceAt: 30 }, 5, 'a5');
+    const bar = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:łom', crimeLink: 'element', quote: 'łom wyrzuciłem', pos: 10, sentenceAt: 0 }, 6, 'a6');
+    const letters = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:listy', crimeLink: 'element', relativeToAct: 'after', quote: 'schowałem listy', pos: 100, sentenceAt: 90 }, 6, 'a6');
+    const photos = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:zdjęcia', crimeLink: 'element', relativeToAct: 'after', quote: 'spaliłem zdjęcia', pos: 120, sentenceAt: 90 }, 6, 'a6');
+    const f = run([confess(5, 'a5'), bag, bar, letters, photos]);
     const elements = f.admissions.filter((a) => a.scope === 'element');
     expect(elements).toHaveLength(2);
-    expect(elements.map((a) => a.label).sort()).toEqual(['Zacieranie śladów — alarm, okno', 'Zacieranie śladów — torba, łom']);
+    expect(elements.map((a) => a.label).sort()).toEqual(['Zacieranie śladów — listy, zdjęcia', 'Zacieranie śladów — torba, łom']);
   });
 
   it('opis z wersji obronnej i opis z przyznania — cytatem głównym jest przyznanie', () => {
-    const defensive = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:alarm', crimeLink: 'element', relativeToAct: 'after', quote: 'wyłączyłem go, bo piszczał' }, 2, 'a2');
-    const confessed = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:alarm w drzwiach', crimeLink: 'element', relativeToAct: 'after', quote: 'wyłączyłem alarm w drzwiach' }, 5, 'a5');
+    const defensive = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:listy', crimeLink: 'element', relativeToAct: 'after', quote: 'spaliłem je, bo były mokre' }, 2, 'a2');
+    const confessed = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:listy z szuflady', crimeLink: 'element', relativeToAct: 'after', quote: 'spaliłem listy z szuflady' }, 5, 'a5');
     const f = run([defensive, confess(5, 'a5'), confessed]);
-    expect(f.admissions.filter((a) => a.scope === 'element')).toEqual([expect.objectContaining({ quote: 'wyłączyłem alarm w drzwiach', more: ['wyłączyłem go, bo piszczał'] })]);
+    expect(f.admissions.filter((a) => a.scope === 'element')).toEqual([expect.objectContaining({ quote: 'spaliłem listy z szuflady', more: ['spaliłem je, bo były mokre'] })]);
   });
 
   it('kontakt i ślad na przedmiocie z przyznania potwierdzone dowodami', () => {
-    const wrote = claim('S1', { predicate: 'contact', object: 'S3', channel: 'message', time: at('21:46'), quote: 'napisałem do niej o 21:46' }, 5, 'a5');
+    const called = claim('S1', { predicate: 'contact', object: 'S3', channel: 'call', time: at('22:20'), quote: 'zadzwoniłem do niej o 22:20' }, 5, 'a5');
     const bag = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:torba', place: 'restauracja', quote: 'wyrzuciłem torbę' }, 5, 'a5');
     const f = run(
-      [confess(5, 'a5'), wrote, bag],
+      [confess(5, 'a5'), called, bag],
       [
-        evid('ev-sms', { subject: 'S1', predicate: 'contact', object: 'S3', channel: 'message', time: at('21:46') }),
+        evid('ev-billing', { subject: 'S1', predicate: 'contact', object: 'S3', channel: 'call', time: at('22:20') }),
         evid('ev-odcisk', { subject: 'S1', predicate: 'possession', object: 'other:torba' }),
       ]
     );
-    expect((f.corroborations ?? []).map((c) => c.evidenceId).sort()).toEqual(['ev-odcisk', 'ev-sms']);
+    expect((f.corroborations ?? []).map((c) => c.evidenceId).sort()).toEqual(['ev-billing', 'ev-odcisk']);
+  });
+});
+
+describe('potwierdzenia przyznania w raporcie — jedna pozycja na dowód', () => {
+  it('przy kilku faktach jednego dowodu zostaje ten, którego słowa najbardziej pokrywają się z przyznaniem', () => {
+    const called = claim('S1', { predicate: 'contact', object: 'S3', channel: 'message', time: at('22:20'), quote: 'napisałem do niej „Jestem"' }, 5, 'a5');
+    const sent = evid('ev-sms', { subject: 'S1', predicate: 'contact', object: 'S3', channel: 'message', time: at('22:20'), quote: 'o 22:20 napisał do niej „Jestem"' });
+    const reply = evid('ev-sms', { subject: 'S3', predicate: 'contact', object: 'S1', channel: 'message', time: at('22:25'), quote: 'o 22:25 odpisała „Czekam"' });
+    const findings = { ...EMPTY_FINDINGS, corroborations: [
+      { suspectId: 'S1' as const, evidenceId: 'ev-sms', claimId: called.id, evidenceFactId: reply.id },
+      { suspectId: 'S1' as const, evidenceId: 'ev-sms', claimId: called.id, evidenceFactId: sent.id },
+    ] };
+    expect(toCorroborations(findings, [called], [sent, reply])).toEqual([
+      { suspectId: 'S1', evidenceId: 'ev-sms', said: 'napisałem do niej „Jestem"', basis: 'o 22:20 napisał do niej „Jestem"' },
+    ]);
+  });
+});
+
+describe('„nie wyjeżdżałem" bez nazwy miejsca i wyliczona granica pobytu', () => {
+  it('„poszedłem do kawiarni. Po drodze nigdzie nie wstępowałem" nie znaczy „zostałem w kawiarni do końca"', () => {
+    const came = claim('S2', { predicate: 'arrival', place: 'kawiarnia', time: at('21:05'), pos: 0, quote: 'poszedłem do kawiarni' }, 1, 'a1');
+    const noStop = claim('S2', { predicate: 'departure', polarity: 'denied', pos: 30, quote: 'po drodze nigdzie nie wstępowałem' }, 1, 'a1');
+    const left = evid('ev-kasa', { subject: 'S2', predicate: 'departure', place: 'kawiarnia', time: at('22:50') });
+    expect(run([came, noStop], [left]).lies).toEqual([]);
+  });
+
+  it('„wróciłem do mieszkania… do rana nie ruszałem się" nadal jest pobytem bez wyjścia', () => {
+    const came = claim('S2', { predicate: 'arrival', place: 'dom:S2', time: at('21:00'), pos: 0, quote: 'wróciłem do mieszkania o dziewiątej' }, 1, 'a1');
+    const stayed = claim('S2', { predicate: 'departure', polarity: 'denied', pos: 40, quote: 'do rana nie ruszałem się' }, 1, 'a1');
+    const out = evid('ev-kamera', { subject: 'S2', predicate: 'departure', place: 'dom:S2', time: at('22:30') });
+    expect(run([came, stayed], [out]).lies.map((l) => l.claimId)).toEqual([stayed.id]);
+  });
+
+  it('pobyt „reszty nocy" liczony od wyliczonej chwili nie przeczy wyjściu z poprzedniego miejsca tuż po niej', () => {
+    const sat = claim('S2', { place: 'kawiarnia', time: between('21:00', '22:30'), pos: 0, quote: 'siedziałem tam do wpół do jedenastej' }, 1, 'a1');
+    const home = claim('S2', { place: 'dom:S2', time: { to: t('23:59') }, untilEnd: true, pos: 50, quote: 'resztę nocy spędziłem w mieszkaniu' }, 1, 'a1');
+    const left = evid('ev-kasa', { subject: 'S2', predicate: 'departure', place: 'kawiarnia', time: at('22:50') });
+    expect(run([sat, home], [left]).lies).toEqual([]);
+  });
+});
+
+describe('zaprzeczenie kontaktu od końca rozmowy', () => {
+  it('„później już się z nią nie kontaktowałem" obejmuje późniejsze wiadomości', () => {
+    const call = claim('S3', { predicate: 'contact', object: 'S1', channel: 'call', time: between('21:30', '21:45'), quote: 'rozmawialiśmy przez telefon' }, 1, 'a1');
+    const none = claim('S3', { predicate: 'contact', object: 'S1', channel: 'any', polarity: 'denied', time: { from: t('21:45') }, quote: 'później już się z nim nie kontaktowałam' }, 1, 'a1');
+    const sms = evid('ev-sms', { subject: 'S1', predicate: 'contact', object: 'S3', channel: 'message', time: at('22:20') });
+    expect(run([call, none], [sms]).lies.map((l) => l.claimId)).toEqual([none.id]);
+  });
+
+  it('„tamtego dnia się z nim nie spotkałam, rozmawialiśmy przez telefon" nadal dotyczy tylko spotkania', () => {
+    const call = claim('S3', { predicate: 'contact', object: 'S1', channel: 'call', quote: 'rozmawialiśmy przez telefon' }, 1, 'a1');
+    const none = claim('S3', { predicate: 'contact', object: 'S1', channel: 'any', polarity: 'denied', quote: 'tamtego dnia się z nim nie spotkałam' }, 1, 'a1');
+    const sms = evid('ev-sms', { subject: 'S1', predicate: 'contact', object: 'S3', channel: 'message', time: at('22:20') });
+    expect(run([call, none], [sms]).lies).toEqual([]);
+  });
+});
+
+describe('potwierdzenie przyznania wymaga zgodnej godziny przy położeniu', () => {
+  it('pobyt bez godziny nie „potwierdza" zapisu wyjścia z tego miejsca', () => {
+    const confess = claim('S1', { predicate: 'violence', object: 'victim', crimeLink: 'act', quote: 'to ja go uderzyłem' }, 5, 'a5');
+    const alone = claim('S1', { place: 'galeria', quote: 'byłem tam sam' }, 5, 'a5');
+    const left = claim('S1', { predicate: 'departure', place: 'galeria', time: at('22:40'), quote: 'o 22:40 wyszedłem' }, 5, 'a5');
+    const camera = evid('ev-kamera', { subject: 'S1', predicate: 'departure', place: 'galeria', time: at('22:40') });
+    expect((run([confess, alone, left], [camera]).corroborations ?? []).map((c) => c.claimId)).toEqual([left.id]);
   });
 });

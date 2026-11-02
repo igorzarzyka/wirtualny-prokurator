@@ -1,25 +1,19 @@
-/** Cytat sprowadzony do DOSŁOWNEGO brzmienia z protokołu.
- *
- *  Powód istnienia: raport deklaruje przy przyznaniach i kłamstwach, że opiera się na „dosłownym
- *  cytacie sprawdzonym w protokole", więc nie wystarczy, że większość znaczących słów cytatu gdzieś
- *  w wypowiedzi występuje. Cytat przepisany przez model bywa też za każdym razem inaczej
- *  sparafrazowany, a od treści wpisu zależy klasyfikacja wagi.
- *
- *  ZASADA: cytat w raporcie to CIĄGŁY fragment JEDNEJ odpowiedzi — nigdy zlepek kilku fragmentów,
- *  bo żaden dowód nie może odnosić się do takiego zlepka. Gdy cytatu nie da się znaleźć dosłownie,
- *  bierzemy JEDNO prawdziwe zdanie z protokołu. */
+/**
+ * Cytat sprowadzony do dosłownego brzmienia z protokołu: ciągły fragment jednej odpowiedzi. Gdy nie da się go
+ * znaleźć dosłownie, bierzemy najbliższe zdanie protokołu.
+ */
 
 import { sentencesOf } from './sentences';
 import { sharedTokenCount } from './textLabels';
 
 export interface AnchoredQuote {
-  /** Brzmienie z protokołu — zawsze ciągły fragment jednej wypowiedzi. */
+  /** Brzmienie z protokołu. */
   text: string;
-  /** Czy to dosłowny fragment cytowanego tekstu (a nie zdanie dobrane po treści). */
+  /** Czy to dosłowny fragment (a nie zdanie dobrane po treści). */
   exact: boolean;
 }
 
-/** Tekst znormalizowany do porównania razem z mapą pozycji na tekst oryginalny. */
+/** Tekst znormalizowany z mapą pozycji na oryginał. */
 function normalizeWithMap(text: string): { norm: string; map: number[] } {
   let norm = '';
   const map: number[] = [];
@@ -40,7 +34,7 @@ function normalizeWithMap(text: string): { norm: string; map: number[] } {
   return { norm: norm.trim(), map };
 }
 
-/** Koniec cytatu przesunięty tak, żeby nie urywał się w środku nawiasu. */
+/** Koniec cytatu nie urywa się w środku nawiasu. */
 function closeBrackets(source: string, from: number, to: number): number {
   const slice = source.slice(from, to + 1);
   const open = (slice.match(/[([]/g) ?? []).length;
@@ -50,7 +44,7 @@ function closeBrackets(source: string, from: number, to: number): number {
   return next >= 0 && next <= 60 ? to + 1 + next : to;
 }
 
-/** Dosłowny, CIĄGŁY fragment tekstu źródłowego — albo `null`. */
+/** Dosłowny, ciągły fragment tekstu albo `null`. */
 export function anchorQuote(quote: string, sourceText: string): AnchoredQuote | null {
   const q = normalizeWithMap(quote ?? '');
   const src = normalizeWithMap(sourceText ?? '');
@@ -62,7 +56,7 @@ export function anchorQuote(quote: string, sourceText: string): AnchoredQuote | 
   return { text: (sourceText ?? '').slice(from, closeBrackets(sourceText ?? '', from, to) + 1).trim(), exact: true };
 }
 
-/** Zdanie protokołu najbliższe treścią podanemu tekstowi — kotwica dla PARAFRAZY. */
+/** Zdanie protokołu najbliższe treścią (dla parafrazy). */
 export function bestMatchingSentence(text: string, sourceText: string): string | null {
   let best: { sentence: string; score: number } | null = null;
   for (const s of sentencesOf(sourceText ?? '')) {
@@ -72,10 +66,7 @@ export function bestMatchingSentence(text: string, sourceText: string): string |
   return best ? best.sentence : null;
 }
 
-/** Cytat zakotwiczony w POJEDYNCZEJ odpowiedzi — nigdy w kilku naraz.
- *
- *  Każda odpowiedź jest osobną wypowiedzią, na osobne pytanie. Szukanie cytatu w sklejonym
- *  transkrypcie pozwalało zbudować twierdzenie z fragmentów trzech różnych momentów przesłuchania. */
+/** Cytat zakotwiczony w jednej odpowiedzi. */
 export function anchorInAnswers(quote: string, answers: string[]): AnchoredQuote | null {
   for (const answer of answers) {
     const exact = anchorQuote(quote, answer);

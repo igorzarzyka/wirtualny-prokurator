@@ -1,6 +1,7 @@
-/** Długa odpowiedź nie może zniknąć po cichu: gdy model nie zwróci poprawnego JSON-a (urwany przy
- *  limicie, przekroczony czas), Parser ponawia w trybie skróconym, potem czyta odpowiedź częściami,
- *  a gdy i to zawiedzie — oznacza odpowiedź jako „nie wyodrębniono faktów". */
+/**
+ * Długa odpowiedź bez poprawnego JSON-a: tryb skrócony, potem czytanie częściami, a na końcu oznaczenie „nie
+ * wyodrębniono faktów”.
+ */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CaseData } from '../types';
@@ -56,7 +57,7 @@ describe('runParser — odczyt odporny na urwaną odpowiedź modelu', () => {
     const r = await runParser(answer, 'S1', caseData, 'Co się stało?', facts, neverVeto);
     expect(r.admissions?.map((a) => a.scope)).toEqual(['act']);
     expect(r.claims?.some((c) => c.predicate === 'arrival')).toBe(true);
-    // Identyfikatory faktów z różnych części się nie powtarzają.
+    // Id faktów z różnych części się nie powtarzają.
     const ids = (r.claims ?? []).map((c) => c.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(r.factsMissing).toBeUndefined();
@@ -119,5 +120,24 @@ describe('runParser — limit faktów osiągnięty: pominięte zdania czytane je
     }));
     await runParser(answer, 'S1', caseData, 'Co się stało?', facts, neverVeto);
     expect(callLLMJson).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('runParser — pominięte zaprzeczenie mówiącego o sobie jest czytane jeszcze raz', () => {
+  beforeEach(() => callLLMJson.mockReset());
+
+  it('zdanie „nigdzie nie wyjeżdżałem", z którego nie powstał fakt, trafia do ponownego odczytu', async () => {
+    const text = 'Wróciłem do mieszkania o 22:00. Do rana nigdzie nie wyjeżdżałem z mieszkania.';
+    callLLMJson.mockImplementation(async (_sys: string, user: string) => {
+      if (String(user).includes('FAKTY WYPISZ WYŁĄCZNIE Z TEGO FRAGMENTU')) {
+        return {
+          claims: [{ subject: 'self', predicate: 'departure', place: 'dom:self', polarity: 'denied', quote: 'Do rana nigdzie nie wyjeżdżałem z mieszkania' }],
+          answerSpecifics: 'some',
+        };
+      }
+      return { claims: [{ subject: 'self', predicate: 'arrival', place: 'dom:self', at: '22:00', polarity: 'affirmed', quote: 'Wróciłem do mieszkania o 22:00' }], answerSpecifics: 'some' };
+    });
+    const r = await runParser(text, 'S1', caseData, 'Co Pan robił?', facts, neverVeto);
+    expect(r.claims?.some((c) => c.predicate === 'departure' && c.polarity === 'denied')).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-/** Mowa zależna z gramatyki: człon przytaczający kończy się czasownikiem w czasie przeszłym, 3. osobie. */
+/** Mowa zależna: człon przytaczający kończy się czasownikiem w czasie przeszłym, 3. osobie. */
 
 import { describe, expect, it } from 'vitest';
 import { ownWords, reportedSpan, speaksOfSelf } from './reportedSpeech';

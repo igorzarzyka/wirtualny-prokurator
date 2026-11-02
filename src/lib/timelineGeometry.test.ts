@@ -1,6 +1,4 @@
-/** Pionowy układ osi czasu: pasy etykiet i rzędy podpisów przedziałów.
- *  Blokuje regułę ogólną — etykiety nie nachodzą na siebie ani na podpisy przedziałów przy
- *  DOWOLNEJ wysokości panelu i dowolnej liczbie przedziałów, a nie tylko w jednej sprawie. */
+/** Pionowy układ osi: etykiety nie nachodzą na siebie ani na podpisy przedziałów przy dowolnej wysokości panelu. */
 
 import { describe, expect, it } from 'vitest';
 import { assignRangeRows, laneGeometry } from './timelineLanes';
@@ -32,7 +30,7 @@ describe('laneGeometry', () => {
         for (const lane of g.laneOffsets) {
           if (lane > 0) expect(g.laneCenterPx(lane) - LABEL / 2).toBeGreaterThanOrEqual(top - 1e-9);
         }
-        // Pod osią zawsze musi zostać co najmniej jeden pas — inaczej nie byłoby gdzie rysować.
+        // Pod osią zawsze zostaje co najmniej jeden pas.
         expect(g.laneOffsets.some((l) => l < 0)).toBe(true);
       }
     }
@@ -50,7 +48,7 @@ describe('laneGeometry', () => {
   });
 
   it('na bardzo niskim panelu zostaje co najmniej jeden pas — pod osią, nigdy na siłę nad nią', () => {
-    // Pas wymuszony nad osią kładłby na niskim panelu etykiety zdarzeń na podpisach przedziałów u góry.
+    // Na niskim panelu nie ma pasa nad osią.
     for (const h of [0, 40, 80]) {
       const g = laneGeometry({ heightPx: h, topReservedPx: 20 });
       expect(g.laneOffsets.length).toBeGreaterThanOrEqual(1);

@@ -1,15 +1,9 @@
-/** Graf zeznań jako RZUT faktów i ustaleń — tak samo jak oś czasu (`timelineFromFacts`).
- *
- *  Graf jest czystą funkcją faktów i ustaleń silnika, a nie przyrostowym stanem scalanym po
- *  podobieństwie etykiet — dzięki temu liczba sprzeczności w nagłówku zgadza się z czerwonymi
- *  węzłami, a węzeł alibi nie powstaje z samego słowa w odpowiedzi:
- *  - węzeł faktu = fakty z zeznań o tym samym podmiocie, predykacie, polaryzacji i tym samym
- *    miejscu/obiekcie (pola zamknięte, nie słowa etykiety);
- *  - kolor = ustalenie silnika dla tych faktów (kłamstwo → czerwony, potwierdzenie → zielony,
- *    przyznanie → gwiazda), krawędzie = relacje z ustaleń;
- *  - dowód z akt pojawia się, gdy prokurator go okazał albo gdy ustalenie się na nim opiera.
- *  Ten sam materiał daje ten sam graf w każdym przebiegu, a graf, karta osoby i raport czytają
- *  z tej samej listy ustaleń. */
+/**
+ * Graf zeznań budowany z faktów i ustaleń silnika, tak jak oś czasu. Węzeł faktu łączy fakty o tym samym
+ * podmiocie, predykacie, polaryzacji i miejscu albo obiekcie. Kolor wynika z ustalenia (kłamstwo — czerwony,
+ * potwierdzenie — zielony, przyznanie — gwiazda). Dowód z akt pojawia się po okazaniu albo gdy opiera się na
+ * nim ustalenie.
+ */
 
 import type { CaseData, Message, SuspectId, TestimonyLink, TestimonyNode } from '../types';
 import { ANYONE, LOCATION_PREDICATES, placeRelation, sameFreeName, sameStayOtherName, spanOf, stayHostIndex, timeAxis, type CaseRegistry, type Fact } from './facts';
@@ -32,17 +26,16 @@ export interface FactGraph {
   links: TestimonyLink[];
 }
 
-/** Znacznik zaprzeczenia w podpisie węzła — format, nie słowo: przeczenie niesie pole faktu. */
+/** Znacznik zaprzeczenia w podpisie węzła. */
 export const DENIED_MARK = '✗ ';
 
 const unique = <T,>(items: T[]) => Array.from(new Set(items));
 
-/** Klucz węzła faktu: to samo twierdzenie tej samej treści (bez czasu — godziny różnią wersje,
- *  a nie fakty; różne godziny tego samego wejścia to materiał sprzeczności, nie dwa węzły).
- *  Położenie (przyjście, pobyt, wyjście) jednej osoby w JEDNYM miejscu to jeden węzeł — „przyjście do hali",
- *  „pobyt na basenie" i „wyjście z obiektu" mówią o tym samym pobycie; miejsce jest sprowadzone do grupy miejsc
- *  tej samej relacji (pomieszczenie w budynku, ten sam adres). Czynności jednego rodzaju na rzeczach związanych
- *  z czynem („ukrycie biżuterii", „ukrycie rękawiczek") to jeden węzeł. */
+/**
+ * Klucz węzła faktu (bez czasu — różne godziny to wersje, a nie osobne fakty). Położenie jednej osoby w jednym
+ * miejscu to jeden węzeł; miejsce sprowadzamy do grupy (pomieszczenie w budynku, ten sam adres). Czynności
+ * jednego rodzaju na rzeczach związanych z czynem też tworzą jeden węzeł.
+ */
 function nodeKey(f: Fact, place: (key: string | undefined) => string): string {
   if (LOCATION_PREDICATES.has(f.predicate)) return [f.subject, 'location', f.polarity, place(f.place)].join('|');
   if (f.predicate === 'action' && (f.crimeLink ?? 'none') !== 'none' && f.actionType && f.actionType !== 'other') {
@@ -51,8 +44,10 @@ function nodeKey(f: Fact, place: (key: string | undefined) => string): string {
   return [f.subject, f.predicate, f.polarity, place(f.place), f.object ?? '', f.actionType ?? '', f.relationKind ?? '', f.channel ?? ''].join('|');
 }
 
-/** Grupa miejsca: pierwsze miejsce rejestru tej samej relacji (najpierw miejsca nadrzędne), dom osoby sprowadzony
- *  do domu z rejestru, nazwa swobodna — do pierwszej nazwy tej samej rzeczy. */
+/**
+ * Grupa miejsca: pierwsze miejsce rejestru tej samej relacji, dom osoby jako dom z rejestru, nazwa swobodna —
+ * pierwsza nazwa tej samej rzeczy.
+ */
 function placeGrouping(registry: CaseRegistry): (key: string | undefined) => string {
   const seenFree: string[] = [];
   const top = [...registry.places.filter((p) => !p.within), ...registry.places.filter((p) => !!p.within)];
@@ -68,7 +63,7 @@ function placeGrouping(registry: CaseRegistry): (key: string | undefined) => str
   };
 }
 
-/** Podpis zaprzeczenia „nikogo / z nikim" — zdanie, a nie znacznik ✗ przy „Kontakt — nikt". */
+/** Podpis zaprzeczenia „nikogo / z nikim” jako zdanie. */
 function nobodyLabel(f: Fact, registry: CaseRegistry, caseData: CaseData): string {
   const female = caseData.suspects.find((s) => s.id === f.subject)?.gender === 'F';
   const where = placeName(f.place, registry, caseData);
@@ -91,7 +86,7 @@ export function graphFromFacts(input: FactGraphInput): FactGraph {
   const messages = input.messages ?? [];
   const isSuspect = (id: string): id is SuspectId => caseData.suspects.some((s) => s.id === id);
 
-  // Wersja porzucona po przyznaniu się do czynu (napastnik, którego „widziała", cudzy atak) nie stoi w grafie.
+  // Wersja porzucona po przyznaniu do czynu nie trafia do grafu.
   const withdrawn = new Set(findings.withdrawn ?? []);
   const refuted = new Set<string>([
     ...findings.lies.filter((l) => l.kind === 'evidence').map((l) => l.claimId),
@@ -118,11 +113,11 @@ export function graphFromFacts(input: FactGraphInput): FactGraph {
       links.push({ source, target, type });
       return;
     }
-    // Relacja z ustalenia jest mocniejsza niż samo „dotyczy" — nigdy odwrotnie.
+    // Relacja z ustalenia ma pierwszeństwo przed „dotyczy”.
     if (same.type === 'relates' && type !== 'relates') same.type = type;
   };
 
-  // ── osoby: ofiara i każdy, kto zeznawał albo o kim zeznano ──────────────────
+  // ── Osoby: ofiara i każdy, kto zeznawał albo o kim zeznano ──
   const speakers = unique(messages.filter((m) => m.sender === 'suspect' && isSuspect(m.suspectId)).map((m) => m.suspectId));
   const subjects = testimony.flatMap((f) => [f.subject, f.object ?? '']).filter(isSuspect);
   const people = caseData.suspects.map((s) => s.id).filter((id) => speakers.includes(id) || subjects.includes(id));
@@ -134,12 +129,11 @@ export function graphFromFacts(input: FactGraphInput): FactGraph {
     addLink('victim', id, 'relates');
   }
 
-  // ── fakty z zeznań ───────────────────────────────────────────────────────────
+  // ── Fakty z zeznań ──
   const nodeOfFact = new Map<string, string>();
   const groups = new Map<string, Testimony[]>();
   const axis = timeAxis(caseData);
-  // Pobyt bez miejsca w czasie, który ta sama osoba spędziła w znanym miejscu, to ten sam pobyt — ten
-  // sam węzeł (reguła wspólna z osią czasu: `stayHostIndex`).
+  // Pobyt bez miejsca w czasie pobytu w znanym miejscu to ten sam węzeł (`stayHostIndex`).
   const placedStays = testimony.filter((f) => f.predicate === 'presence' && !!f.place && !!spanOf(f, axis));
   const hostOf = (f: Testimony): Testimony | undefined => {
     if (f.predicate !== 'presence' || f.place) return undefined;
@@ -149,13 +143,12 @@ export function graphFromFacts(input: FactGraphInput): FactGraph {
     const i = stayHostIndex(span, candidates.map((g) => spanOf(g, axis)!));
     return i >= 0 ? candidates[i] : undefined;
   };
-  // Ta sama rzecz podpisana tak samo to jeden węzeł — dwa węzły „Zabranie telefonu" z dwóch opisów tej
-  // samej czynności wyglądałyby jak dwa różne zdarzenia. Różnić może się wyłącznie nazwa przedmiotu
-  // („jego telefon" / „telefon"); osoba, rodzaj, polaryzacja, kanał, relacja i miejsce — muszą być te same.
+  // Ta sama rzecz podpisana tak samo to jeden węzeł. Różnić może się tylko nazwa przedmiotu; reszta pól musi
+  // być ta sama.
   const labelKeys = new Map<string, string>();
   for (const f of testimony) {
     const host = hostOf(f);
-    // Obalony pobyt nie zlewa się z prawdziwym pobytem w tym samym miejscu.
+    // Obalony pobyt nie łączy się z prawdziwym w tym samym miejscu.
     let key = `${host ? nodeKey(host, placeGroup) : nodeKey(f, placeGroup)}${refuted.has(f.id) ? '|obalone' : ''}`;
     if (!LOCATION_PREDICATES.has(f.predicate)) {
       const shown = [f.subject, f.predicate, f.polarity, f.actionType ?? '', f.channel ?? '', f.relationKind ?? '', f.place ?? '', factLabel(f, registry, caseData).toLowerCase()].join('|');
@@ -163,7 +156,7 @@ export function graphFromFacts(input: FactGraphInput): FactGraph {
       if (known) key = known;
       else labelKeys.set(shown, key);
     }
-    // Ten sam pobyt pod inną nazwą miejsca to jeden węzeł — tak samo jak jeden pasek na osi czasu.
+    // Ten sam pobyt pod inną nazwą miejsca to jeden węzeł.
     if (!groups.has(key) && LOCATION_PREDICATES.has(f.predicate)) {
       for (const [k, list] of groups) {
         if (sameStayOtherName(list[0], f, registry, axis)) {
@@ -180,8 +173,7 @@ export function graphFromFacts(input: FactGraphInput): FactGraph {
     const id = `fact:${key}`;
     const saidBy = unique(facts.map((f) => f.origin.speakerId));
     const admission = facts.map((f) => admissionByFact.get(f.id)).find(Boolean);
-    // Zaprzeczenie dostaje podpis z pól faktu: model podpisywał je przeczeniem („Brak wiedzy o…"),
-    // a znacznik ✗ robił z tego podwójne przeczenie. Przeczenie niesie wyłącznie znacznik.
+    // Zaprzeczenie dostaje podpis z pól faktu, a przeczenie niesie tylko znacznik.
     const location = LOCATION_PREDICATES.has(first.predicate);
     const stay = facts.find((f) => f.predicate === 'presence') ?? first;
     const nobody = first.polarity === 'denied' && first.object === ANYONE && (first.predicate === 'sighting' || first.predicate === 'contact');
@@ -215,7 +207,7 @@ export function graphFromFacts(input: FactGraphInput): FactGraph {
     if (first.object && (first.object === 'victim' || isSuspect(first.object))) addLink(id, first.object, 'relates');
   }
 
-  // ── dowody z akt: okazane albo podstawa ustalenia ───────────────────────────
+  // ── Dowody z akt: okazane albo podstawa ustalenia ──
   const presentedTo = new Map<string, string[]>();
   for (const m of messages) {
     if (m.sender !== 'prosecutor' || !m.citedEvidenceId) continue;
@@ -246,7 +238,7 @@ export function graphFromFacts(input: FactGraphInput): FactGraph {
     for (const sid of to) addLink(sid, ev.id, 'relates');
   }
 
-  // ── ustalenia: kolory węzłów faktów i krawędzie relacji ─────────────────────
+  // ── Ustalenia: kolory węzłów i krawędzie ──
   const mark = (factId: string, patch: (n: TestimonyNode) => void) => {
     const nid = nodeOfFact.get(factId);
     const n = nid ? nodeById.get(nid) : undefined;
@@ -294,9 +286,7 @@ export function graphFromFacts(input: FactGraphInput): FactGraph {
     if (a && b) addLink(a, b, 'contradicts');
   }
 
-  // ── waga: co jest istotne dla zarzutu, a co tłem ─────────────────────────────
-  // Moment czynu i dowód obalający alibi nie mogą wyglądać tak samo jak drobny, poboczny fakt — przy
-  // kilkudziesięciu węzłach najważniejsze by zginęły. Waga wynika z ustaleń, nie z etykiet.
+  // ── Waga: co jest istotne dla zarzutu ── Waga wynika z ustaleń, a nie z etykiet.
   const highFacts = new Set<string>([
     ...findings.admissions.map((a) => a.factId),
     ...findings.lies.filter((l) => l.relevance === 'charge').flatMap((l) => [l.claimId, ...(l.factIds ?? [])]),

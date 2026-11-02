@@ -1,44 +1,35 @@
-/** Tożsamość sprawy: stabilny identyfikator wewnętrzny (klucz zapisu, klucz Reacta) oraz
- *  propozycja kodu widocznego dla użytkownika. Rozdział ról: kluczem zapisu jest `newCaseId()`
- *  (niewidoczny, nigdy się nie powtarza), a `caseCode` to tylko etykieta dla prokuratora — gdyby
- *  kod był kluczem w localStorage, dwie sprawy z tym samym kodem nadpisywałyby się po cichu.
- *  Obie funkcje wołamy przy OTWARCIU edytora; w tym module nic nie wykonuje się w czasie importu,
- *  bo wartość wyliczona w zasięgu modułu powstałaby raz na załadowanie strony. */
+/**
+ * Tożsamość sprawy: stałe id (klucz zapisu i Reacta) oraz widoczny kod. Funkcje wołamy przy otwarciu edytora,
+ * nie przy imporcie modułu.
+ */
 
 const CODE_PREFIX = 'WL';
 
-/** Ile razy próbujemy wylosować wolny kod, zanim przejdziemy na sufiks rozróżniający.
- *  Pętla musi być ograniczona: przy dużej liczbie zajętych kodów losowanie potrafi się
- *  zapętlić na długo, a edytor czeka na wynik synchronicznie. */
+/** Ile razy losujemy wolny kod przed dodaniem sufiksu. */
 const MAX_CODE_ATTEMPTS = 50;
 
-/** Licznik awaryjnego generatora id. Dwa wywołania w tej samej milisekundzie mają identyczne
- *  `Date.now()`, więc sam czas nie wystarcza do rozróżnienia — licznik gwarantuje unikalność
- *  w obrębie procesu, a `Math.random()` zmniejsza ryzyko kolizji między kartami przeglądarki. */
+/** Licznik awaryjnego generatora id (dwa wywołania w tej samej milisekundzie). */
 let fallbackCounter = 0;
 
-/** Dostęp do `crypto` przez `unknown`, bo `randomUUID` bywa nieobecne mimo istnienia obiektu:
- *  przeglądarki wystawiają je tylko w bezpiecznym kontekście (https / localhost), więc appka
- *  serwowana po http z adresu w LAN ma `crypto`, ale bez `randomUUID`. */
+/** `randomUUID` jest dostępne tylko w bezpiecznym kontekście (https, localhost). */
 function cryptoRef(): { randomUUID?: () => string } | undefined {
   if (typeof globalThis === 'undefined') return undefined;
   return (globalThis as unknown as { crypto?: { randomUUID?: () => string } }).crypto;
 }
 
-/** Losowe sześć cyfr z wiodącymi zerami — kod ma być stałej szerokości, żeby lista spraw
- *  nie „skakała” wizualnie. */
+/** Sześć cyfr z zerami wiodącymi. */
 function randomSixDigits(): string {
   return String(Math.floor(Math.random() * 1_000_000)).padStart(6, '0');
 }
 
-/** Stabilny, wewnętrzny identyfikator sprawy — klucz zapisu i klucz Reacta. */
+/** Stałe id sprawy — klucz zapisu i Reacta. */
 export function newCaseId(): string {
   const c = cryptoRef();
   if (c && typeof c.randomUUID === 'function') {
     try {
       return c.randomUUID();
     } catch {
-      // Nieudane UUID nie może wywrócić zakładania sprawy — schodzimy niżej, na wariant awaryjny.
+      // Błąd UUID — przechodzimy na wariant awaryjny.
     }
   }
   fallbackCounter += 1;
@@ -46,11 +37,7 @@ export function newCaseId(): string {
   return `case-${Date.now().toString(36)}-${fallbackCounter.toString(36)}-${noise}`;
 }
 
-/** Proponuje NIEUŻYWANY kod widoczny w formacie WL/RRRR/NNNNNN.
- *  Kolizja kodu nie kasuje żadnych danych (od tego jest `newCaseId`), ale dwie sprawy
- *  o tym samym numerze są dla użytkownika nie do rozróżnienia — dlatego funkcja ZAWSZE
- *  zwraca coś unikalnego: po wyczerpaniu losowań dokleja sufiks rozróżniający. Pętla sufiksu
- *  kończy się zawsze, bo `existingCodes` jest skończone, a każdy obrót daje inny łańcuch. */
+/** Proponuje wolny kod WL/RRRR/NNNNNN. Po wyczerpaniu losowań dokleja sufiks, więc wynik jest zawsze unikalny. */
 export function suggestCaseCode(existingCodes: string[]): string {
   const taken = new Set(existingCodes ?? []);
   const year = new Date().getFullYear();

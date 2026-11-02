@@ -1,15 +1,7 @@
-/** Oś czasu jako RZUT faktów — bez wyrażeń regularnych na tekście odpowiedzi i bez scalania po
- *  etykietach.
- *
- *  Oś powstaje z faktów, które mają zamknięte pola: kto (podmiot), gdzie (klucz miejsca z rejestru;
- *  dom każdej osoby to inny klucz), kiedy (przedział na osi sprawy). Scalenie jest decyzją na tych
- *  polach — ta sama osoba, to samo miejsce, nakładający się czas — i nie zależy od tego, jak ktoś
- *  pobyt nazwał. Scalanie po podobieństwie etykiet zlewałoby pobyty „w domu" dwóch osób w jeden
- *  pasek, a pobyt nazwany inaczej rozbijałoby na dwa.
- *
- *  CO trafia na oś, też decydują pola faktu (`onTimeline`): gdzie była i co robiła osoba sprawy
- *  (albo ofiara). Wiedza, posiadanie, relacje i czynności osób trzecich („ochroniarz widział…",
- *  „sąsiadka widziała światło") zaśmiecałyby oś wpisami bez znaczenia dla przebiegu zdarzeń. */
+/**
+ * Oś czasu budowana z faktów. Pobyty scalamy po polach faktu (ta sama osoba, to samo miejsce, nakładający się
+ * czas), a nie po nazwach. Na oś trafia tylko to, gdzie była i co robiła osoba sprawy albo ofiara.
+ */
 
 import type { TimelineEvent } from '../components/timeline/CaseTimeline';
 import { inQuotes } from './quoteParts';
@@ -29,18 +21,22 @@ import {
 } from './facts';
 import { ACTION_NOUN, anchorStays, sameSentence, type Findings } from './findings';
 import { closeOpenStays, crossWitnessFactIds } from './findings';
-import { sameObject, strictlyWithin } from './facts';
+import { isHomePlace, sameObject, strictlyWithin } from './facts';
 import { relationContext } from './factRelations';
-import { factLabel, personName } from './factLabel';
+import { factLabel, personName, spokenObjectName } from './factLabel';
 import { minutesToTime, suspectColor, timeToMinutes, TIME_DISCREPANCY_MIN } from './timelineMerge';
 
-/** Tolerancja chwili: dwie wzmianki w odstępie do pół godziny to ta sama chwila na osi. */
+/** Dwie wzmianki w odstępie do pół godziny to ta sama chwila na osi. */
 const SAME_EVENT_MIN = 30;
-/** Punkt leżący w paśmie tej samej osoby w tym samym miejscu jest już przez pasmo opowiedziany. */
+/** Punkt leżący w paśmie tej samej osoby w tym samym miejscu jest już pokazany przez pasmo. */
 const COVER_TOLERANCE_MIN = 10;
-/** Wejście i wyjście w odstępie do tylu minut uznajemy za „tę samą porę". */
+/** Wejście i wyjście w takim odstępie to ta sama pora. */
 const SAME_MOMENT_TOL = 10;
-/** Chwila z zeznania potwierdzona dowodem z akt o tej samej porze to JEDNA kropka (dowodu). */
+/** Ta sama minuta (z dokładnością do zaokrąglenia w mowie). */
+const SAME_MINUTE = 2;
+/** Najdłuższy pobyt, którego czas może dostać czynność bez godziny w tym miejscu. */
+const SHORT_STAY_MIN = 60;
+/** Chwila z zeznania potwierdzona dowodem o tej samej porze to jedna kropka dowodu. */
 const CONFIRMED_SAME_MOMENT_MIN = 15;
 
 type Testimony = Fact & { origin: Extract<Fact['origin'], { kind: 'testimony' }> };
@@ -58,15 +54,14 @@ function isCasePerson(id: string | undefined, caseData: CaseData): boolean {
   return !!id && (id === 'victim' || isSuspect(id, caseData));
 }
 
-/** Czy fakt należy do przebiegu zdarzeń — decyzja na polach faktu, nie na słowach.
- *  - podmiotem jest osoba sprawy albo ofiara (czynności osób trzecich to materiał, nie przebieg);
- *  - położenie, kontakt i przemoc — zawsze;
- *  - widzenie — tylko osoby sprawy (to umieszcza ją w czasie i miejscu);
- *  - czynność — tylko związana z przestępstwem albo na przedmiocie lub osobie sprawy;
- *  - wiedza, posiadanie i relacja nie są zdarzeniami w czasie. */
+/**
+ * Czy fakt należy do przebiegu zdarzeń: podmiotem jest osoba sprawy albo ofiara; położenie, kontakt i przemoc
+ * zawsze; widzenie — tylko osoby sprawy; czynność — gdy dotyczy czynu albo przedmiotu lub osoby sprawy. Wiedza,
+ * posiadanie i relacja nie są zdarzeniami.
+ */
 export function onTimeline(f: Fact, caseData: CaseData, registry: CaseRegistry): boolean {
   if (!isCasePerson(f.subject, caseData)) return false;
-  // Zwyczaj („zwykle dzwonił wieczorem", „mieszkam sama") nie jest zdarzeniem tego wieczoru.
+  // Zwyczaj nie jest zdarzeniem z badanego czasu.
   if (f.habitual) return false;
   if (LOCATION_PREDICATES.has(f.predicate) || f.predicate === 'contact' || f.predicate === 'violence') return true;
   if (f.predicate === 'sighting') return isCasePerson(f.object, caseData);
@@ -80,13 +75,13 @@ export function onTimeline(f: Fact, caseData: CaseData, registry: CaseRegistry):
   return false;
 }
 
-/** Kierunek ruchu na osi — wejście i wyjście o tej samej godzinie muszą się różnić na pierwszy rzut oka. */
+/** Kierunek ruchu — wejście i wyjście o tej samej godzinie muszą się różnić. */
 const MOVE_MARK: Partial<Record<Fact['predicate'], string>> = { arrival: '→ ', departure: '← ' };
 
-/** Podpis wpisu osi. Położenie zawsze z pól faktu („Przyjście — galeria"): model nazywa to samo
- *  wejście raz „Galeria", raz „Przyjazd do galerii", a oś wyglądałaby na pełną duplikatów. Gdy podmiot
- *  nie jest osobą, która to zeznała („Henryk został sam, żywy"), podpis mówi, o kim jest wpis —
- *  inaczej kolor świadka sugerowałby jego własny pobyt. */
+/**
+ * Podpis wpisu osi. Położenie zawsze z pól faktu („Przyjście — biuro”). Gdy wpis dotyczy kogoś innego niż
+ * świadek, podpis mówi o kim.
+ */
 function entryLabel(f: Fact, speakers: string[], registry: CaseRegistry, caseData: CaseData): string {
   const slots = LOCATION_PREDICATES.has(f.predicate) ? factLabel({ ...f, label: undefined }, registry, caseData) : factLabel(f, registry, caseData);
   const base = `${MOVE_MARK[f.predicate] ?? ''}${slots}`;
@@ -104,15 +99,13 @@ function samePlace(a: Fact, b: Fact, registry: CaseRegistry): boolean {
   return placeRelation(a.place, b.place, registry) === 'same';
 }
 
-/** Dla kropek: brak miejsca po jednej stronie nie rozdziela tej samej chwili („przyjazd do galerii"
- *  i „przyjście" o tej samej godzinie to jedno wejście). Dwa znane, różne miejsca — rozdzielają. */
+/** Dla kropek: brak miejsca po jednej stronie nie rozdziela tej samej chwili, dwa różne znane miejsca — tak. */
 function compatiblePlace(a: Fact, b: Fact, registry: CaseRegistry): boolean {
   if (!a.place || !b.place) return true;
   return placeRelation(a.place, b.place, registry) === 'same';
 }
 
-/** Brak obiektu po jednej stronie nie rozdziela tej samej chwili („rozmowa w galerii" i „rozmowa
- *  z Henrykiem" o tej samej godzinie to jedna rozmowa). Dwa znane, różne obiekty — rozdzielają. */
+/** Brak obiektu po jednej stronie nie rozdziela tej samej chwili, dwa różne znane obiekty — tak. */
 function compatibleObject(a: Fact, b: Fact): boolean {
   if (!a.object || !b.object) return true;
   return a.object === b.object;
@@ -126,9 +119,9 @@ interface Cluster {
 }
 
 export interface TimelineOptions {
-  /** Ustalenia silnika: wersja porzucona po przyznaniu znika z osi, a obalony pobyt nie zlewa się z prawdziwym. */
+  /** Ustalenia silnika: porzucona wersja znika z osi, a obalony pobyt nie łączy się z prawdziwym. */
   findings?: Findings;
-  /** Fakty z akt — czynność bez godziny w miejscu, w którym akta stawiają tę osobę, dostaje czas tego pobytu. */
+  /** Fakty z akt — czynność bez godziny dostaje czas pobytu tej osoby w tym miejscu. */
   evidenceFacts?: Fact[];
 }
 
@@ -137,19 +130,15 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
   const toClock = (m: number) => minutesToTime(axis.start + m);
   const hidden = new Set(options.findings?.withdrawn ?? []);
   const claims = rawClaims.filter((f) => !hidden.has(f.id));
-  // Twierdzenia obalone dowodem albo odwołane — ich pasmo stoi osobno, przekreślone, a nie zlewa się z pobytem,
-  // który naprawdę miał miejsce („cały wieczór w domu" wobec pobytu w domu do wyjazdu o 19:31).
+  // Obalone albo odwołane pobyty stoją osobno, przekreślone.
   const refuted = new Set<string>([
     ...(options.findings?.lies ?? []).filter((l) => l.kind !== 'inconsistency').flatMap((l) => [l.claimId, ...(l.kind === 'evidence' ? l.factIds ?? [] : [])]),
     ...(options.findings?.retracted ?? []),
   ]);
-  // Te same reguły pobytu co w silniku ustaleń: „do rana nie ruszałem się z domu" po godzinie przyjścia
-  // to pobyt od tej godziny — oś i raport nie mogą liczyć tego inaczej.
+  // Te same reguły pobytu co w silniku ustaleń.
   const anchored = anchorStays(claims, relationContext(caseData, registry));
-  // Pobyt podany jednym końcem trwa do najbliższej chwili tej samej osoby w innym miejscu — ta sama
-  // reguła, której używa silnik ustaleń. Bez niej „praca w biurze do 19:30" stałaby jako punkt 19:30.
-  // Granice liczone z PEŁNEJ listy faktów, tak jak w silniku ustaleń: czynność opisana „jak zawsze" nie trafia na
-  // oś, ale wyznacza początek „reszty wieczoru" — oś liczona z samych wpisów osi zaczynałaby ją wcześniej niż raport.
+  // Pobyt podany jednym końcem trwa do najbliższej chwili tej osoby w innym miejscu. Granice liczymy z pełnej
+  // listy faktów, tak jak silnik ustaleń.
   const closed = closeOpenStays(
     anchored.filter((f): f is Testimony => f.origin.kind === 'testimony'),
     relationContext(caseData, registry)
@@ -158,8 +147,7 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
   const facts = placed
     .filter((f) => f.polarity === 'affirmed' && !!spanOf(f, axis) && onTimeline(f, caseData, registry))
     .sort((a, b) => a.origin.seq - b.origin.seq || (a.id < b.id ? -1 : 1));
-  // Wejście i wyjście tej samej osoby z tego samego miejsca, podane przez tego samego świadka,
-  // to przedział pobytu — a nie dwie osobne kropki.
+  // Wejście i wyjście tej samej osoby z tego samego miejsca (od jednego świadka) to przedział pobytu.
   const paired = new Set<string>();
   const visits: Testimony[] = [];
   for (const arr of facts.filter((f) => f.predicate === 'arrival' && f.place)) {
@@ -180,14 +168,12 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
     visits.push({ ...arr, predicate: 'presence', time: { from: arr.time!.from, to: dep.time!.from ?? dep.time!.to } });
   }
 
-  // ── pasma: pobyt trwający w czasie ────────────────────────────────────────
-  // Także pobyt podany jednym końcem („do 22:05 byłem w kawiarni"), którego nie domknęła żadna inna
-  // chwila tej osoby — rysowany jako pasmo z OTWARTYM końcem (`openStart`/`openEnd`), a nie z
-  // początkiem dopisanym z granicy osi, którego nikt nie podał.
+  // ── Pasma: pobyty ── Pobyt podany jednym końcem, którego nic nie domknęło, rysujemy z otwartym końcem
+  // (`openStart`/`openEnd`).
   const stays = [...facts.filter((f) => f.predicate === 'presence' && !isPoint(spanOf(f, axis)!)), ...visits];
   const clusters: Cluster[] = [];
-  // Najpierw pobyty z miejscem, potem pobyty bez miejsca — te dołączają do pobytu tej samej osoby, który
-  // w tym czasie ma miejsce (`stayHostIndex`), zamiast stać obok jako osobny pasek „Pobyt".
+  // Najpierw pobyty z miejscem, potem bez miejsca — te dołączają do pobytu tej osoby w tym czasie
+  // (`stayHostIndex`).
   for (const f of [...stays.filter((x) => !!x.place), ...stays.filter((x) => !x.place)]) {
     const span = spanOf(f, axis)!;
     if (!f.place) {
@@ -218,13 +204,8 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
 
   const given = (list: Testimony[], end: 'from' | 'to') =>
     list.map((f) => f.time?.[end]).filter((m): m is number => m !== undefined).map((m) => onAxis(m, axis));
-  // Godziny PODANE w zeznaniach — bez granic wyliczonych przez silnik. Początek pobytu „do 23:00"
-  // dopisany z wyjazdu o 20:30 nie jest „inną wersją godzin" tego pobytu (fałszywe ⚠). Wersje to
-  // godziny z RÓŻNYCH odpowiedzi — w jednej odpowiedzi „wyjechałem o 20:30 … od 20:50 siedziałem"
-  // to jedna opowieść, nie dwie wersje (ta sama reguła, co autokorekta w silniku ustaleń).
-  // Początek pobytu równy godzinie WYJAZDU tej osoby z innego miejsca („o 20:30 wyjechałem i do 23:00
-  // siedziałem w restauracji") to godzina wyjazdu, nie przyjścia — bez drogi. W KAŻDEJ odpowiedzi tej osoby:
-  // wyjazd podany w innej odpowiedzi też nie jest godziną przyjścia (fałszywe „⚠ różne godziny" restauracji).
+  // Wersje godzin to tylko godziny podane w różnych odpowiedziach. Granice wyliczone przez silnik i godzina
+  // wyjazdu z innego miejsca nie są godziną przyjścia.
   const departureTimeElsewhere = (f: Testimony) =>
     f.time?.from !== undefined &&
     anchored.some(
@@ -241,12 +222,11 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
     );
   const visitIds = new Set(visits.map((v) => v.id));
   const versionsDiffer = (all: Testimony[], end: 'from' | 'to') => {
-    // Wizyta (wejście i wyjście z budynku) i pobyt w jego pomieszczeniu („pływałem do 20:30" w hali, „wyszedłem
-    // 20:41" z obiektu) to dwie różne granice, a nie dwie wersje godzin jednego pobytu.
+    // Wizyta w budynku i pobyt w jego pomieszczeniu to różne granice, a nie dwie wersje godzin.
     const outer = all.filter((f) => !all.some((g) => g !== f && strictlyWithin(f.place, g.place, registry)));
     const list = outer.filter((f) => !visitIds.has(f.id) || outer.every((g) => visitIds.has(g.id)));
     const values = list
-      // Godzina pożyczona z innego zdania (`timeBorrowed`) nie jest podaną wersją godzin tego pobytu.
+      // Godzina pożyczona z innego zdania (`timeBorrowed`) nie jest wersją godzin pobytu.
       .filter((f) => !f.timeBorrowed && !(end === 'from' ? f.derivedFrom || departureTimeElsewhere(f) : f.derivedTo) && f.time?.[end] !== undefined)
       .map((f) => ({ at: onAxis(f.time![end]!, axis), answer: f.origin.messageId }));
     return values.some((a, i) => values.some((b, j) => j > i && a.answer !== b.answer && Math.abs(a.at - b.at) > TIME_DISCREPANCY_MIN));
@@ -259,14 +239,12 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
       const own = c.facts.filter((f) => f.origin.speakerId === sp).map((f) => spanOf(f, axis)!);
       return { suspectId: sp, lo: Math.min(...own.map((s) => s.lo)), hi: Math.max(...own.map((s) => s.hi)) };
     });
-    // Rozbieżność godzin liczymy WYŁĄCZNIE z końców, które ktoś podał. Koniec dopisany z granicy
-    // osi (pobyt „do 22:05") dawał fałszywe „⚠ ta sama osoba podała różne godziny".
+    // Rozbieżność godzin liczymy tylko z końców, które ktoś podał.
     const differ = versionsDiffer(c.facts, 'from') || versionsDiffer(c.facts, 'to');
     const openStart = given(c.facts, 'from').length === 0;
     const openEnd = given(c.facts, 'to').length === 0;
-    // Krawędź pasma z godziny PODANEJ przy pobycie. Granica wyliczona z innej chwili, godzina pożyczona z innego
-    // zdania albo równa wyjazdowi z innego miejsca rysuje pasmo tylko wtedy, gdy podanej brak — pobyt podany
-    // „od 21:00" nie zaczyna się o 20:30 tylko dlatego, że inne zdanie podało godzinę wyjazdu.
+    // Krawędź pasma z godziny podanej przy pobycie; godzina wyliczona albo pożyczona tylko wtedy, gdy podanej
+    // brak.
     const statedFrom = c.facts
       .filter((f) => f.time?.from !== undefined && !f.timeBorrowed && !f.derivedFrom && !departureTimeElsewhere(f))
       .map((f) => spanOf(f, axis)!.lo);
@@ -277,7 +255,7 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
     return {
       id: `fr:${first.id}`,
       startTime: toClock(band.lo),
-      // Pobyt sięgający ostatniej minuty osi kończy się na końcu osi (01:00), a nie minutę wcześniej (00:59).
+      // Pobyt do ostatniej minuty osi kończy się na końcu osi.
       endTime: toClock(band.hi >= axis.length - 1 ? axis.length : band.hi),
       label: entryLabel(first, speakers, registry, caseData),
       color: colorFor(first.subject, speakers, caseData),
@@ -294,7 +272,7 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
     };
   });
 
-  // ── kropki: chwile ────────────────────────────────────────────────────────
+  // ── Kropki: chwile ──
   const moments = facts.filter((f) => !stays.includes(f) && !paired.has(f.id));
   const covered = (f: Testimony, at: number) =>
     LOCATION_PREDICATES.has(f.predicate) &&
@@ -307,19 +285,23 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
         at <= c.span.hi + COVER_TOLERANCE_MIN
     );
   const groups: Array<{ facts: Testimony[]; at: number }> = [];
-  // Czynności tej samej osoby w tej samej chwili — z jednego opowiedzianego zdania albo o tej samej porze — to jeden
-  // wpis osi („ukrycie biżuterii" i „ukrycie rękawiczek" nie stoją osobno). Ta sama czynność (rodzaj i przedmiot)
-  // opowiedziana jeszcze raz w innej odpowiedzi też do niego dołącza; inna czynność z innej wersji — nie.
+  // Czynności tej samej osoby w tej samej chwili (to samo zdanie albo ta sama pora) to jeden wpis osi. Ta sama
+  // czynność opowiedziana w innej odpowiedzi też do niego dołącza.
   const sameActionMoment = (g: { facts: Testimony[]; at: number }, f: Testimony, at: number) =>
     g.facts.every((x) => x.predicate === 'action') &&
     g.facts[0].subject === f.subject &&
-    Math.abs(g.at - at) <= SAME_MOMENT_TOL &&
     g.facts.some(
       (x) =>
-        x.origin.messageId === f.origin.messageId ||
-        sameSentence(x, f) ||
-        // Ten sam rodzaj czynności (ukrycie, zabranie) o tej samej porze — także na innych przedmiotach.
-        (x.actionType === f.actionType && (x.actionType !== 'other' || (x.verb === f.verb && sameObject(x.object, f.object, registry))))
+        // Jedna chwila — to samo zdanie odpowiedzi.
+        (sameSentence(x, f) && Math.abs(g.at - at) <= SAME_MOMENT_TOL) ||
+        // Ten sam rodzaj czynności związanej z czynem w tej samej chwili — także na innych przedmiotach.
+        (x.actionType === f.actionType &&
+          x.actionType !== 'other' &&
+          (x.crimeLink ?? 'none') !== 'none' &&
+          (f.crimeLink ?? 'none') !== 'none' &&
+          Math.abs(g.at - at) <= SAME_MINUTE) ||
+        // Ta sama czynność na tym samym przedmiocie, opowiedziana jeszcze raz.
+        (x.actionType === f.actionType && (x.actionType !== 'other' || x.verb === f.verb) && sameObject(x.object, f.object, registry) && Math.abs(g.at - at) <= SAME_MOMENT_TOL)
     );
   for (const f of moments) {
     const s = spanOf(f, axis)!;
@@ -362,8 +344,7 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
     };
   });
 
-  // Wejście i wyjście tej samej osoby z tego samego miejsca o tej samej porze pochodzą z różnych
-  // wypowiedzi — dymek mówi to wprost, żeby nie wyglądało na błąd danych.
+  // Wejście i wyjście o tej samej porze pochodzą z różnych wypowiedzi — dymek o tym mówi.
   for (const g of groups) {
     const f = g.facts[0];
     if (f.predicate !== 'arrival' && f.predicate !== 'departure') continue;
@@ -387,7 +368,7 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
   return { ranges, events };
 }
 
-/** Odległość dwóch godzin na tarczy zegara w minutach (23:50 i 00:10 dzieli 20 minut). */
+/** Odległość dwóch godzin na tarczy zegara (23:50 i 00:10 dzieli 20 minut). */
 function clockDistance(a: string, b: string): number | null {
   const x = timeToMinutes(a);
   const y = timeToMinutes(b);
@@ -396,8 +377,10 @@ function clockDistance(a: string, b: string): number | null {
   return Math.min(d, 1440 - d);
 }
 
-/** Chwila z zeznania, którą POTWIERDZA dowód z akt o tej samej porze, to jedna kropka — dowodu, z dopisanym
- *  zeznaniem. Potwierdzenie to ustalenie silnika (`findings.confirmations`), nie podobieństwo etykiet. */
+/**
+ * Chwila z zeznania potwierdzona dowodem o tej samej porze to jedna kropka dowodu z dopisanym zeznaniem
+ * (`findings.confirmations`).
+ */
 export function mergeConfirmedMoments(
   factEvents: TimelineEvent[],
   evidenceEvents: TimelineEvent[],
@@ -431,14 +414,11 @@ export interface Refutation {
   reason: string;
 }
 
-/** Status wpisu osi: obalony (któryś z jego faktów jest kłamstwem ustalonym przez silnik), sporny
- *  (któryś jest stroną rozbieżności między świadkami) albo `null`. Po identyfikatorach faktów —
- *  nie po podobieństwie etykiety wpisu do treści kłamstwa. Rozbieżność to „sporne", nie „obalone":
- *  z samego konfliktu dwóch wersji nie wynika, która jest nieprawdziwa. */
+/** Status wpisu osi po id faktów: obalony (kłamstwo), sporny (rozbieżność między świadkami) albo `null`. */
 export function refutationOf(factIds: string[] | undefined, findings: Findings, caseData: CaseData): Refutation | null {
   const ids = new Set(factIds ?? []);
   if (ids.size === 0) return null;
-  // Obalone: twierdzenie, któremu przeczy dowód, albo wersja, którą osoba sama odwołała.
+  // Obalone: twierdzenie, któremu przeczy dowód, albo wersja odwołana.
   const lie = findings.lies.find((l) => l.kind !== 'inconsistency' && ids.has(l.claimId));
   if (!lie && (findings.retracted ?? []).some((id) => ids.has(id))) {
     return { kind: 'refuted', reason: 'z odwołanej albo obalonej wersji tej osoby' };
@@ -447,7 +427,7 @@ export function refutationOf(factIds: string[] | undefined, findings: Findings, 
     const label = caseData.keyEvidence.find((e) => e.id === lie.evidenceId)?.label;
     return { kind: 'refuted', reason: lie.kind === 'evidence' && label ? `obalone: dowód ${inQuotes(label)}` : 'odwołane przez samą osobę' };
   }
-  // Dwie wykluczające się wersje tej samej osoby — sporne (nie wiadomo, która jest nieprawdziwa).
+  // Dwie wykluczające się wersje tej samej osoby — sporne.
   const versions = findings.lies.find(
     (l) => l.kind === 'inconsistency' && [l.claimId, l.basisFactId, ...(l.factIds ?? [])].some((id) => ids.has(id))
   );
@@ -457,8 +437,7 @@ export function refutationOf(factIds: string[] | undefined, findings: Findings, 
   return null;
 }
 
-/** Podpis kilku czynności jednej chwili: rodzaje w kolejności opowieści, przy każdym przedmioty —
- *  „Zacieranie śladów — alarm, okno; zabranie — zegarek". */
+/** Podpis kilku czynności jednej chwili, np. „Zacieranie śladów — listy, zdjęcia; zabranie — teczka”. */
 function actionGroupLabel(facts: Fact[], registry: CaseRegistry, caseData: CaseData): string {
   const order: Array<NonNullable<Fact['actionType']>> = [];
   for (const f of facts) if (f.actionType && !order.includes(f.actionType)) order.push(f.actionType);
@@ -478,27 +457,29 @@ function factObjectName(f: Fact, registry: CaseRegistry, caseData: CaseData): st
   if (!f.object || f.object === '*') return '';
   if (f.object === 'victim') return personName('victim', caseData);
   if (f.object.startsWith('other:')) return f.object.slice(6);
-  return registry.objects.find((o) => o.key === f.object)?.name ?? personName(f.object, caseData);
+  return registry.objects.some((o) => o.key === f.object) ? spokenObjectName(f, registry) : personName(f.object, caseData);
 }
 
-/** Podpis z nazwiskiem osoby, gdy wpis jest o kimś innym niż świadek, który go zeznał. */
+/** Podpis z nazwiskiem, gdy wpis dotyczy kogoś innego niż świadek. */
 function withSubjectName(label: string, f: Fact, speakers: string[], caseData: CaseData): string {
   if (speakers.includes(f.subject)) return label;
   const who = personName(f.subject, caseData);
   return who ? `${who}: ${label.charAt(0).toLowerCase()}${label.slice(1)}` : label;
 }
 
-/** Czynność bez własnej godziny dostaje czas:
- *  - pobytu tej osoby w miejscu czynności — z akt albo z jej zeznań („na parkingu wrzuciłem worek" przy postoju
- *    na tym parkingu 19:44–19:49 z lokalizatora), albo
- *  - chwili podanej w TYM SAMYM zdaniu przy wcześniejszym fakcie („O 19:23 wyłączyłem alarm, wybiłem okno i zabrałem
- *    zegarek" — kolejne czynności tej samej opowiedzianej chwili).
- *  Godzina jest wtedy oznaczona jako pożyczona; poza osią czasu czynność się nie zmienia. */
+/**
+ * Czynność bez godziny dostaje czas pobytu tej osoby w miejscu czynności albo chwilę z tego samego zdania. Taka
+ * godzina jest oznaczona jako pożyczona.
+ */
 function placeUntimedActions<T extends Fact>(claims: T[], evidenceFacts: Fact[], registry: CaseRegistry, axis: ReturnType<typeof timeAxis>): T[] {
-  const located = [...claims, ...evidenceFacts].filter((g) => LOCATION_PREDICATES.has(g.predicate) && g.polarity === 'affirmed' && !g.habitual && !!g.place);
+  const located = [...claims, ...evidenceFacts].filter((g) => {
+    if (g.predicate !== 'presence' || g.polarity !== 'affirmed' || g.habitual || !g.place || isHomePlace(g.place, registry)) return false;
+    const s = spanOf(g, axis);
+    return !!s && s.hi > s.lo && s.hi - s.lo <= SHORT_STAY_MIN;
+  });
   return claims.map((f) => {
     if (f.predicate !== 'action' || f.polarity !== 'affirmed' || f.habitual || spanOf(f, axis)) return f;
-    if (f.place) {
+    if (f.place && !isHomePlace(f.place, registry)) {
       const stay = located
         .filter((g) => g.subject === f.subject && placeRelation(g.place, f.place, registry) === 'same')
         .map((g) => ({ g, s: spanOf(g, axis) }))

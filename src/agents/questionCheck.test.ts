@@ -1,5 +1,4 @@
-/** Drugie spojrzenie na pytanie: forma na „ty" i to samo pytanie innymi słowami. Kod wskazuje kandydatów,
- *  rozstrzyga odczyt modelu (tu podstawiony) — a bez kandydata modelu się nie pyta. */
+/** Drugie sprawdzenie pytania: forma na „ty” i powtórzone pytanie. Bez kandydata model nie jest pytany. */
 
 import { describe, expect, it } from 'vitest';
 import type { Message } from '../types';
@@ -97,4 +96,3 @@ describe('rozkaźnik pewny — bez drugiego odczytania', () => {
     expect(certainImperatives('Panie Kowalski, dowód wskazuje, że klucz się znalazł w Pana biurze — jak to wyjaśnić?')).toEqual([]);
   });
 });
-

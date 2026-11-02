@@ -1,21 +1,7 @@
-/** Naprawa POJEDYNCZEGO zapisu sprawy wczytanego z pamięci przeglądarki. Biblioteka
- *  użytkownika zawiera rekordy z różnych wersji aplikacji: sprzed rozdzielenia `id`
- *  od `caseCode`, sprzed pola `kind`, sprzed przemianowania pól scenariusza i z czasów,
- *  gdy edytor sam dosypywał współrzędne do każdego wpisanego adresu. Ten moduł doprowadza
- *  taki rekord do kształtu, jakiego oczekuje dzisiejszy silnik — albo uczciwie go odrzuca.
- *
- *  Moduł jest CZYSTY (bez Reacta, bez localStorage) i IDEMPOTENTNY: przepuszczenie już
- *  zmigrowanej sprawy nie zmienia żadnego pola. Idempotencja nie jest kosmetyką — migracja
- *  biegnie przy KAŻDYM odczycie biblioteki, więc krok, który przy drugim przebiegu nadałby
- *  nowe `id`, przenosiłby klucz zapisu sprawy w kółko i rozmnażał ją w bibliotece.
- *
- *  Zasada nadrzędna: nic nie jest zgadywane z tekstu autora — ani z etykiety dowodu, ani
- *  z adresu, ani z tytułu. Sprawy są dowolne, pisane po polsku przez użytkownika, i migracja
- *  ma działać tak samo dla sprawy o czterech podejrzanych, jak dla sprawy o jednym.
- *  Jedyny wyjątek to płeć sprzeczna z GRAMATYCZNĄ formą imienia lub nazwiska (krok 6): tam
- *  forma przesądza („Nowicka" jest kobietą), a zapisana wartość pochodzi z cichej wartości
- *  domyślnej dawnego formularza. Płci potwierdzonej przez autora migracja nie rusza nigdy,
- *  a każdą poprawkę zgłasza w notatce.
+/**
+ * Migracja zapisanej sprawy do aktualnego formatu (id oddzielone od caseCode, pole `kind`, nowe nazwy pól
+ * scenariusza, współrzędne). Migracja jest idempotentna, bo biegnie przy każdym odczycie. Nie zgadujemy niczego
+ * z tekstu autora — poza płcią sprzeczną z formą imienia i nazwiska (krok 6), której autor nie potwierdził.
  */
 
 import type { CaseData } from '../types';
@@ -25,26 +11,19 @@ import { genderSignal } from './polishNames';
 
 type Evidence = CaseData['keyEvidence'][number];
 
-/** Wynik migracji. `notes` opisuje wyłącznie WIDOCZNE dla użytkownika skutki naprawy
- *  (np. zniknięcie pinezki z mapy) — cicha zmiana nazwy pola nie jest informacją dla nikogo. */
+/** Wynik migracji. `notes` opisuje tylko zmiany widoczne dla użytkownika. */
 export interface CaseMigrationResult {
   case: CaseData;
   notes: string[];
 }
 
-/** Identyfikator dowodu opisującego miejsce znalezienia ciała w dwóch sprawach wbudowanych.
- *
- *  JEDYNE miejsce w całym projekcie, w którym wolno spojrzeć na id dowodu — i tylko dlatego,
- *  że to jednorazowa naprawa REKORDÓW zapisanych, zanim istniało pole `kind` (sprawy wbudowane
- *  oraz ich kopie zrobione w edytorze). To nie jest zachowanie czasu działania: po migracji
- *  rolę dowodu niesie wyłącznie zadeklarowane `kind`, a `crimeSceneEvidence` nadal patrzy
- *  tylko na nie. Tej reguły NIGDY nie wolno rozszerzyć na `label` — „Telefon ofiary" czy
- *  „Rana ofiary" to zwykłe dowody do konfrontacji i tak muszą zostać. */
+/**
+ * Id dowodu z miejscem znalezienia ciała w dwóch sprawach wbudowanych — tylko do jednorazowej naprawy zapisów
+ * sprzed pola `kind`.
+ */
 const LEGACY_SCENE_EVIDENCE_ID = 'ev-ofiara';
 
-/** Tolerancja porównania współrzędnych ze środkiem mapy. Współrzędne przechodzą przez JSON
- *  i `parseFloat`, więc równość bit w bit jest zbyt mocnym wymaganiem; 1e-6 stopnia to ~10 cm,
- *  czyli mniej niż jakakolwiek realna różnica między dwoma osobno wskazanymi miejscami. */
+/** Tolerancja porównania ze środkiem mapy (1e-6 stopnia ≈ 10 cm). */
 const CENTRE_EPSILON = 1e-6;
 
 function isPlainRecord(v: unknown): v is Record<string, unknown> {
@@ -55,9 +34,7 @@ function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.trim() !== '';
 }
 
-/** Liczba z pola, które przeszło przez JSON — akceptuje też zapis tekstowy ("52.23"),
- *  bo starsze zapisy i ręczne edycje pliku potrafią oddać współrzędną jako string.
- *  NaN/Infinity są odrzucane: taka „lokalizacja" nie postawi się na mapie. */
+/** Liczba z pola JSON (także zapisana jako tekst). NaN i Infinity odpadają. */
 function toFiniteNumber(v: unknown): number | null {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
   if (typeof v === 'string' && v.trim() !== '') {
@@ -75,10 +52,10 @@ function readPoint(v: unknown): { lat: number; lng: number } | null {
   return { lat, lng };
 }
 
-/** Minimalny test kształtu. Ma odrzucić śmieci (null, liczbę, tablicę, obcy JSON), a NIE
- *  dziurawą sprawę — brakujące tablice migracja uzupełni. Rekord musi dać się użytkownikowi
- *  pokazać na liście spraw, więc wymagamy tytułu ALBO sygnatury; jeśli `suspects`/`keyEvidence`
- *  istnieją, ale nie są tablicami, rekord jest niespójny i nie da się go bezpiecznie naprawić. */
+/**
+ * Minimalne sprawdzenie kształtu: odrzuca śmieci, a braki zostawia migracji. Wymagany tytuł albo sygnatura;
+ * `suspects` i `keyEvidence`, jeśli są, muszą być tablicami.
+ */
 function isCaseShaped(raw: unknown): raw is Record<string, unknown> {
   if (!isPlainRecord(raw)) return false;
   if (!isNonEmptyString(raw.caseTitle) && !isNonEmptyString(raw.caseCode)) return false;
@@ -87,10 +64,7 @@ function isCaseShaped(raw: unknown): raw is Record<string, unknown> {
   return true;
 }
 
-/** Krok 1 — zapisy sprzed przemianowania pól CharacterBrief: truthful/privateNotes →
- *  scenarioTruthful/scenarioNotes. Bez tego sprawy zapisane przed tą zmianą tracą scenariusz
- *  testowy i tryb Auto się blokuje, mimo że dane realnie tam są — tylko pod starą nazwą.
- *  Wpis, który nie jest obiektem, jest pomijany, zamiast zabierać ze sobą CAŁĄ sprawę. */
+/** Krok 1 — truthful/privateNotes → scenarioTruthful/scenarioNotes. Wpis, który nie jest obiektem, jest pomijany. */
 function migrateLegacySuspectFields(c: CaseData): CaseData {
   const suspects = (c.suspects ?? []).map((s: any) => {
     if (!s || typeof s !== 'object') return s;
@@ -102,7 +76,7 @@ function migrateLegacySuspectFields(c: CaseData): CaseData {
   return { ...c, suspects };
 }
 
-/** Kroki 3–5 dla jednego dowodu. Zwraca dowód i informację, czy odebrano mu współrzędne. */
+/** Kroki 3–5 dla jednego dowodu. Zwraca dowód i informację, czy usunięto współrzędne. */
 function migrateEvidence(raw: any, centre: { lat: number; lng: number } | null): { evidence: Evidence; coordsStripped: boolean } {
   const kind: Evidence['kind'] =
     raw.kind === 'scene' || raw.kind === 'exhibit'
@@ -115,16 +89,12 @@ function migrateEvidence(raw: any, centre: { lat: number; lng: number } | null):
   const point = readPoint(raw.location);
   const locationAddress = isPlainRecord(raw.location) && isNonEmptyString(raw.location.address) ? raw.location.address.trim() : null;
 
-  // Współrzędne są zmyślone, gdy siedzą dokładnie w środku mapy: edytor podstawiał centrum
-  // w chwili wpisania PIERWSZEGO znaku adresu, więc taki punkt nie mówi nic o miejscu dowodu —
-  // to zapis samego faktu „autor coś tu wpisywał". Lokalizację, której w ogóle nie da się
-  // odczytać, traktujemy identycznie: na mapie i tak nie stanie, a udaje potwierdzony fakt.
+  // Współrzędne dokładnie w środku mapy wstawiał dawny edytor — usuwamy je, tak samo jak nieczytelne.
   const fabricated = hasLocation && (point === null || (centre !== null && Math.abs(point.lat - centre.lat) <= CENTRE_EPSILON && Math.abs(point.lng - centre.lng) <= CENTRE_EPSILON));
 
   const { location, ...rest } = raw;
   const out: any = { ...rest, kind };
-  // Krok 4/5 — adres przeżywa niezależnie od losu współrzędnych: wpisany wprost przez autora
-  // ma pierwszeństwo, w drugiej kolejności bierzemy ten schowany w lokalizacji.
+  // Krok 4/5 — adres zostaje: najpierw wpisany przez autora, potem ten z lokalizacji.
   const address = isNonEmptyString(raw.address) ? raw.address : locationAddress;
   if (address !== null) out.address = address;
   else delete out.address;
@@ -133,16 +103,14 @@ function migrateEvidence(raw: any, centre: { lat: number; lng: number } | null):
   return { evidence: out as Evidence, coordsStripped: fabricated };
 }
 
-/** Doprowadza zapis sprawy do bieżącego kształtu. Zwraca `null`, gdy rekord nie jest sprawą —
- *  wtedy warstwa zapisu odrzuca TEN JEDEN wpis, nigdy całą bibliotekę. */
+/** Doprowadza zapis sprawy do aktualnego formatu. `null`, gdy rekord nie jest sprawą. */
 export function migrateCase(raw: unknown): CaseMigrationResult | null {
   if (!isCaseShaped(raw)) return null;
 
   const notes: string[] = [];
   const base = migrateLegacySuspectFields(raw as unknown as CaseData);
 
-  // Krok 2 — brak stabilnego id znaczy „zapis sprzed rozdzielenia id od caseCode".
-  // Warunek patrzy tylko na brak, więc drugi przebieg migracji zostawia id nietknięte.
+  // Krok 2 — brak id: zapis sprzed oddzielenia id od caseCode.
   const id = isNonEmptyString((base as any).id) ? (base as any).id : newCaseId();
 
   const centre = readPoint((base.mapConfig as any)?.center);
@@ -170,11 +138,10 @@ export function migrateCase(raw: unknown): CaseMigrationResult | null {
   return { case: { ...base, id, keyEvidence, suspects }, notes };
 }
 
-/** Krok 6 — płeć sprzeczna z polską formą imienia lub nazwiska. Dawny formularz po cichu
- *  wstawiał „mężczyzna" każdej nowej osobie, więc zapisy mają „Ewę Nowicką" jako mężczyznę:
- *  raport pisał „Wobec Ewy Nowicki", prokurator mówił „Panie Nowicka", a symulacja odpowiadała
- *  w rodzaju męskim. Poprawiamy wyłącznie płeć, której autor nie potwierdził świadomie w edytorze,
- *  i zawsze zostawiamy notatkę. */
+/**
+ * Krok 6 — płeć sprzeczna z formą imienia lub nazwiska (dawny formularz wstawiał domyślnie „mężczyzna”).
+ * Poprawiamy tylko płeć niepotwierdzoną przez autora i zostawiamy notatkę.
+ */
 function migrateGender(s: CaseData['suspects'][number], notes: string[]): CaseData['suspects'][number] {
   if (!isPlainRecord(s) || s.genderConfirmed === true || typeof s.fullName !== 'string') return s;
   const signal = genderSignal(s.fullName);

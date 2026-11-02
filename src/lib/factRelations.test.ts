@@ -1,5 +1,4 @@
-/** Relacja faktów — scenariusze zapisane jako fakty, bez modelu.
- *  Reguły nie znają żadnej sprawy; nazwy miejsc i osób są tu wyłącznie kluczami. */
+/** Relacje faktów na scenariuszach zapisanych jako fakty. Nazwy miejsc i osób to tylko klucze. */
 
 import { describe, expect, it } from 'vitest';
 import { REGISTRY, at, between, claim, evid, testCase } from './factFixtures';
@@ -16,8 +15,7 @@ describe('relate — dowód, który BUDUJE wersję, nie może jej obalać', () =
   });
 
   it('„nie oddaliłem się do 22:05" wobec „zamykanie lokalu do 22:05, bez oddalania się" → potwierdza', () => {
-    // Dwa zaprzeczenia mówiące to samo („nie oddalił się") to nie sprzeczność — dowód, który
-    // wersję buduje, nie może obalać alibi. Fakty mają tę samą polaryzację.
+    // Dwa takie same zaprzeczenia to nie sprzeczność.
     const c = claim('S2', { place: 'kawiarnia', time: between(undefined, '22:05') });
     const e = evid('ev-pracownica', { subject: 'S2', place: 'kawiarnia', time: between('21:00', '22:05') });
     expect(relate(c, e, ctx)).toBe('supports');
@@ -147,7 +145,7 @@ describe('relate — stany: kontakt, widzenie, posiadanie', () => {
     const nobody = claim('S4', { predicate: 'sighting', object: '*', polarity: 'denied', place: 'sala', time: between('21:00', '21:30') });
     const recorded = evid('ev-k', { subject: 'S4', predicate: 'sighting', object: 'victim', place: 'sala', time: at('21:15') });
     expect(relate(nobody, recorded, ctx)).toBe('contradicts');
-    // Własne „nikogo" ma domyślne zastrzeżenie („nikogo obcego") wobec osób, które ta sama osoba wymienia.
+    // Własne „nikogo” to „nikogo obcego” wobec osób, które ta osoba wymienia.
     const saw = claim('S4', { predicate: 'sighting', object: 'victim', place: 'sala', time: at('21:15') }, 2);
     expect(relate(nobody, saw, ctx)).toBe('unrelated');
   });
@@ -216,9 +214,7 @@ describe('chargeRelevance — istotność ze slotów', () => {
 });
 
 describe('relate — teren z akt: części jednego budynku to jedno miejsce', () => {
-  // Model rzadko oznacza zawieranie („zaplecze" w „galerii"). Gdyby dwa różne klucze były zawsze rozłączne,
-  // „byłem tam o 21:35" i nagranie z wejścia o 21:35 wyszłyby jako „dwa miejsca naraz", a trzy parafrazy tej
-  // samej godziny wyjścia — jako wykluczające się wersje.
+  // Dwa różne klucze miejsc bez zawierania nie są automatycznie rozłączne.
   const reg = {
     places: [
       { key: 'galeria', name: 'galeria', site: 'kazimierza wielkiego 44' },
@@ -241,7 +237,7 @@ describe('relate — teren z akt: części jednego budynku to jedno miejsce', ()
     const cafe = claim('S3', { subject: 'S3', place: 'kawiarnia', time: at('21:35') });
     const gallery = evid('ev-kamera', { subject: 'S3', predicate: 'arrival', place: 'galeria', time: at('21:35') });
     expect(relate(cafe, gallery, c2)).toBe('contradicts');
-    // „Zaplecze" bez adresu wobec galerii z adresem: nie wiadomo — a więc NIE „dwa miejsca naraz".
+    // Miejsce bez adresu wobec miejsca z adresem — nie wiadomo.
     const back = claim('S2', { subject: 'S2', predicate: 'departure', place: 'zaplecze', time: at('20:10') }, 1);
     const out = claim('S2', { subject: 'S2', predicate: 'departure', place: 'galeria', time: at('20:10') }, 2);
     expect(relate(back, out, c2)).toBe('unrelated');
@@ -309,7 +305,7 @@ describe('teren miejsc — adresy wymienione wprost i dom osoby', () => {
       objects: [],
       scenePlaces: [],
     };
-    // Ulice przymiotnikowe w opisie stoją w innym przypadku niż w adresie („ul. Lipowa 8" → „przy ul. Lipowej 8").
+    // Ulica w opisie w innym przypadku niż w adresie.
     const facts = [
       evid('ev-taxi', { subject: 'S2', predicate: 'departure', place: 'mieszkanie', time: at('21:10'), quote: 'start o 21:10 przy ul. Lipowej 8' }),
       evid('ev-taxi', { subject: 'S2', predicate: 'arrival', place: 'polna3', time: at('21:25'), quote: 'koniec o 21:25 przy ul. Polnej 3' }),
@@ -371,35 +367,35 @@ describe('relate — godzina z innego zdania odpowiedzi nie tworzy sprzeczności
   const ctx = relationContext(testCase(), REGISTRY);
 
   it('chwila z pożyczoną godziną liczy się jak chwila bez godziny', () => {
-    const fled = claim('S1', { subject: 'S2', predicate: 'departure', place: 'galeria', time: at('21:55'), timeBorrowed: true });
+    const ran = claim('S1', { subject: 'S2', predicate: 'departure', place: 'galeria', time: at('22:30'), timeBorrowed: true });
     const stay = claim('S2', { predicate: 'presence', place: 'kawiarnia', time: between('21:00', '23:00') }, 2);
-    expect(relate(fled, stay, ctx)).toBe('unrelated');
+    expect(relate(ran, stay, ctx)).toBe('unrelated');
   });
 
   it('godzina z pytania („wtedy") należy do faktu', () => {
-    const denied = claim('S2', { predicate: 'arrival', place: 'galeria', time: at('21:55'), timeBorrowed: true, timeFromQuestion: true });
+    const came = claim('S2', { predicate: 'arrival', place: 'galeria', time: at('22:30'), timeBorrowed: true, timeFromQuestion: true });
     const camera = evid('ev-kamera', { subject: 'S2', predicate: 'presence', place: 'kawiarnia', time: between('21:00', '23:00') });
-    expect(relate(denied, camera, ctx)).toBe('contradicts');
+    expect(relate(came, camera, ctx)).toBe('contradicts');
   });
 });
 
 describe('nazwy swobodne tej samej rzeczy', () => {
   it('ten sam przedmiot w innej odmianie i z dodatkowym określeniem', () => {
-    expect(sameFreeName('other:czujnik drzwi', 'other:czujnik otwarcia drzwi')).toBe(true);
-    expect(sameFreeName('other:czujnik drzwi', 'other:drzwi tarasowe')).toBe(false);
+    expect(sameFreeName('other:klucz do piwnicy', 'other:zapasowy klucz do piwnicy')).toBe(true);
+    expect(sameFreeName('other:klucz do piwnicy', 'other:drzwi piwnicy')).toBe(false);
     expect(sameObject('other:statuetką', 'statuetka', REGISTRY)).toBe(true);
     expect(sameObject('other:statuetka z brązu', 'statuetka', REGISTRY)).toBe(false);
   });
 
   it('miejsce spoza rejestru w innej odmianie to to samo miejsce', () => {
-    expect(placeRelation('other:gabinet', 'other:gabinecie', REGISTRY)).toBe('same');
-    expect(placeRelation('other:gabinet', 'other:piwnica', REGISTRY)).toBe('unknown');
+    expect(placeRelation('other:pracownia', 'other:pracowni', REGISTRY)).toBe('same');
+    expect(placeRelation('other:pracownia', 'other:piwnica', REGISTRY)).toBe('unknown');
   });
 
   it('ta sama czynność opisana dwiema nazwami przedmiotu', () => {
     const ctx = relationContext(testCase(), REGISTRY);
-    const said = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:czujnik drzwi', time: at('21:23') });
-    const log = evid('ev-log', { predicate: 'action', actionType: 'conceal', object: 'other:czujnik otwarcia drzwi', time: at('21:23') });
+    const said = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:klucz do piwnicy', time: at('22:05') });
+    const log = evid('ev-rejestr', { predicate: 'action', actionType: 'conceal', object: 'other:zapasowy klucz do piwnicy', time: at('22:05') });
     expect(relate(said, log, ctx)).toBe('supports');
   });
 });

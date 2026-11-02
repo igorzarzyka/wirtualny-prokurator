@@ -1,11 +1,6 @@
-/** Test przelotu danych przez `runInterrogationPipeline`.
- *
- *  Wynik Parsera trafia do odpowiedzi pipeline'u, a pole przepisywane POLE PO POLU łatwo pominąć —
- *  ginęłoby wtedy po cichu w KAŻDEJ sprawie i przy KAŻDEJ odpowiedzi świadka (przedziały czasowe nie
- *  trafiłyby na oś czasu, nazwy miejsc — do geokodowania). Ten test pilnuje, żeby dane Parsera nie
- *  ginęły po drodze.
- *
- *  Wszystkie wywołania modeli są zamockowane — test jest czysty i nie kosztuje ani grosza.
+/**
+ * Dane Parsera muszą dotrzeć do odpowiedzi `runInterrogationPipeline` (przedziały na oś, miejsca do
+ * geokodowania). Modele są zamockowane.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,7 +20,7 @@ vi.mock('./Parser', () => ({ runParser: vi.fn(async () => parseResult) }));
 vi.mock('./InsultCheck', () => ({
   checkAnswerRelevance: vi.fn(async () => ({ category: 'serious', reason: '' })),
 }));
-// Fakty z akt: jedno nagranie — S1 wchodzi do galerii o 21:35.
+// Fakty z akt: S1 wchodzi do galerii o 21:35.
 const kameraFacts = {
   status: 'ok' as const,
   registry: { places: [{ key: 'galeria', name: 'galeria' }], objects: [], scenePlaces: [] },
@@ -42,7 +37,7 @@ const kameraFacts = {
     },
   ],
 };
-// Fakty z akt: domyślnie gotowe (jedno nagranie — S1 wchodzi do galerii o 21:35).
+// Domyślne fakty z akt: S1 wchodzi do galerii o 21:35.
 const evidenceFactsNow = vi.fn(() => kameraFacts as any);
 vi.mock('./EvidenceFacts', () => ({ evidenceFactsNow: (...args: unknown[]) => evidenceFactsNow(...(args as [])) }));
 vi.mock('./Prosecutor', () => ({
@@ -90,8 +85,7 @@ describe('runInterrogationPipeline — przelot wyniku Parsera', () => {
   });
 
   it('tura NIE czeka na ekstrakcję faktów z akt — gdy ich jeszcze nie ma, pytanie pada bez nich', async () => {
-    // Fakty dowodów nie mogą blokować pierwszej odpowiedzi: jedno duże wywołanie (cały katalog
-    // dowodów) przed Parserem zatrzymałoby przesłuchanie na minuty.
+    // Odczyt akt nie blokuje pierwszej odpowiedzi.
     evidenceFactsNow.mockReturnValueOnce({ registry: { places: [], objects: [], scenePlaces: [] }, facts: [], status: 'unavailable' });
     const res = await runInterrogationPipeline([prosecutorMsg('S1', 1)], { suspectId: 'S1', text: 'Rozumiem.' }, caseData());
     expect(res.nextQuestion.length).toBeGreaterThan(0);

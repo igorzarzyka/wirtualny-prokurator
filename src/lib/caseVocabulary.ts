@@ -1,28 +1,19 @@
-/** Słownik sprawy — wszystkie słowa, które NAPRAWDĘ padły: w aktach i w protokole.
- *
- *  Powód istnienia: warstwa opisowa (proza werdyktu, etykiety węzłów) potrafi dopowiedzieć
- *  szczegół, którego nikt nie wprowadził — nieistniejący dowód z godziną, atrybut osoby, której
- *  świadek nigdy nie opisał. Sprawdzenie samych nazwisk tego nie łapie, bo model buduje zdanie
- *  z prawdziwych nazwisk i wymyślonej reszty. Zdanie zbudowane ze słów spoza tego zbioru jest
- *  wymyślone — i to jest reguła, nie ocena.
- *
- *  Mieszka w `lib`, bo korzysta z niej i warstwa werdyktu, i warstwa grafu. */
+/**
+ * Słownik sprawy — słowa, które padły w aktach i w protokole. Zdanie zbudowane ze słów spoza tego zbioru
+ * uznajemy za wymyślone. Używany przez werdykt i graf.
+ */
 
 import type { CaseData, Message } from '../types';
 import { contentTokens } from './textLabels';
 import { mentionedClockMinutes, spelledClockTimes } from './polishClock';
 
-/** Ile obcych słów wystarczy, żeby uznać zdanie za wymyślone. Jedno bywa parafrazą; dwa to już
- *  nowa treść — „odcisk palca" i „karta" w sprawie, która żadnego z nich nie zna. */
+/** Ile obcych słów wystarczy, żeby uznać zdanie za wymyślone (jedno bywa parafrazą). */
 export const FOREIGN_WORD_LIMIT = 2;
 
-/** Próg dla swobodnej PROZY (uzasadnienie, łańcuch, podsumowania osób). Wyższy niż dla
-  * krótkiego faktu, bo zdanie prozą niesie więcej języka oceny niż treści sprawy — dwa
-  * generyczne czasowniki to jeszcze język, trzy nowe słowa to już nowa treść. Wymyślony
-  * artefakt („rejestr logowań pokazuje otwarcie drzwi") przekracza ten próg z zapasem. */
+/** Próg dla prozy (uzasadnienie, łańcuch, opisy osób) — wyższy, bo proza zawiera więcej języka oceny. */
 export const PROSE_FOREIGN_LIMIT = 3;
 
-/** Rdzenie (4 litery) wszystkich słów z akt i z protokołu. */
+/** Rdzenie (4 litery) słów z akt i protokołu. */
 export function caseVocabulary(caseData: CaseData, messages: Message[]): Set<string> {
   const parts = [
     caseData?.synopsis,
@@ -36,20 +27,17 @@ export function caseVocabulary(caseData: CaseData, messages: Message[]): Set<str
   return contentTokens(parts.filter(Boolean).join('\n'), 4);
 }
 
-/** Rdzenie polskich słów funkcyjnych i „urzędowych", które nie niosą treści sprawy: zaimki,
- *  spójniki i czasowniki, którymi pisze się każdy raport. Ich brak w aktach nic nie znaczy —
- *  „należy" i „niego" nie są wymysłem, tylko językiem. Celowo pomijamy rdzenie dwuznaczne
- *  („prze" — przeczy i przez, „spra" — sprawie i sprawca, „świa" — świadczy i świadek,
- *  „dowo" — dowodzi i dowód). */
+/**
+ * Rdzenie słów funkcyjnych i urzędowych, które nie niosą treści sprawy. Pomijamy rdzenie dwuznaczne („prze”,
+ * „spra”, „świa”, „dowo”).
+ */
 const REPORT_WORDS = new Set([
   'nale', 'nieg', 'niej', 'nich', 'nimi', 'jemu', 'temu', 'tych', 'tymi', 'któr', 'ktor', 'taki', 'taka',
   'sieb', 'możn', 'mozn', 'powi', 'musi', 'będz', 'bedz', 'zost', 'miał', 'mial', 'wyni', 'wska', 'potw',
   'stwi', 'usta', 'doty', 'opie', 'poni', 'dlat', 'jedn', 'nato', 'równ', 'rown', 'takż', 'takz', 'zate',
   'wobe', 'mimo', 'pomi', 'międ', 'mied', 'późn', 'pozn', 'nast', 'tera', 'mate', 'okol', 'pods', 'kwes',
   'spos', 'osob', 'wers', 'twie', 'zezn', 'godz', 'mome', 'czas', 'miej', 'wsze', 'wcho', 'wysz',
-  // Język prawa karnego i protokołu: te słowa opisują OCENĘ, nie fakt ze sprawy. Ich brak
-  // w aktach jest normą — żaden autor nie wpisuje do opisu sprawy słowa „kwalifikacja".
-  // Reguła ma łapać wymyślone PRZEDMIOTY i zdarzenia („rejestr", „log", „odcisk"), nie prozę.
+  // Język prawa karnego i protokołu — opisuje ocenę, a nie fakty sprawy.
   'spra', 'zami', 'wzbu', 'afek', 'prem', 'kwal', 'wina', 'winy', 'umyś', 'umys', 'nieu', 'oska',
   'zarz', 'prok', 'prot', 'wyja', 'wiar', 'posz', 'anal', 'ocen', 'stan', 'utra', 'nagł', 'nagl',
   'opis', 'przy', 'prze', 'dowo', 'świa', 'swia', 'inny', 'inne', 'obec', 'zbro', 'ofia', 'czyn',
@@ -57,9 +45,10 @@ const REPORT_WORDS = new Set([
   'wyma', 'rozw', 'poka', 'wyjś', 'wyjs', 'wejś', 'wejs', 'zach', 'wzgl', 'doty', 'brak', 'całe',
 ]);
 
-/** Słowa tekstu, których w sprawie nie ma. Rdzeń 4-literowy, bo o obcości nie może decydować
- *  odmiana; słowa krótsze niż 5 liter i słowa funkcyjne pomijamy — o treści decydują dłuższe
- *  rzeczowniki. */
+/**
+ * Słowa tekstu, których w sprawie nie ma. Porównujemy rdzenie (4 litery); słowa krótsze niż 5 liter i funkcyjne
+ * pomijamy.
+ */
 export function foreignWords(text: string, vocabulary: Set<string>): string[] {
   const out: string[] = [];
   for (const word of (text ?? '').toLowerCase().split(/[^a-ząćęłńóśźż]+/)) {
@@ -73,7 +62,7 @@ export function foreignWords(text: string, vocabulary: Set<string>): string[] {
 
 const CLOCK = /(?<![\d:])(?:[01]?\d|2[0-3]):[0-5]\d(?![\d:])/g;
 
-/** Godziny, które w sprawie padły — w aktach albo w protokole, w postaci „HH:MM". */
+/** Godziny, które padły w aktach albo w protokole („HH:MM”). */
 export function caseClockTimes(caseData: CaseData, messages: Message[]): Set<string> {
   const parts = [
     caseData?.victim?.deathTime ?? '',
@@ -86,8 +75,7 @@ export function caseClockTimes(caseData: CaseData, messages: Message[]): Set<str
   return out;
 }
 
-/** Godziny tekstu, których w materiale sprawy nie ma. Werdykt wolno oprzeć wyłącznie na godzinach,
- *  które ktoś podał — godzina „dopowiedziana" do nieistniejącego dowodu jest wymysłem. */
+/** Godziny tekstu, których nie ma w materiale sprawy. */
 export function foreignClockTimes(text: string, known: Set<string>): string[] {
   const out: string[] = [];
   for (const t of (text ?? '').match(CLOCK) ?? []) {
@@ -98,10 +86,7 @@ export function foreignClockTimes(text: string, known: Set<string>): string[] {
   return out;
 }
 
-/** Godziny podane w tekście SŁOWAMI („kwadrans po dziewiątej"), których w materiale sprawy nie ma —
- *  ani cyframi, ani słowami (porównanie co do pory doby: „dziewiąta" to 9:00 albo 21:00). Bez tego
- *  pytanie, które przekręca „za dziesięć ósma" na „dziesięć po ósmej", przeszłoby kontrolę samych
- *  godzin zapisanych cyframi. */
+/** Godziny podane słowami, których nie ma w materiale (porównanie z dokładnością do pory doby). */
 export function foreignSpelledTimes(text: string, caseData: CaseData, messages: Message[]): string[] {
   const spelled = spelledClockTimes(text);
   if (spelled.length === 0) return [];
@@ -118,14 +103,10 @@ export function foreignSpelledTimes(text: string, caseData: CaseData, messages: 
   });
 }
 
-/** Rodzaje materiału dowodowego, którymi operuje śledztwo.
- *
- *  Warstwa redagująca uzasadnienie potrafi powołać się na rodzaj poszlaki, którego w aktach nie ma.
- *  Ogólna reguła obcych słów tego nie łapie:
- *  pomija wyrazy krótsze niż pięć liter („krew", „ślad", „DNA"), a całe zdanie potrafi być poza tym
- *  zbudowane ze słów sprawy. Tu sprawdzamy wprost: skoro werdykt powołuje się na rodzaj dowodu,
- *  to ten rodzaj musi występować w aktach albo w protokole. Lista jest słownikiem kryminalistyki,
- *  nie listą pod konkretną sprawę. */
+/**
+ * Rodzaje materiału dowodowego (słownik kryminalistyki). Rodzaj dowodu wymieniony w werdykcie musi występować w
+ * aktach albo w protokole.
+ */
 const EVIDENCE_KINDS: Array<{ re: RegExp; stems: string[]; name: string }> = [
   { re: /(?<![a-ząćęłńóśźż])odcisk[a-ząćęłńóśźż]*(?![a-ząćęłńóśźż])/i, stems: ['odci'], name: 'odcisk' },
   { re: /(?<![a-ząćęłńóśźż])ślad(?:y|ów|ami|em|u)?(?![a-ząćęłńóśźż])/i, stems: ['ślad'], name: 'ślad' },
@@ -146,7 +127,7 @@ const EVIDENCE_KINDS: Array<{ re: RegExp; stems: string[]; name: string }> = [
   { re: /(?<![a-ząćęłńóśźż])toksykolog[a-ząćęłńóśźż]*(?![a-ząćęłńóśźż])/i, stems: ['toks'], name: 'badanie toksykologiczne' },
 ];
 
-/** Rodzaje dowodów wymienione w tekście, których w materiale sprawy nie ma. */
+/** Rodzaje dowodów z tekstu, których nie ma w materiale sprawy. */
 export function inventedEvidenceKinds(text: string, vocabulary: Set<string>): string[] {
   const out: string[] = [];
   for (const kind of EVIDENCE_KINDS) {

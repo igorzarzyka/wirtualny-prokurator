@@ -1,7 +1,7 @@
-"""Backend Flask — jedyne miejsce, gdzie żyje klucz API do OpenRouter/Groq.
+"""Backend Flask: proxy do OpenRouter/Groq z kluczem API po stronie serwera.
 
-Udostępnia /api/llm (kontrakt żądania, odpowiedzi i błędów, z którego korzysta
-src/agents/llmClient.ts), a w trybie produkcyjnym serwuje też zbudowany frontend.
+Udostępnia /api/llm (używane przez src/agents/llmClient.ts), a w trybie
+produkcyjnym serwuje też zbudowany frontend.
 """
 
 import os
@@ -35,8 +35,7 @@ MODELS = {
     },
 }
 
-# Gdy model 70B jest niedostępny (400/404), schodzimy na starsze/mniejsze
-# warianty Llamy.
+# Gdy model jest niedostępny (400/404), próbujemy kolejnych wariantów Llamy.
 MODEL_FALLBACKS = {
     "meta-llama/llama-3.3-70b-instruct": [
         "meta-llama/llama-3.1-70b-instruct",
@@ -45,17 +44,14 @@ MODEL_FALLBACKS = {
     "llama-3.3-70b-versatile": ["llama-3.1-8b-instant"],
 }
 
-# Zbudowany frontend (po `npm run build`) — Flask serwuje go w trybie
-# produkcyjnym, jeden proces obsługuje wtedy statyczne pliki i API na tym
-# samym porcie.
+# Zbudowany frontend (`npm run build`) — w produkcji pliki i API na jednym porcie.
 DIST_DIR = Path(__file__).resolve().parent.parent / "dist"
 
 app = Flask(__name__, static_folder=str(DIST_DIR), static_url_path="")
 
 
-# Czas oczekiwania na dostawcę. Klient deklaruje go per wywołanie (werdykt
-# potrzebuje dłużej niż zwykłe pytanie), serwer przycina do bezpiecznego
-# zakresu — wartość spoza niego albo nie-liczba daje domyślne 60 s.
+# Czas oczekiwania na dostawcę. Klient podaje go przy każdym wywołaniu,
+# a serwer ogranicza do zakresu; niepoprawna wartość daje domyślne 60 s.
 DEFAULT_TIMEOUT_SEC = 60
 MIN_TIMEOUT_SEC = 10
 MAX_TIMEOUT_SEC = 150
@@ -77,8 +73,7 @@ def call_upstream(
     max_tokens: int,
     timeout_sec: float = DEFAULT_TIMEOUT_SEC,
 ):
-    """Woła prawdziwy endpoint dostawcy z kluczem po stronie serwera, z
-    fallbackiem modeli na 400/404."""
+    """Wywołuje API dostawcy; przy 400/404 próbuje kolejnego modelu."""
     model = MODELS[PROVIDER][tier]
     fallback_chain = MODEL_FALLBACKS.get(model, [])
     fallback_idx = -1
@@ -181,13 +176,9 @@ def llm_proxy():
 
 @app.route("/")
 def serve_index():
-    """Serwuje zbudowany frontend (dist/index.html) — tylko sensowne po
-    `npm run build`; w trybie dev frontend serwuje Vite, a to Vite
-    przekazuje /api/* tutaj (patrz vite.config.ts). Pliki statyczne
-    (dist/assets/...) obsługuje wbudowany routing Flaska (static_folder
-    powyżej) — appka nie ma routingu po stronie klienta (brak
-    react-router), więc nie potrzeba tu fallbacku "nieznana ścieżka →
-    index.html", jak w typowym SPA z własnym routerem."""
+    """Serwuje dist/index.html po `npm run build`. W trybie dev frontend
+    serwuje Vite i przekazuje /api/* tutaj. Aplikacja nie ma routingu po
+    stronie klienta, więc wystarcza sam index.html."""
     return send_from_directory(str(DIST_DIR), "index.html")
 
 

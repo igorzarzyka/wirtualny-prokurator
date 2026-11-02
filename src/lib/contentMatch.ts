@@ -1,24 +1,21 @@
-/** Sceneria sprawy — słowa, które opisują TŁO wypowiedzi (miejsca, osoby, adresy, tytuł sprawy).
- *
- *  Moduł NIE decyduje, czy dowód „obala" twierdzenie ani czy dwie wypowiedzi dotyczą tego samego
- *  faktu — porównanie słów rozpoznaje wspólny temat, a nie sprzeczność. Relacje liczy silnik faktów
- *  (`factRelations.ts`). Tu jest wyłącznie słownik scenerii, którego potrzebują etykiety
- *  rozbieżności: czy podpis wiersza to sama nazwa osoby. */
+/**
+ * Słowa tła sprawy (miejsca, osoby, adresy, tytuł) — do etykiet rozbieżności. Relacje między faktami liczy
+ * `factRelations.ts`.
+ */
 
 import type { CaseData } from '../types';
 
-/** Sceneria sprawy: słowa, które opisują TŁO wypowiedzi, a nie jej treść. */
+/** Słowa opisujące tło wypowiedzi. */
 export interface CaseSetting {
   /** Nazwy miejsc, adresy, tytuł sprawy. */
   places: Set<string>;
-  /** Imiona i nazwiska osób sprawy — ofiary i przesłuchiwanych. */
+  /** Imiona i nazwiska ofiary i przesłuchiwanych. */
   people: Set<string>;
-  /** Suma obu zbiorów — do szybkiego sprawdzenia „czy to tylko tło". */
+  /** Suma obu zbiorów. */
   all: Set<string>;
 }
 
-/** Rdzenie 4- i 5-literowe tego samego słowa. Porównania w silniku używają obu długości,
- *  więc zbiór scenerii musi rozpoznawać jedną i drugą. */
+/** Rdzenie 4- i 5-literowe tego samego słowa. */
 function stemsOf(text: string): string[] {
   const out: string[] = [];
   for (const word of (text ?? '').toLowerCase().split(/[^a-ząćęłńóśźż]+/)) {
@@ -47,8 +44,7 @@ export function caseSetting(caseData: CaseData): CaseSetting {
   for (const e of caseData?.keyEvidence ?? []) {
     addPlace(e.address);
     addPlace(e.location?.address);
-    // Miejsce ujawnienia zwłok jest tłem każdej wypowiedzi w sprawie — sama jego nazwa nie
-    // czyni dwóch zdań zdaniami o tym samym fakcie.
+    // Miejsce ujawnienia zwłok jest tłem każdej wypowiedzi.
     if (e.kind === 'scene') addPlace(e.label);
   }
   addPerson(caseData?.victim?.fullName);
