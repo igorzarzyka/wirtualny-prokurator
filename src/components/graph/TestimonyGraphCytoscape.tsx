@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import cytoscape from 'cytoscape';
-import fcose from 'cytoscape-fcose';
 import CytoscapeComponent from 'react-cytoscapejs';
-import { Core, ElementDefinition, StylesheetJson } from 'cytoscape';
+import { Core, ElementDefinition, NodeSingular } from 'cytoscape';
 import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { TestimonyNode, TestimonyLink, CaseData } from '../../types';
 import { countLabel } from '../../lib/plural';
@@ -10,19 +8,18 @@ import { nodeRole, type NodeRole } from '../../lib/nodeRole';
 import { EmptyStateOverlay } from '../common/EmptyStateOverlay';
 import { useLegendOpen } from '../../lib/legendState';
 import { cn } from '../../lib/cn';
-
-// Układ fcose dla trybu „Wszyscy” — ręczne pozycje zakładają jedną osobę w centrum. Rejestracja raz na moduł.
-let fcoseRegistered = false;
-function ensureFcose() {
-  if (fcoseRegistered) return;
-  try {
-    cytoscape.use(fcose as any);
-    fcoseRegistered = true;
-  } catch {
-    // Ponowna rejestracja rzuca wyjątek — układ już działa.
-    fcoseRegistered = true;
-  }
-}
+import { linkEndId } from '../../lib/graphLinks';
+import { NEUTRAL_HEX, SUSPECT_HEX } from '../../lib/palette';
+import {
+  DENSE_CARD_NODES,
+  FcoseLayoutOptions,
+  computeGridPositions,
+  computePresetPositions,
+  ensureFcose,
+  groupOf,
+  presetLayout,
+} from './graphLayout';
+import { MAX_FIT_ZOOM, allScopeStylesheet, colorFor, edgeColor, keepLabelsReadable, stylesheet } from './graphStyles';
 
 interface Props {
   nodes: TestimonyNode[];
@@ -36,491 +33,6 @@ interface Props {
   activeSuspectName?: string;
   /** Najechanie na węzeł — App podświetla powiązane elementy osi czasu. */
   onNodeHover?: (nodeId: string | null) => void;
-}
-
-const SUSPECT_HEX: Record<string, string> = {
-  amber: '#f59e0b',
-  cyan: '#06b6d4',
-  rose: '#f43f5e',
-  violet: '#8b5cf6',
-  emerald: '#10b981',
-};
-
-function colorFor(node: TestimonyNode, caseData: CaseData, role: NodeRole): string {
-  if (role === 'victim') return '#dc2626';
-  if (role === 'admission') return node.admissionScope === 'element' ? '#b45309' : '#b91c1c';
-  if (role === 'contradiction') return '#ef4444';
-  if (role === 'supporting') return '#22c55e';
-  if (role === 'evidence') return '#475569';
-  if (role === 'suspect') {
-    const s = caseData.suspects.find((sus) => sus.id === node.id);
-    return s ? SUSPECT_HEX[s.color] ?? '#94a3b8' : '#94a3b8';
-  }
-  // Kolor podmiotu, przygaszony względem węzła osoby.
-  const subj = node.suspects[0];
-  const subjSuspect = caseData.suspects.find((sus) => sus.id === subj);
-  const hex = subjSuspect ? SUSPECT_HEX[subjSuspect.color] : undefined;
-  return hex ? mixHex(hex, GRAPH_BACKGROUND_HEX, 0.8) : '#64748b';
-}
-
-/** Tło grafu — do przygaszania kolorów bez kanału alfa. */
-const GRAPH_BACKGROUND_HEX = '#020617';
-
-/** Kolor `hex` z kryciem `alpha` na tle `bg`, jako 7-znakowy kod. */
-function mixHex(hex: string, bg: string, alpha: number): string {
-  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-  const [a, b] = [rgb(hex), rgb(bg)];
-  return `#${a
-    .map((v, i) => Math.round(v * alpha + b[i] * (1 - alpha)).toString(16).padStart(2, '0'))
-    .join('')}`;
-}
-
-/** Od tylu węzłów karta osoby używa siatki zamiast łuku. */
-const DENSE_CARD_NODES = 14;
-
-/**
- * Ramka osoby w widoku całej sprawy: sama osoba albo węzeł dotyczący tylko jej. Ofiara i wspólne dowody stoją
- * poza ramkami.
- */
-function groupOf(node: TestimonyNode, caseData: CaseData): string | null {
-  if (node.id === 'victim') return null;
-  if (caseData.suspects.some((s) => s.id === node.id)) return `group:${node.id}`;
-  const own = (node.suspects ?? []).filter((id) => caseData.suspects.some((s) => s.id === id));
-  return own.length === 1 ? `group:${own[0]}` : null;
-}
-
-/**
- * Siatka karty osoby: osoba po lewej (ofiara nad nią), dowody w kolumnie po prawej, fakty w środku w kolejności
- * czasowej. Ważne dla zarzutu przed resztą w tej samej chwili.
- */
-function computeGridPositions(
-  nodes: TestimonyNode[],
-  caseData: CaseData,
-  width: number,
-  height: number
-): Record<string, { x: number; y: number }> {
-  const positions: Record<string, { x: number; y: number }> = {};
-  const isSuspect = (id: string) => caseData.suspects.some((s) => s.id === id);
-  const person = nodes.find((n) => isSuspect(n.id));
-  const victim = nodes.find((n) => n.id === 'victim');
-  const evidence = nodes.filter((n) => n.type === 'evidence');
-  const facts = nodes.filter((n) => n !== person && n !== victim && n.type !== 'evidence' && !isSuspect(n.id));
-  const startMin = (caseData.timelineConfig?.startHour ?? 0) * 60;
-  const minutes = (t?: string) => {
-    const m = /^(\d{1,2}):(\d{2})$/.exec(t ?? '');
-    return m ? (Number(m[1]) * 60 + Number(m[2]) - startMin + 1440) % 1440 : 99999;
-  };
-  const rank = (n: TestimonyNode) => (n.weight === 'high' || n.admission ? 0 : n.weight === 'low' ? 2 : 1);
-  facts.sort((a, b) => minutes(a.time) - minutes(b.time) || rank(a) - rank(b) || a.label.localeCompare(b.label));
-
-  const CELL_W = 150;
-  const CELL_H = 64;
-  const left = width * 0.17;
-  const right = width * (evidence.length > 0 ? 0.83 : 0.97);
-  const cols = Math.max(2, Math.floor((right - left) / CELL_W));
-  const rows = Math.max(1, Math.ceil(facts.length / cols));
-  const cellW = (right - left) / cols;
-  const cellH = Math.max(CELL_H, (height * 0.86) / rows);
-  const top = height * 0.07;
-  facts.forEach((n, i) => {
-    const r = Math.floor(i / cols);
-    const c = i % cols;
-    positions[n.id] = { x: left + (c + 0.5) * cellW, y: top + (r + 0.5) * cellH };
-  });
-  const gridBottom = top + rows * cellH;
-  if (person) positions[person.id] = { x: width * 0.07, y: (top + gridBottom) / 2 };
-  if (victim) positions[victim.id] = { x: width * 0.07, y: top + cellH * 0.5 };
-  evidence.forEach((n, i) => {
-    const step = (gridBottom - top) / Math.max(1, evidence.length);
-    positions[n.id] = { x: width * 0.92, y: top + (i + 0.5) * step };
-  });
-  return positions;
-}
-
-/** Układ preset — pozycje z `computePresetPositions`. */
-const presetLayout: any = { name: 'preset', fit: true, padding: 40, animate: false };
-
-/** Pozycje węzłów według roli: ofiara u góry, podejrzany w centrum, sprzeczności z boku, encje wokół podejrzanego. */
-function computePresetPositions(
-  nodes: TestimonyNode[],
-  caseData: CaseData,
-  width: number,
-  height: number
-): Record<string, { x: number; y: number }> {
-  const cx = width / 2;
-  const cy = height / 2;
-  // Elipsa z osobnymi promieniami, żeby graf zajął cały panel.
-  const Rx = width * 0.4;
-  const Ry = height * 0.4;
-
-  const positions: Record<string, { x: number; y: number }> = {};
-  const isSuspect = (id: string) => caseData.suspects.some((s) => s.id === id);
-
-  const victim = nodes.find((n) => n.id === 'victim');
-  const suspect = nodes.find((n) => isSuspect(n.id));
-  // Pozycja według tej samej roli co kolor.
-  const contradictions = nodes.filter((n) => nodeRole(n, caseData) === 'contradiction');
-  const parsed = nodes.filter((n) => {
-    const role = nodeRole(n, caseData);
-    return role === 'parsed' || role === 'supporting' || role === 'evidence';
-  });
-
-  // Ofiara u góry na środku.
-  if (victim) positions[victim.id] = { x: cx, y: cy - Ry * 0.9 };
-  // Podejrzany w centrum, niżej.
-  if (suspect) positions[suspect.id] = { x: cx, y: cy + Ry * 0.1 };
-
-  // Sprzeczności łukiem po lewej; przy >4 druga warstwa dalej.
-  const cCount = contradictions.length;
-  contradictions.forEach((n, i) => {
-    const layer = Math.floor(i / 4);
-    const idxInLayer = i % 4;
-    const perLayer = Math.min(cCount - layer * 4, 4);
-    const t = perLayer > 1 ? idxInLayer / (perLayer - 1) : 0.5;
-    // Łuk 1.2 rad po lewej.
-    const angle = Math.PI * 0.75 + t * 1.2;
-    const scale = 0.85 + layer * 0.3;
-    positions[n.id] = {
-      x: cx + Math.cos(angle) * Rx * scale,
-      // Mniej spłaszczony klaster, żeby etykiety się nie nakładały.
-      y: cy + Math.sin(angle) * Ry * 0.75 * scale,
-    };
-  });
-
-  // Encje z zeznań wachlarzem wokół podejrzanego.
-  const pCount = parsed.length;
-  parsed.forEach((n, i) => {
-    if (pCount === 1) {
-      // Pojedyncza encja po prawej.
-      positions[n.id] = { x: cx + Rx * 0.9, y: cy + Ry * 0.1 };
-      return;
-    }
-    // Łuk od lewego dołu przez dół do prawego dołu (góra jest dla ofiary).
-    const startAngle = Math.PI * 0.6;  // ~108° (lewy dół)
-    const totalAngle = Math.PI * 1.55;  // ~279°
-    const t = i / (pCount - 1);
-    const angle = startAngle + t * totalAngle;
-    positions[n.id] = {
-      x: cx + Math.cos(angle) * Rx,
-      y: cy + Ry * 0.1 + Math.sin(angle) * Ry * 0.8,
-    };
-  });
-
-  // Reszta — po prawej od ofiary.
-  nodes.forEach((n) => {
-    if (positions[n.id]) return;
-    positions[n.id] = { x: cx + Rx * 0.5, y: cy };
-  });
-
-  resolveCollisions(positions, nodes, caseData);
-  return positions;
-}
-
-/**
- * Rozpychanie kolizji. Elipsa kolizji mieści etykietę (do 170 px szerokości pod węzłem), stąd półosie 150/84
- * px. Ofiara i aktywny podejrzany się nie ruszają.
- */
-function resolveCollisions(
-  positions: Record<string, { x: number; y: number }>,
-  nodes: TestimonyNode[],
-  caseData: CaseData
-) {
-  const RX = 150;
-  const RY = 84;
-  const isAnchor = (id: string) => id === 'victim' || caseData.suspects.some((s) => s.id === id);
-  const ids = nodes.map((n) => n.id).filter((id) => positions[id]);
-
-  for (let iter = 0; iter < 40; iter++) {
-    let moved = false;
-    for (let i = 0; i < ids.length; i++) {
-      for (let j = i + 1; j < ids.length; j++) {
-        const a = positions[ids[i]];
-        const b = positions[ids[j]];
-        let dx = b.x - a.x;
-        let dy = b.y - a.y;
-        // Węzły w tym samym punkcie — małe przesunięcie, żeby dało się je rozepchnąć.
-        if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) {
-          dx = (i % 2 === 0 ? 1 : -1) * 5;
-          dy = (j % 2 === 0 ? 1 : -1) * 5;
-        }
-        const d = Math.sqrt((dx / RX) ** 2 + (dy / RY) ** 2);
-        if (d >= 1) continue;
-        const aFixed = isAnchor(ids[i]);
-        const bFixed = isAnchor(ids[j]);
-        if (aFixed && bFixed) continue;
-        const push = (1 - d) / 2;
-        const px = dx * push;
-        const py = dy * push * 0.9;
-        if (aFixed) {
-          b.x += px * 2;
-          b.y += py * 2;
-        } else if (bFixed) {
-          a.x -= px * 2;
-          a.y -= py * 2;
-        } else {
-          a.x -= px;
-          a.y -= py;
-          b.x += px;
-          b.y += py;
-        }
-        moved = true;
-      }
-    }
-    if (!moved) break;
-  }
-}
-
-/** Widok całej sprawy jest oddalony, więc podpisy są większe i zawsze widoczne. */
-const ALL_SCOPE_STYLE: StylesheetJson = [
-  {
-    selector: 'node[role != "group"]',
-    style: { 'font-size': 20, 'text-max-width': '200px', 'min-zoomed-font-size': 0 } as any,
-  },
-  {
-    selector: 'node[role = "suspect"], node[role = "victim"]',
-    style: { 'font-size': 28, 'font-weight': 800 } as any,
-  },
-  {
-    selector: 'node[role = "group"]',
-    style: { 'font-size': 28 } as any,
-  },
-];
-
-const stylesheet: StylesheetJson = [
-  {
-    selector: 'node',
-    style: {
-      'background-color': 'data(bg)',
-      label: 'data(label)',
-      color: '#f1f5f9',
-      'font-size': 12,
-      'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace',
-      'font-weight': 600,
-      'text-outline-color': '#020617',
-      'text-outline-width': 3,
-      'text-valign': 'bottom',
-      'text-margin-y': 6,
-      'border-width': 2,
-      'border-color': '#020617',
-      'text-wrap': 'wrap',
-      // 150 px = pozioma półoś elipsy kolizji.
-      'text-max-width': '150px',
-      // Przy oddaleniu etykiety znikają i wracają przy przybliżeniu.
-      'min-zoomed-font-size': 8,
-      'transition-property': 'opacity, border-color, border-width',
-      'transition-duration': 200,
-    } as any,
-  },
-  {
-    // Przyznanie — własny kształt i obwódka.
-    selector: 'node[role = "admission"]',
-    style: {
-      width: 46,
-      height: 46,
-      shape: 'star',
-      'border-color': '#fbbf24',
-      'border-width': 3,
-      'font-size': 13,
-      'font-weight': 700,
-      color: '#fde68a',
-      'z-index': 11,
-    } as any,
-  },
-  {
-    // Przyznanie do samego czynu — największy element grafu.
-    selector: 'node[role = "admission"][scope = "act"]',
-    style: { width: 60, height: 60, 'border-width': 4, 'border-color': '#fde047', 'font-size': 14, 'z-index': 12 } as any,
-  },
-  {
-    // Przyznanie do elementu czynu — mniejsza, bursztynowa gwiazda.
-    selector: 'node[role = "admission"][scope = "element"]',
-    style: { width: 36, height: 36, 'border-width': 2, 'border-color': '#f59e0b', 'font-size': 12, color: '#fcd34d' } as any,
-  },
-  {
-    selector: 'node[role = "victim"]',
-    style: {
-      width: 56,
-      height: 56,
-      'border-color': '#fecaca',
-      'border-width': 3,
-      'font-size': 14,
-      'font-weight': 700,
-      'z-index': 10,
-    } as any,
-  },
-  {
-    selector: 'node[role = "suspect"]',
-    style: {
-      width: 48,
-      height: 48,
-      'border-color': '#f8fafc',
-      'font-size': 13,
-      'font-weight': 700,
-      'z-index': 9,
-    } as any,
-  },
-  {
-    selector: 'node[role = "contradiction"]',
-    style: {
-      width: 36,
-      height: 36,
-      shape: 'diamond',
-      'border-color': '#fecaca',
-      'border-style': 'dashed',
-      'border-width': 2,
-      'font-size': 12,
-      'z-index': 8,
-    } as any,
-  },
-  {
-    selector: 'node[role = "supporting"]',
-    style: {
-      width: 36,
-      height: 36,
-      shape: 'diamond',
-      'border-color': '#bbf7d0',
-      'border-style': 'solid',
-      'border-width': 2,
-      'font-size': 12,
-      'z-index': 8,
-    } as any,
-  },
-  {
-    selector: 'node[role = "evidence"]',
-    style: {
-      width: 34,
-      height: 26,
-      shape: 'round-rectangle',
-      'border-color': '#cbd5e1',
-      'border-width': 2,
-      'font-size': 12,
-      'z-index': 7,
-    } as any,
-  },
-  {
-    selector: 'node[role = "parsed"]',
-    style: {
-      width: 30,
-      height: 30,
-      'font-size': 12,
-    } as any,
-  },
-  {
-    // Etykiety osób, ramek i węzłów istotnych zostają widoczne przy oddaleniu.
-    selector:
-      'node[role = "group"], node[role = "suspect"], node[role = "victim"], node[role = "admission"], node[role = "contradiction"], node[role = "supporting"], node[weight = "high"]',
-    style: { 'min-zoomed-font-size': 0 } as any,
-  },
-  {
-    // Fakt bez ustalenia — mniejszy i przygaszony.
-    selector: 'node[weight = "low"]',
-    style: { width: 20, height: 20, 'font-size': 10, opacity: 0.7, 'font-weight': 400 } as any,
-  },
-  {
-    // Istotne dla zarzutu — większe, z grubszą obwódką, na wierzchu.
-    selector: 'node[weight = "high"]',
-    style: { width: 44, height: 44, 'border-width': 4, 'font-size': 13, 'font-weight': 800, 'z-index': 12 } as any,
-  },
-  {
-    // Ramka osoby w widoku całej sprawy.
-    selector: 'node[role = "group"]',
-    style: {
-      shape: 'round-rectangle',
-      'background-color': 'data(bg)',
-      'background-opacity': 0.06,
-      'border-color': 'data(bg)',
-      'border-width': 1.5,
-      'border-style': 'dashed',
-      label: 'data(label)',
-      'text-valign': 'top',
-      'text-halign': 'center',
-      'text-margin-y': -4,
-      'font-size': 18,
-      'font-weight': 800,
-      color: 'data(bg)',
-      'text-outline-width': 4,
-      padding: '18px',
-    } as any,
-  },
-  {
-    selector: 'edge',
-    style: {
-      width: 1.6,
-      'line-color': 'data(color)',
-      'curve-style': 'straight',
-      'target-arrow-color': 'data(color)',
-      opacity: 0.75,
-      'transition-property': 'opacity, width',
-      'transition-duration': 200,
-    } as any,
-  },
-  {
-    selector: 'edge[etype = "contradicts"]',
-    style: {
-      width: 2.6,
-      'line-style': 'dashed',
-      'target-arrow-shape': 'triangle',
-    } as any,
-  },
-  {
-    selector: 'edge[etype = "supports"]',
-    style: {
-      width: 2,
-      'line-style': 'solid',
-    } as any,
-  },
-  {
-    selector: '.faded',
-    style: { opacity: 0.15 } as any,
-  },
-  {
-    selector: 'node.highlighted',
-    style: {
-      'border-color': '#22d3ee',
-      'border-width': 4,
-    } as any,
-  },
-  {
-    selector: 'edge.highlighted',
-    style: {
-      'line-color': '#22d3ee',
-      'target-arrow-color': '#22d3ee',
-      opacity: 1,
-      width: 3,
-    } as any,
-  },
-];
-
-const allScopeStylesheet: StylesheetJson = [...stylesheet, ...ALL_SCOPE_STYLE];
-
-/** Najmniejszy rozmiar podpisu na ekranie w widoku całej sprawy (px): materiał i osoby / ramki. */
-const READABLE_PX = { fact: 12, person: 15 };
-
-/**
- * W widoku całej sprawy podpisy rosną odwrotnie do powiększenia, od rozmiaru bazowego do 3×. Na karcie świadka
- * bez zmian.
- */
-function keepLabelsReadable(cy: Core, allScope: boolean): void {
-  const zoom = Math.max(cy.zoom(), 0.05);
-  cy.batch(() => {
-    cy.nodes().forEach((n) => {
-      if (!allScope) {
-        n.removeStyle('font-size text-max-width');
-        return;
-      }
-      const role = n.data('role');
-      const person = role === 'suspect' || role === 'victim' || role === 'group';
-      const base = person ? 28 : 22;
-      const size = Math.min(base * 3, Math.max(base, (person ? READABLE_PX.person : READABLE_PX.fact) / zoom));
-      n.style({ 'font-size': size, ...(person ? {} : { 'text-max-width': `${Math.round(230 * (size / base))}px` }) });
-    });
-  });
-}
-
-function edgeColor(t: TestimonyLink['type']): string {
-  if (t === 'contradicts') return '#ef4444';
-  if (t === 'supports') return '#22c55e';
-  return '#475569';
 }
 
 export const TestimonyGraphCytoscape: React.FC<Props> = ({
@@ -582,12 +94,12 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
         const id = `group:${s.id}`;
         if (!used.has(id)) continue;
         // Ramka bez podpisu — osobę nazywa jej węzeł.
-        els.unshift({ data: { id, label: '', role: 'group', bg: SUSPECT_HEX[s.color] ?? '#94a3b8' } });
+        els.unshift({ data: { id, label: '', role: 'group', bg: SUSPECT_HEX[s.color] ?? NEUTRAL_HEX } });
       }
     }
     for (const l of links) {
-      const s = typeof l.source === 'string' ? l.source : (l.source as any).id;
-      const t = typeof l.target === 'string' ? l.target : (l.target as any).id;
+      const s = linkEndId(l.source);
+      const t = linkEndId(l.target);
       els.push({
         data: {
           id: `e-${s}-${t}-${l.type}`,
@@ -609,7 +121,7 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
 
     if (scope === 'all') {
       // Kilka osób naraz rozkłada fcose; `randomize: false` daje ten sam obraz za każdym razem.
-      cy.layout({
+      const fcoseOptions: FcoseLayoutOptions = {
         name: 'fcose',
         quality: 'proof',
         randomize: false,
@@ -628,22 +140,25 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
         numIter: 3000,
         packComponents: true,
         tile: true,
-      } as any).run();
+      };
+      cy.layout(fcoseOptions).run();
       return;
     }
 
     // Karta osoby z wieloma węzłami — siatka czasowa na całą szerokość.
     const positions =
-      nodes.length > DENSE_CARD_NODES ? computeGridPositions(nodes, caseData, w, h) : computePresetPositions(nodes, caseData, w, h);
+      nodes.length > DENSE_CARD_NODES
+        ? computeGridPositions(nodes, caseData, w, h)
+        : computePresetPositions(nodes, caseData, w, h);
     if (animate) {
-      cy.nodes().forEach((n: any) => {
+      cy.nodes().forEach((n: NodeSingular) => {
         const target = positions[n.id()];
         if (!target) return;
         n.animate({ position: target, duration: 400, easing: 'ease-in-out' });
       });
       setTimeout(() => smartFit(cy), 450);
     } else {
-      cy.nodes().positions((n: any) => positions[n.id()] ?? n.position());
+      cy.nodes().positions((n: NodeSingular) => positions[n.id()] ?? n.position());
       smartFit(cy);
     }
   };
@@ -654,20 +169,25 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
 
   // Nowy layout przy zmianie zbioru węzłów (nie tylko liczby) albo zakresu widoku.
   const nodeSignature = useMemo(
-    () => `${scope}::${nodes.map((n) => n.id).sort().join('|')}`,
+    () =>
+      `${scope}::${nodes
+        .map((n) => n.id)
+        .sort()
+        .join('|')}`,
     [nodes, scope]
   );
+  const hasNodes = nodes.length > 0;
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy) return;
     if (nodeSignature !== lastLayoutSignature.current) {
       const wasInitial = lastLayoutSignature.current === '';
       lastLayoutSignature.current = nodeSignature;
-      if (nodes.length > 0) {
-        applyPresetLayout(cy, !wasInitial);
+      if (hasNodes) {
+        applyLayoutRef.current(cy, !wasInitial);
       }
     }
-  }, [nodeSignature]);
+  }, [nodeSignature, hasNodes]);
 
   // Zmiana rozmiaru kontenera — przeliczenie pozycji.
   useEffect(() => {
@@ -744,6 +264,10 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
   const smartFitRef = useRef<(cy: Core) => void>(() => undefined);
   const smartFit = (cy: Core) => {
     cy.fit(cy.elements(), 30);
+    if (cy.zoom() > MAX_FIT_ZOOM) {
+      cy.zoom(MAX_FIT_ZOOM);
+      cy.center();
+    }
     if (legendOpenRef.current) {
       // Legenda zajmuje prawy pas panelu.
       const w = cy.width();
@@ -779,13 +303,13 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
       if (!cy) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'f' || e.key === 'F') {
-        fitView();
+        smartFitRef.current(cy);
       } else if (e.key === '+' || e.key === '=') {
         cy.zoom({ level: cy.zoom() * 1.2, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
       } else if (e.key === '-') {
         cy.zoom({ level: cy.zoom() / 1.2, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
       } else if (e.key === 'Escape') {
-        fitView();
+        smartFitRef.current(cy);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -798,65 +322,83 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
   }).length;
 
   return (
-    <div ref={containerRef} className="w-full h-full bg-slate-950/50 rounded-lg border border-slate-800 relative overflow-hidden">
+    <div
+      ref={containerRef}
+      className="w-full h-full bg-slate-950/50 rounded-lg border border-slate-800 relative overflow-hidden"
+    >
       <div className="absolute top-3 left-4 z-20 pointer-events-none">
-        <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-widest flex items-center gap-2 font-mono">
-          <div className="w-2 h-2 rounded-full bg-cyan-500 animate-pulse shadow-[0_0_8px_rgba(6,182,212,0.6)]" />
-          Graf zeznań{activeSuspectName ? ` — ${activeSuspectName}` : scope === 'all' ? ' — cała sprawa' : ''} •{' '}
-          {countLabel(nodes.length, 'węzeł', 'węzły', 'węzłów')} • {parsedCount} z zeznań
-        </h3>
+        <h2 className="text-[12px] font-medium flex items-center gap-2">
+          <div className="w-1.5 h-1.5 rounded-full bg-brass-500" />
+          <span className="text-slate-200">
+            Graf zeznań{activeSuspectName ? ` — ${activeSuspectName}` : scope === 'all' ? ' — cała sprawa' : ''}
+          </span>
+          <span className="hidden sm:inline text-slate-500">
+            · {countLabel(nodes.length, 'węzeł', 'węzły', 'węzłów')} · {parsedCount} z zeznań
+          </span>
+        </h2>
       </div>
 
       {/* Legenda w rogu, zwijana (stan zapamiętany). */}
       {legendOpen && (
-        <div className="absolute bottom-3 right-4 z-30 w-[270px] max-h-[calc(100%-4.5rem)] overflow-y-auto flex flex-col gap-1.5 text-[9px] font-mono uppercase tracking-widest bg-slate-950/95 border border-slate-700 px-3 py-2 rounded-lg shadow-xl">
+        <div className="absolute bottom-3 right-4 z-30 w-[270px] max-h-[calc(100%-4.5rem)] overflow-y-auto flex flex-col gap-1.5 text-[11px] bg-slate-950/95 border border-slate-700 px-3 py-2 rounded-lg shadow-xl">
           <div className="flex items-center justify-between mb-0.5">
-            <span className="text-slate-500 font-bold">Legenda</span>
-            <button type="button" onClick={() => setLegendOpen(false)} className="text-slate-400 hover:text-white text-[11px]" title="Zwiń legendę">
+            <span className="text-slate-300 font-medium">Legenda</span>
+            <button
+              type="button"
+              onClick={() => setLegendOpen(false)}
+              className="text-slate-400 hover:text-slate-50 text-[12px]"
+              title="Zwiń legendę"
+              aria-label="Zwiń legendę"
+            >
               ✕
             </button>
           </div>
 
-        <span className="flex items-center gap-1.5 text-slate-300">
-          <span className="w-2 h-2 rounded-full bg-red-600" /> Ofiara
-        </span>
-        {/* Węzeł osoby ma jej kolor ze sprawy; próbka w legendzie pokazuje paletę. */}
-        <span className="flex items-center gap-1.5 text-slate-300">
-          <span className="flex">
-            {['#f43f5e', '#06b6d4', '#f59e0b', '#8b5cf6', '#10b981'].map((hex) => (
-              <span key={hex} className="w-1.5 h-2 first:rounded-l-full last:rounded-r-full" style={{ background: hex }} />
-            ))}
-          </span>{' '}
-          Przesłuchiwany (kolor osoby)
-        </span>
-        <span className="flex items-center gap-1.5 text-amber-200">
-          <span className="text-[13px] leading-none text-red-600">★</span> Przyznanie się do czynu
-        </span>
-        <span className="flex items-center gap-1.5 text-amber-200">
-          <span className="text-[9px] leading-none text-amber-600">★</span> Przyznanie się do elementu czynu
-        </span>
-        <span className="flex items-center gap-1.5 text-slate-300">
-          <span className="w-2 h-2 rotate-45 bg-rose-500" /> Sprzeczność / obalona wersja
-        </span>
-        <span className="flex items-center gap-1.5 text-slate-300">
-          <span className="w-2 h-2 rotate-45 bg-green-500" /> Potwierdzenie / alibi
-        </span>
-        <span className="flex items-center gap-1.5 text-slate-300">
-          <span className="w-2.5 h-2 rounded-sm bg-slate-600 border border-slate-300" /> Dowód okazany (bez rozstrzygnięcia)
-        </span>
-        <span className="flex items-center gap-1.5 text-slate-400">
-          <span className="w-2 h-2 rounded-full bg-slate-500" /> Fakt z zeznań (przygaszony kolor osoby)
-        </span>
-        <span className="flex items-center gap-1.5 text-slate-400">
-          <span className="text-slate-300">✗</span> Zaprzeczenie
-        </span>
-        <span className="flex items-center gap-1.5 text-slate-400">
-          <span className="w-3 border-t-2 border-dashed border-red-500" /> Sprzeczność
-        </span>
-        <span className="flex items-center gap-1.5 text-slate-400">
-          <span className="w-3 border-t-2 border-green-500" /> Potwierdzenie
-        </span>
-              </div>
+          <span className="flex items-center gap-1.5 text-slate-300">
+            <span className="w-2 h-2 rounded-full bg-blood-500" /> Ofiara
+          </span>
+          {/* Węzeł osoby ma jej kolor ze sprawy; próbka w legendzie pokazuje paletę. */}
+          <span className="flex items-center gap-1.5 text-slate-300">
+            <span className="flex">
+              {['#d46286', '#63afcc', '#f89a43', '#866dd3', '#53b389'].map((hex) => (
+                <span
+                  key={hex}
+                  className="w-1.5 h-2 first:rounded-l-full last:rounded-r-full"
+                  style={{ background: hex }}
+                />
+              ))}
+            </span>{' '}
+            Przesłuchiwany (kolor osoby)
+          </span>
+          <span className="flex items-center gap-1.5 text-amber-200">
+            <span className="text-[13px] leading-none text-blood-500">★</span> Przyznanie się do czynu
+          </span>
+          <span className="flex items-center gap-1.5 text-amber-200">
+            <span className="text-[10px] leading-none text-amber-600">★</span> Przyznanie się do elementu czynu
+          </span>
+          <span className="flex items-center gap-1.5 text-slate-300">
+            <span className="w-2 h-2 rotate-45 bg-blood-500" /> Sprzeczność / obalona wersja
+          </span>
+          <span className="flex items-center gap-1.5 text-slate-300">
+            <span className="w-2 h-2 rotate-45 bg-green-500" /> Potwierdzenie / alibi
+          </span>
+          <span className="flex items-center gap-1.5 text-slate-300">
+            <span className="w-2.5 h-2 rounded-sm bg-slate-600 border border-slate-300" /> Dowód okazany (bez
+            rozstrzygnięcia)
+          </span>
+          <span className="flex items-center gap-1.5 text-slate-400">
+            <span className="w-2 h-2 rounded-full bg-slate-500" /> Fakt z zeznań (przygaszony kolor osoby)
+          </span>
+          <span className="flex items-center gap-1.5 text-slate-400">
+            <span className="text-slate-300">✗</span> Zaprzeczenie
+          </span>
+          <span className="flex items-center gap-1.5 text-slate-400">
+            <span className="w-3 border-t-2 border-dashed border-blood-400" /> Sprzeczność
+          </span>
+          <span className="flex items-center gap-1.5 text-slate-400">
+            <span className="w-3 border-t-2 border-green-500" /> Potwierdzenie
+          </span>
+        </div>
       )}
 
       {/* Przyciski: zoom i dopasowanie widoku. */}
@@ -865,8 +407,10 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
           type="button"
           onClick={() => setLegendOpen(!legendOpen)}
           className={cn(
-            'border rounded-lg px-2.5 py-1.5 text-[10px] font-mono uppercase tracking-widest shadow-lg transition-all',
-            legendOpen ? 'bg-cyan-600 border-cyan-500 text-white' : 'bg-slate-900/90 border-slate-700 text-slate-300 hover:text-white'
+            'border rounded-lg px-2.5 py-1.5 text-[11.5px] shadow-lg transition-all',
+            legendOpen
+              ? 'bg-slate-900/95 border-brass-500/60 text-brass-200'
+              : 'bg-slate-900/90 border-slate-700 text-slate-300 hover:text-slate-50'
           )}
           title="Pokaż / zwiń legendę"
         >
@@ -875,135 +419,146 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
         <button
           type="button"
           onClick={zoomOut}
-          className="bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg p-1.5 text-slate-300 hover:text-white shadow-lg transition-all"
+          className="bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg p-1.5 text-slate-300 hover:text-slate-50 shadow-lg transition-all"
           title="Oddal (−)"
+          aria-label="Oddal"
         >
           <ZoomOut className="w-4 h-4" />
         </button>
         <button
           type="button"
           onClick={zoomIn}
-          className="bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg p-1.5 text-slate-300 hover:text-white shadow-lg transition-all"
+          className="bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg p-1.5 text-slate-300 hover:text-slate-50 shadow-lg transition-all"
           title="Przybliż (+)"
+          aria-label="Przybliż"
         >
           <ZoomIn className="w-4 h-4" />
         </button>
         <button
           type="button"
           onClick={fitView}
-          className="bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-[10px] font-mono uppercase tracking-widest text-slate-300 hover:text-white flex items-center gap-2 shadow-lg transition-all"
+          className="bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-[11.5px] text-slate-300 hover:text-slate-50 flex items-center gap-2 shadow-lg transition-all"
           title="Dopasuj widok (F)"
+          aria-label="Dopasuj widok"
         >
-          <Maximize2 className="w-3 h-3" /> Dopasuj widok
-          <span className="text-slate-500 font-bold">F</span>
+          <Maximize2 className="w-3 h-3" /> <span className="hidden sm:inline">Dopasuj widok</span>
+          <kbd className="hidden sm:inline font-mono text-[10.5px] text-slate-400 border border-slate-700 rounded px-1 leading-4">
+            F
+          </kbd>
         </button>
       </div>
 
-      {activeNode && (() => {
-        const role = nodeRole(activeNode, caseData);
-        const roleLabel: Record<NodeRole, string> = {
-          victim: 'Ofiara',
-          suspect: 'Przesłuchiwany',
-          admission: 'Przyznanie się',
-          contradiction: 'Sprzeczność',
-          supporting: 'Potwierdzenie',
-          evidence: 'Dowód okazany',
-          parsed: 'Fakt z zeznania',
-        };
-        const typeLabel: Record<string, string> = {
-          event: 'zdarzenie',
-          person: 'osoba',
-          location: 'miejsce',
-          evidence: 'dowód',
-        };
-        const relatedSuspects = activeNode.suspects
-          .map((sid) => caseData.suspects.find((s) => s.id === sid))
-          .filter((s): s is (typeof caseData.suspects)[number] => Boolean(s));
-        // Kto to zeznał — gdy węzeł o jednej osobie pochodzi od innej.
-        const speakers = (activeNode.saidBy ?? [])
-          .map((sid) => caseData.suspects.find((s) => s.id === sid))
-          .filter((s): s is (typeof caseData.suspects)[number] => Boolean(s));
+      {activeNode &&
+        (() => {
+          const role = nodeRole(activeNode, caseData);
+          const roleLabel: Record<NodeRole, string> = {
+            victim: 'Ofiara',
+            suspect: 'Przesłuchiwany',
+            admission: 'Przyznanie się',
+            contradiction: 'Sprzeczność',
+            supporting: 'Potwierdzenie',
+            evidence: 'Dowód okazany',
+            parsed: 'Fakt z zeznania',
+          };
+          const typeLabel: Record<string, string> = {
+            event: 'zdarzenie',
+            person: 'osoba',
+            location: 'miejsce',
+            evidence: 'dowód',
+          };
+          const relatedSuspects = activeNode.suspects
+            .map((sid) => caseData.suspects.find((s) => s.id === sid))
+            .filter((s): s is (typeof caseData.suspects)[number] => Boolean(s));
+          // Kto to zeznał — gdy węzeł o jednej osobie pochodzi od innej.
+          const speakers = (activeNode.saidBy ?? [])
+            .map((sid) => caseData.suspects.find((s) => s.id === sid))
+            .filter((s): s is (typeof caseData.suspects)[number] => Boolean(s));
 
-        return (
-          <div className="absolute top-14 right-4 z-20 max-w-sm bg-slate-900/95 border border-slate-700 rounded-lg px-3 py-2.5 shadow-xl pointer-events-none">
-            <p className="text-[9px] font-mono uppercase tracking-widest text-cyan-400 mb-1">
-              {roleLabel[role]} · {typeLabel[activeNode.type] ?? activeNode.type}
-            </p>
-            <p className="text-[13px] text-slate-100 font-bold leading-snug mb-1.5">{activeNode.label}</p>
-            {speakers.length > 0 && role !== 'suspect' && role !== 'victim' && (
-              <p className="text-[10px] text-slate-400 mb-0.5">
-                Źródło — zeznanie:{' '}
-                {speakers.map((s, i) => (
-                  <span key={s.id}>
-                    <span className="font-bold" style={{ color: SUSPECT_HEX[s.color] ?? '#94a3b8' }}>
-                      {s.fullName}
+          return (
+            <div className="absolute top-14 right-4 z-20 max-w-sm bg-slate-900/95 border border-slate-700 rounded-xl px-3.5 py-3 shadow-xl shadow-black/40 pointer-events-none">
+              <p className="text-[11.5px] text-brass-300 mb-1">
+                {roleLabel[role]} · {typeLabel[activeNode.type] ?? activeNode.type}
+              </p>
+              <p className="text-[16px] text-slate-50 font-display font-medium leading-snug mb-1.5">
+                {activeNode.label}
+              </p>
+              {speakers.length > 0 && role !== 'suspect' && role !== 'victim' && (
+                <p className="text-[12px] text-slate-400 mb-0.5">
+                  Źródło — zeznanie:{' '}
+                  {speakers.map((s, i) => (
+                    <span key={s.id}>
+                      <span className="font-bold" style={{ color: SUSPECT_HEX[s.color] ?? NEUTRAL_HEX }}>
+                        {s.fullName}
+                      </span>
+                      {i < speakers.length - 1 ? ', ' : ''}
                     </span>
-                    {i < speakers.length - 1 ? ', ' : ''}
-                  </span>
-                ))}
-              </p>
-            )}
-            {role === 'parsed' && relatedSuspects.length > 0 && (
-              <p className="text-[10px] text-slate-400 mb-0.5">
-                Wspomniane w zeznaniach:{' '}
-                {relatedSuspects.map((s, i) => (
-                  <span key={s.id}>
-                    <span
-                      className="font-bold"
-                      style={{ color: (SUSPECT_HEX[s.color] ?? '#94a3b8') }}
-                    >
-                      {s.fullName.split(/\s+/).slice(-1)[0]}
+                  ))}
+                </p>
+              )}
+              {role === 'parsed' && relatedSuspects.length > 0 && (
+                <p className="text-[12px] text-slate-400 mb-0.5">
+                  Wspomniane w zeznaniach:{' '}
+                  {relatedSuspects.map((s, i) => (
+                    <span key={s.id}>
+                      <span className="font-bold" style={{ color: SUSPECT_HEX[s.color] ?? NEUTRAL_HEX }}>
+                        {s.fullName.split(/\s+/).slice(-1)[0]}
+                      </span>
+                      {i < relatedSuspects.length - 1 ? ', ' : ''}
                     </span>
-                    {i < relatedSuspects.length - 1 ? ', ' : ''}
+                  ))}
+                </p>
+              )}
+              {role === 'admission' && (
+                <p className="text-[12px] text-amber-300 italic leading-snug">
+                  <span className="not-italic font-bold">
+                    {activeNode.admissionScope === 'element'
+                      ? 'Przyznanie się do elementu czynu: '
+                      : 'Przyznanie się do czynu: '}
                   </span>
-                ))}
-              </p>
-            )}
-            {role === 'admission' && (
-              <p className="text-[10px] text-amber-300 italic leading-snug">
-                <span className="not-italic font-bold">
-                  {activeNode.admissionScope === 'element' ? 'Przyznanie się do elementu czynu: ' : 'Przyznanie się do czynu: '}
-                </span>
-                {activeNode.quote ? `„${activeNode.quote}"` : '—'}
-              </p>
-            )}
-            {(activeNode.refutesClaimOf ?? []).length > 0 && (
-              <p className="text-[10px] text-rose-300 leading-snug mb-0.5">
-                Obala wcześniejszą wersję:{' '}
-                {(activeNode.refutesClaimOf ?? [])
-                  .map((sid) => caseData.suspects.find((s) => s.id === sid)?.fullName ?? sid)
-                  .join(', ')}
-              </p>
-            )}
-            {role !== 'admission' && activeNode.type !== 'evidence' && activeNode.quote && (
-              <p className="text-[10px] text-slate-300 italic leading-snug mb-0.5">„{activeNode.quote}"</p>
-            )}
-            {role === 'contradiction' && !(activeNode.refutesClaimOf ?? []).length && (
-              <p className="text-[10px] text-rose-400/90 font-mono">Wersja obalona albo sprzeczna z inną wersją tej samej osoby</p>
-            )}
-            {role === 'supporting' && (
-              <p className="text-[10px] text-green-400/90 font-mono">
-                {activeNode.polarity === 'exculpatory' ? 'Alibi potwierdzone materiałem sprawy' : 'Potwierdzone dowodem albo zeznaniem innej osoby'}
-              </p>
-            )}
-            {role === 'evidence' && (
-              <p className="text-[10px] text-slate-400 font-mono">Okazany w przesłuchaniu — odpowiedź go nie potwierdziła ani nie obaliła</p>
-            )}
-            {role === 'suspect' && (
-              <p className="text-[10px] text-slate-400">
-                {scope === 'all'
-                  ? 'Przesłuchiwany — jedno ze skupisk w sieci wątków.'
-                  : 'Aktywny świadek grafu — centrum sieci wątków.'}
-              </p>
-            )}
-            {role === 'victim' && (
-              <p className="text-[10px] text-slate-400">
-                Ofiara sprawy — wszystkie wątki prowadzą do niej.
-              </p>
-            )}
-          </div>
-        );
-      })()}
+                  {activeNode.quote ? `„${activeNode.quote}"` : '—'}
+                </p>
+              )}
+              {(activeNode.refutesClaimOf ?? []).length > 0 && (
+                <p className="text-[12px] text-blood-300 leading-snug mb-0.5">
+                  Obala wcześniejszą wersję:{' '}
+                  {(activeNode.refutesClaimOf ?? [])
+                    .map((sid) => caseData.suspects.find((s) => s.id === sid)?.fullName ?? sid)
+                    .join(', ')}
+                </p>
+              )}
+              {role !== 'admission' && activeNode.type !== 'evidence' && activeNode.quote && (
+                <p className="text-[12px] text-slate-300 italic leading-snug mb-0.5">„{activeNode.quote}"</p>
+              )}
+              {role === 'contradiction' && !(activeNode.refutesClaimOf ?? []).length && (
+                <p className="text-[12px] text-blood-400/90">
+                  Wersja obalona albo sprzeczna z inną wersją tej samej osoby
+                </p>
+              )}
+              {role === 'supporting' && (
+                <p className="text-[12px] text-green-300">
+                  {activeNode.polarity === 'exculpatory'
+                    ? 'Alibi potwierdzone materiałem sprawy'
+                    : 'Potwierdzone dowodem albo zeznaniem innej osoby'}
+                </p>
+              )}
+              {role === 'evidence' && (
+                <p className="text-[12px] text-slate-400">
+                  Okazany w przesłuchaniu — odpowiedź go nie potwierdziła ani nie obaliła
+                </p>
+              )}
+              {role === 'suspect' && (
+                <p className="text-[12px] text-slate-400">
+                  {scope === 'all'
+                    ? 'Przesłuchiwany — jedno ze skupisk w sieci wątków.'
+                    : 'Aktywny świadek grafu — centrum sieci wątków.'}
+                </p>
+              )}
+              {role === 'victim' && (
+                <p className="text-[12px] text-slate-400">Ofiara sprawy — wszystkie wątki prowadzą do niej.</p>
+              )}
+            </div>
+          );
+        })()}
 
       {nodes.length === 0 ? (
         <EmptyStateOverlay>Oczekiwanie na zeznania…</EmptyStateOverlay>

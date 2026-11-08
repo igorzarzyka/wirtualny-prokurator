@@ -38,21 +38,46 @@ describe('speculativeAsk — pytanie o domysł', () => {
 
   it('szczere „nie wiem" na pytanie o domysł nie jest odpowiedzią wymijającą', () => {
     const question = 'Panie Drugi, kim mógł być ten mężczyzna?';
-    expect(acceptEvasive({ question, answer: 'Nie wiem, twarzy nie widziałem.', questionAsks: 'specifics', answerSpecifics: 'none' })).toBe(false);
+    expect(
+      acceptEvasive({
+        question,
+        answer: 'Nie wiem, twarzy nie widziałem.',
+        questionAsks: 'specifics',
+        answerSpecifics: 'none',
+      })
+    ).toBe(false);
   });
 });
 
 describe('timesFromOthers — godzina przypisana przesłuchiwanemu musi pochodzić od niego albo z akt', () => {
   it('godzina podana tylko przez inną osobę, bez jej wskazania — odrzucona', () => {
-    expect(timesFromOthers('Panie Drugi, co robił Pan w domu od 19:25?', caseData, messages, 'S2')).toEqual(['19:25 (Adam Pierwszy)']);
+    expect(timesFromOthers('Panie Drugi, co robił Pan w domu od 19:25?', caseData, messages, 'S2')).toEqual([
+      '19:25 (Adam Pierwszy)',
+    ]);
   });
 
   it('z autorem w tym samym zdaniu (nazwiskiem albo rolą) — wolno', () => {
-    expect(timesFromOthers('Panie Drugi, Adam Pierwszy zeznał, że o 19:25 widział Pana przy biurze. Co Pan wtedy robił?', caseData, messages, 'S2')).toEqual([]);
-    expect(timesFromOthers('Panie Drugi, portier zeznał, że o 19:25 widział Pana przy biurze.', caseData, messages, 'S2')).toEqual([]);
+    expect(
+      timesFromOthers(
+        'Panie Drugi, Adam Pierwszy zeznał, że o 19:25 widział Pana przy biurze. Co Pan wtedy robił?',
+        caseData,
+        messages,
+        'S2'
+      )
+    ).toEqual([]);
+    expect(
+      timesFromOthers('Panie Drugi, portier zeznał, że o 19:25 widział Pana przy biurze.', caseData, messages, 'S2')
+    ).toEqual([]);
   });
 
   it('godziny przesłuchiwanego (także podane słowami) i godziny z akt są wolne', () => {
-    expect(timesFromOthers('Panie Drugi, wyszedł Pan o 19:50, a wejście zarejestrowano o 20:05 — dokąd Pan poszedł?', caseData, messages, 'S2')).toEqual([]);
+    expect(
+      timesFromOthers(
+        'Panie Drugi, wyszedł Pan o 19:50, a wejście zarejestrowano o 20:05 — dokąd Pan poszedł?',
+        caseData,
+        messages,
+        'S2'
+      )
+    ).toEqual([]);
   });
 });

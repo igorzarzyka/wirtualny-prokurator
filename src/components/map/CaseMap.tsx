@@ -9,8 +9,6 @@ import { countLabel, pluralize } from '../../lib/plural';
 import {
   buildMapMarkers,
   caseCentre,
-  CRIME_FILL_HEX,
-  CRIME_HEX,
   CRIME_SCENE_LABEL,
   matchMentionToEvidence,
   SHARED_HEX,
@@ -24,29 +22,24 @@ import { cn } from '../../lib/cn';
 import { useLegendOpen } from '../../lib/legendState';
 
 // Ścieżki domyślnych ikon Leafleta (po buildzie Vite się gubią).
-delete (L.Icon.Default.prototype as any)._getIconUrl;
+delete (L.Icon.Default.prototype as { _getIconUrl?: unknown })._getIconUrl;
 L.Icon.Default.mergeOptions({
   iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
   iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
   shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
 });
 
-/** Ikona markera; kolor z `buildMapMarkers`. */
-function coloredIcon(color: string, prominence: Prominence, shift: { dx: number; dy: number } = { dx: 0, dy: 0 }): L.DivIcon {
+/** Ikona markera; kolor z `buildMapMarkers`, wygląd z klas `.map-pin` w index.css. */
+function coloredIcon(
+  color: string,
+  prominence: Prominence,
+  shift: { dx: number; dy: number } = { dx: 0, dy: 0 }
+): L.DivIcon {
   // Miejsce znalezienia ciała: romb z ciemnym wypełnieniem i ✖.
   if (prominence === 'crime') {
     const size = 30;
     return L.divIcon({
-      html: `<div style="
-        width: ${size}px; height: ${size}px;
-        background: ${CRIME_FILL_HEX};
-        border: 3px solid ${CRIME_HEX};
-        transform: rotate(45deg);
-        /* Biały pierścień, żeby znacznik był czytelny obok sąsiedniej pinezki. */
-        outline: 2px solid #f8fafc;
-        box-shadow: 0 2px 10px rgba(0,0,0,0.85);
-        display: flex; align-items: center; justify-content: center;
-      "><span style="transform: rotate(-45deg); color: #f8fafc; font-weight: 900; font-size: 15px; line-height: 1;">✖</span></div>`,
+      html: '<div class="map-pin map-pin--crime"><span class="map-pin__glyph">✖</span></div>',
       className: '',
       iconSize: [size, size],
       // Przesunięcie ikon, które zachodzą na siebie na ekranie.
@@ -55,22 +48,8 @@ function coloredIcon(color: string, prominence: Prominence, shift: { dx: number;
     });
   }
   const size = prominence === 'cited' ? 32 : 28;
-  const ring = '2px solid #f8fafc';
-  const innerDot = `<div style="
-      width: ${size / 3}px; height: ${size / 3}px;
-      background: #f8fafc; border-radius: 50%;
-      transform: rotate(45deg);
-    "></div>`;
   return L.divIcon({
-    html: `<div style="
-      width: ${size}px; height: ${size}px;
-      background: ${color};
-      border: ${ring};
-      border-radius: 50% 50% 50% 0;
-      transform: rotate(-45deg);
-      box-shadow: 0 2px 6px rgba(0,0,0,0.6);
-      display: flex; align-items: center; justify-content: center;
-    ">${innerDot}</div>`,
+    html: `<div class="map-pin" style="--pin-color: ${color}; --pin-size: ${size}px"><div class="map-pin__dot"></div></div>`,
     className: '',
     iconSize: [size, size],
     iconAnchor: [size / 2 - shift.dx, size - shift.dy],
@@ -93,10 +72,10 @@ function iconCentreDy(prominence: Prominence): number {
 function CrimeGlyph({ size = 12 }: { size?: number }) {
   return (
     <span
-      className="inline-flex items-center justify-center shrink-0 rotate-45"
-      style={{ width: size, height: size, background: CRIME_FILL_HEX, border: `2px solid ${CRIME_HEX}` }}
+      className="inline-flex items-center justify-center shrink-0 rotate-45 bg-slate-900 border-2 border-blood-500"
+      style={{ width: size, height: size }}
     >
-      <span className="-rotate-45 text-white font-black leading-none" style={{ fontSize: Math.round(size * 0.65) }}>
+      <span className="-rotate-45 text-slate-50 font-black leading-none" style={{ fontSize: Math.round(size * 0.65) }}>
         ✖
       </span>
     </span>
@@ -144,10 +123,7 @@ const FlyToSelected: React.FC<{
   return null;
 };
 
-/**
- * Liczy przesunięcia ikon, które zachodzą na siebie na ekranie (różne adresy w tym samym punkcie przy
- * oddaleniu). Przeliczane przy każdej zmianie widoku.
- */
+/** Liczy przesunięcia ikon, które zachodzą na siebie na ekranie (różne adresy w tym samym punkcie przy oddaleniu). */
 const SpreadShifts: React.FC<{
   markers: MapMarker[];
   onShifts: (shifts: Map<string, { dx: number; dy: number }>) => void;
@@ -227,8 +203,7 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
   }, [mentionNames, caseData]);
   const mentionEvidenceKey = Object.values(mentionEvidence).sort().join('|');
 
-  // Adresy dowodów geokodujemy w trakcie przesłuchania — tylko te, które mają się pojawić na mapie. Stabilny
-  // klucz zamiast obiektu, żeby efekt nie restartował się przy każdym renderze.
+  // Adresy dowodów geokodujemy w trakcie przesłuchania — tylko te, które mają się pojawić na mapie.
   const [evidenceGeo, setEvidenceGeo] = useState<Record<string, GeoLocation | null>>({});
   const citedKey = Object.keys(citedTargets).sort().join('|');
   // Ponowienia liczone osobno dla każdego adresu.
@@ -263,8 +238,7 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [caseData, citedKey, mentionEvidenceKey, geoAttempt]);
 
-  // Nazwy z zeznań bez dowodu geokodujemy tylko w obszarze sprawy. `undefined` — jeszcze nie sprawdzone, `null`
-  // — nie znaleziono. Czekamy, aż wszystkie adresy z akt zostaną rozstrzygnięte.
+  // Nazwy z zeznań bez dowodu geokodujemy tylko w obszarze sprawy.
   const evidencePending = pendingEvidence(caseData, citedTargets, mentionEvidence, evidenceGeo).length > 0;
   const centre = caseCentre(caseData, evidenceGeo);
   const centreKey = centre ? `${centre.lat.toFixed(4)},${centre.lng.toFixed(4)}` : '';
@@ -316,7 +290,11 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
     const sceneId = crimeSceneEvidence(caseData)?.id;
     return (caseData.keyEvidence ?? [])
       .filter(
-        (e) => (e.id in citedTargets || e.id === sceneId) && !e.location && (e.address ?? '').trim() !== '' && !evidenceGeo[e.id]
+        (e) =>
+          (e.id in citedTargets || e.id === sceneId) &&
+          !e.location &&
+          (e.address ?? '').trim() !== '' &&
+          !evidenceGeo[e.id]
       )
       .map((e) => ({ ...e, geoStatus: evidenceGeo[e.id] === null ? ('not_found' as const) : ('pending' as const) }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -336,11 +314,14 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
     <div className="w-full h-full bg-slate-950/50 rounded-lg border border-slate-800 relative overflow-hidden">
       {/* Nagłówek mówi, ile przedstawionych dowodów ma lokalizację. */}
       <div
-        className={cn('absolute top-3 left-14 z-[1000] pointer-events-none', panelCollapsed ? 'right-16' : 'right-[320px]')}
+        className={cn(
+          'absolute top-3 left-14 z-[1000] pointer-events-none',
+          panelCollapsed ? 'right-16' : 'right-[320px]'
+        )}
       >
-        <h3 className="text-[10px] font-bold text-slate-300 uppercase tracking-widest flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono bg-slate-950/80 px-2 py-1 rounded w-fit max-w-full">
+        <h2 className="text-[11.5px] font-semibold text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-0.5 bg-slate-950/80 px-2 py-1 rounded w-fit max-w-full">
           <span className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-cyan-500 animate-pulse" />
+            <span className="w-1.5 h-1.5 rounded-full bg-brass-500" />
             {countLabel(markers.length, 'miejsce', 'miejsca', 'miejsc')}
           </span>
           <span className="text-slate-500 normal-case">
@@ -351,11 +332,13 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
             )
           </span>
           <span>
-            • {citedCount} z {presentedCount} {pluralize(presentedCount, 'przedstawionego dowodu', 'przedstawionych dowodów', 'przedstawionych dowodów')} ma lokalizację
+            • {citedCount} z {presentedCount}{' '}
+            {pluralize(presentedCount, 'przedstawionego dowodu', 'przedstawionych dowodów', 'przedstawionych dowodów')}{' '}
+            ma lokalizację
           </span>
           <span>• {countLabel(mentionedCount, 'wzmianka', 'wzmianki', 'wzmianek')} w zeznaniach</span>
           {unresolvedCount > 0 && <span className="text-amber-400">• {unresolvedCount} bez współrzędnych</span>}
-        </h3>
+        </h2>
       </div>
 
       {/* Legenda opisuje regułę z `buildMapMarkers`. Zwijana (stan zapamiętany). */}
@@ -363,36 +346,39 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
         type="button"
         onClick={() => setLegendOpen(!legendOpen)}
         className={cn(
-          'absolute bottom-3 left-4 z-[1001] border rounded px-2 py-1 text-[9px] font-mono uppercase tracking-widest shadow',
-          legendOpen ? 'bg-cyan-600 border-cyan-500 text-white' : 'bg-slate-950/90 border-slate-700 text-slate-300'
+          'absolute bottom-3 left-4 z-[1001] border rounded px-2 py-1 text-[11.5px] shadow',
+          legendOpen
+            ? 'bg-slate-950/95 border-brass-500/60 text-brass-200'
+            : 'bg-slate-950/90 border-slate-700 text-slate-300 hover:text-slate-50'
         )}
         title="Pokaż / zwiń legendę mapy"
       >
         Legenda
       </button>
       {legendOpen && (
-      <div className="absolute bottom-10 left-4 z-[1000] pointer-events-none flex flex-col gap-1 bg-slate-950/85 px-2.5 py-2 rounded text-[9px] font-mono uppercase tracking-widest max-w-[260px]">
-        <span className="flex items-center gap-1.5 text-slate-300">
-          <CrimeGlyph size={13} /> {CRIME_SCENE_LABEL}
-        </span>
-        {/* Legenda wymienia tylko osoby z pinezką na mapie. */}
-        {pinnedSuspects.length > 0 && (
-          <span className="text-slate-400 normal-case tracking-normal leading-snug">
-            Kolor pinezki = osoba, której przedstawiono dowód albo która wspomniała miejsce:
+        <div className="absolute bottom-10 left-4 z-[1000] pointer-events-none flex flex-col gap-1 bg-slate-950/85 px-2.5 py-2 rounded text-[11.5px] max-w-[260px]">
+          <span className="flex items-center gap-1.5 text-slate-300">
+            <CrimeGlyph size={13} /> {CRIME_SCENE_LABEL}
           </span>
-        )}
-        <span className="flex flex-wrap gap-x-2 gap-y-0.5 text-slate-300 normal-case tracking-normal">
-          {pinnedSuspects.map((s) => (
-            <span key={s.id} className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full" style={{ background: hexOf(s.id) }} />
-              {s.fullName.split(/\s+/).slice(-1)[0]}
+          {/* Legenda wymienia tylko osoby z pinezką na mapie. */}
+          {pinnedSuspects.length > 0 && (
+            <span className="text-slate-400 normal-case tracking-normal leading-snug">
+              Kolor pinezki = osoba, której przedstawiono dowód albo która wspomniała miejsce:
             </span>
-          ))}
-        </span>
-        <span className="flex items-center gap-1.5 text-slate-300">
-          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: SHARED_HEX }} /> Kilka osób w jednym miejscu
-        </span>
-      </div>
+          )}
+          <span className="flex flex-wrap gap-x-2 gap-y-0.5 text-slate-300 normal-case tracking-normal">
+            {pinnedSuspects.map((s) => (
+              <span key={s.id} className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full" style={{ background: hexOf(s.id) }} />
+                {s.fullName.split(/\s+/).slice(-1)[0]}
+              </span>
+            ))}
+          </span>
+          <span className="flex items-center gap-1.5 text-slate-300">
+            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: SHARED_HEX }} /> Kilka osób w
+            jednym miejscu
+          </span>
+        </div>
       )}
 
       {markers.length === 0 && unlocatedEvidence.length === 0 && unlocatedMentions.length === 0 && (
@@ -401,23 +387,25 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
 
       {(markers.length > 0 || unlocatedEvidence.length > 0 || unlocatedMentions.length > 0) && (
         <div
-          className={cn('absolute top-3 right-4 z-[1000] transition-all', panelCollapsed ? 'w-8' : 'w-[290px] max-h-[calc(100%-5rem)]')}
+          className={cn(
+            'absolute top-3 right-4 z-[1000] transition-all',
+            panelCollapsed ? 'w-8' : 'w-[290px] max-h-[calc(100%-5rem)]'
+          )}
         >
           <button
             type="button"
             onClick={() => setPanelCollapsed((v) => !v)}
             className="absolute -left-3 top-0 z-10 bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-full p-1 text-slate-300"
             title={panelCollapsed ? 'Pokaż listę miejsc' : 'Zwiń listę miejsc'}
+            aria-label={panelCollapsed ? 'Pokaż listę miejsc' : 'Zwiń listę miejsc'}
           >
             {panelCollapsed ? <ChevronLeft className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
           </button>
           {!panelCollapsed && (
-            <div className="bg-slate-950/90 border border-slate-700 rounded-lg p-2 pl-4 space-y-2 overflow-y-auto max-h-[calc(100vh-8rem)] shadow-xl">
-              <div className="text-[9px] font-bold uppercase tracking-widest text-slate-500 px-1">
-                Miejsca na mapie ({markers.length})
-              </div>
+            <div className="bg-slate-950/90 border border-slate-700 rounded-xl p-2.5 pl-4 space-y-2 overflow-y-auto max-h-[calc(100vh-8rem)] shadow-xl">
+              <div className="text-[11.5px] font-semibold text-slate-500 px-1">Miejsca na mapie ({markers.length})</div>
               {markers.length === 0 && (
-                <p className="text-[9px] text-slate-500 px-1">Żadne miejsce nie ma jeszcze współrzędnych.</p>
+                <p className="text-[11.5px] text-slate-500 px-1">Żadne miejsce nie ma jeszcze współrzędnych.</p>
               )}
               {markers.map((m) => (
                 <button
@@ -425,8 +413,10 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
                   type="button"
                   onClick={() => setSelectedMarkerId(m.id)}
                   className={cn(
-                    'w-full text-left rounded-md border px-2 py-1.5 transition-colors',
-                    selectedMarkerId === m.id ? 'border-cyan-500/60 bg-cyan-500/10' : 'border-slate-700 bg-slate-900/60 hover:bg-slate-800/60'
+                    'w-full text-left rounded-lg border px-2.5 py-2 transition-colors',
+                    selectedMarkerId === m.id
+                      ? 'border-brass-500/60 bg-brass-500/10'
+                      : 'border-slate-700 bg-slate-900/60 hover:bg-slate-800/60'
                   )}
                 >
                   <div className="flex items-start gap-1.5">
@@ -437,20 +427,25 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
                     ) : (
                       <span className="w-2 h-2 rounded-full shrink-0 mt-1" style={{ background: m.color }} />
                     )}
-                    <span className="text-[11px] font-bold text-slate-200 leading-snug break-words">{m.label}</span>
+                    <span className="text-[12.5px] font-medium text-slate-200 leading-snug break-words">{m.label}</span>
                   </div>
                   {/* Adres zawijany, a nie ucinany. */}
-                  <div className="text-[9px] text-slate-500 pl-3.5 leading-snug break-words line-clamp-2">{m.displayAddress}</div>
+                  <div className="text-[11.5px] text-slate-500 pl-3.5 leading-snug break-words line-clamp-2">
+                    {m.displayAddress}
+                  </div>
                   {m.contributions.length > 0 && (
                     <div className="pl-3.5 mt-1 space-y-0.5">
                       {/* Osoba przy każdym dowodzie osobno. */}
                       {m.contributions.map((c, i) => (
-                        <div key={i} className="text-[9px] text-slate-400 leading-snug break-words">
+                        <div key={i} className="text-[11.5px] text-slate-400 leading-snug break-words">
                           • {c.label}
                           {c.time ? ` (${c.time})` : ''}
                           {c.personId && (
                             <span className="inline-flex items-center gap-1 ml-1 text-slate-500">
-                              <span className="w-1.5 h-1.5 rounded-full inline-block" style={{ background: hexOf(c.personId) }} />
+                              <span
+                                className="w-1.5 h-1.5 rounded-full inline-block"
+                                style={{ background: hexOf(c.personId) }}
+                              />
                               {suspectById.get(c.personId)?.fullName.split(/\s+/).slice(-1)[0] ?? c.personId}
                             </span>
                           )}
@@ -461,9 +456,9 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
                   {/* Kto wspomniał to miejsce w zeznaniach. */}
                   {m.mentions.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 pl-3.5 mt-1">
-                      <span className="text-[9px] text-slate-500">Wspomnieli:</span>
+                      <span className="text-[11.5px] text-slate-500">Wspomnieli:</span>
                       {Array.from(new Set(m.mentions.map((mn) => mn.suspectId))).map((id) => (
-                        <span key={id} className="flex items-center gap-1 text-[9px] text-slate-400">
+                        <span key={id} className="flex items-center gap-1 text-[11.5px] text-slate-400">
                           <span className="w-1.5 h-1.5 rounded-full" style={{ background: hexOf(id) }} />
                           {suspectById.get(id)?.fullName.split(/\s+/).slice(-1)[0] ?? id}
                         </span>
@@ -475,14 +470,14 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
 
               {unlocatedEvidence.length > 0 && (
                 <div className="pt-2 mt-2 border-t border-slate-700">
-                  <div className="text-[9px] font-bold uppercase tracking-widest text-amber-500 px-1 mb-1">
+                  <div className="text-[11.5px] font-semibold text-amber-500 px-1 mb-1">
                     Adres bez współrzędnych ({unlocatedEvidence.length})
                   </div>
                   {unlocatedEvidence.map((e) => (
                     <div key={e.id} className="rounded-md border border-amber-500/20 bg-amber-500/5 px-2 py-1.5 mb-1">
-                      <div className="text-[11px] font-bold text-slate-200 break-words">{e.label}</div>
-                      <div className="text-[9px] text-amber-300/80 break-words">{e.address}</div>
-                      <div className="text-[9px] text-slate-500">
+                      <div className="text-[12.5px] font-medium text-slate-200 break-words">{e.label}</div>
+                      <div className="text-[11.5px] text-amber-300/80 break-words">{e.address}</div>
+                      <div className="text-[11.5px] text-slate-500">
                         {e.geoStatus === 'pending'
                           ? 'Ustalanie współrzędnych…'
                           : 'Adresu nie znaleziono w OpenStreetMap — popraw go w edytorze sprawy.'}
@@ -494,15 +489,15 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
 
               {unlocatedMentions.length > 0 && (
                 <div className="pt-2 mt-2 border-t border-slate-700">
-                  <div className="text-[9px] font-bold uppercase tracking-widest text-slate-500 px-1 mb-1">
+                  <div className="text-[11.5px] font-semibold text-slate-500 px-1 mb-1">
                     Wzmianki bez lokalizacji ({unlocatedMentions.length})
                   </div>
-                  <p className="text-[9px] text-slate-500 px-1 mb-1 leading-snug">
-                    Nazwy z zeznań, których nie opisuje żaden dowód z adresem i których nie znaleziono w obszarze sprawy —
-                    bez pinezki stawianej na ślepo.
+                  <p className="text-[11.5px] text-slate-500 px-1 mb-1 leading-snug">
+                    Nazwy z zeznań, których nie opisuje żaden dowód z adresem i których nie znaleziono w obszarze sprawy
+                    — bez pinezki stawianej na ślepo.
                   </p>
                   {unlocatedMentions.map((name) => (
-                    <div key={name} className="text-[10px] text-slate-300 px-1 break-words">
+                    <div key={name} className="text-[11.5px] text-slate-300 px-1 break-words">
                       • {name}
                     </div>
                   ))}
@@ -513,7 +508,7 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
         </div>
       )}
 
-      <MapContainer center={center} zoom={zoom} style={{ height: '100%', width: '100%' }} scrollWheelZoom={true}>
+      <MapContainer center={center} zoom={zoom} className="h-full w-full" scrollWheelZoom={true}>
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a>'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -525,72 +520,75 @@ export const CaseMap: React.FC<Props> = ({ caseData, citedTargets, locationMenti
         {[...markers]
           .sort((a, b) => (a.prominence === 'crime' ? 1 : 0) - (b.prominence === 'crime' ? 1 : 0))
           .map((m) => (
-          <Marker
-            key={m.id}
-            position={[m.location.lat, m.location.lng]}
-            icon={coloredIcon(m.color, m.prominence, markerShifts.get(m.id))}
-            // Miejsce znalezienia ciała zawsze na wierzchu.
-            zIndexOffset={m.prominence === 'crime' ? 1000 : 0}
-            ref={(ref) => {
-              if (ref) markerRefs.current.set(m.id, ref);
-              else markerRefs.current.delete(m.id);
-            }}
-            eventHandlers={{
-              mouseover: () => onMarkerHover?.({ id: m.id, label: m.label }),
-              mouseout: () => onMarkerHover?.(null),
-            }}
-          >
-            <Popup>
-              {/* `normal-case` — cytaty mają być czytelne niezależnie od stylów mapy. */}
-              <div
-                className="text-xs normal-case"
-                style={{
-                  minWidth: 240,
-                  maxWidth: 320,
-                  // Dymek dziedziczy font z warstwy mapy; wyłączamy „ss01/ss02”, które dawały kapitaliki.
-                  fontFamily: 'Inter, ui-sans-serif, system-ui, sans-serif',
-                  fontVariant: 'normal',
-                  fontFeatureSettings: 'normal',
-                  textTransform: 'none',
-                }}
-              >
-                <div className="font-bold text-slate-900 mb-0.5">{m.label}</div>
-                <div className="text-slate-600 text-[11px] mb-1">{m.displayAddress}</div>
-                {m.time && <div className="text-[10px] text-slate-500 italic mb-1">Godzina zdarzenia: {m.time}</div>}
-                {m.contributions.length > 0 && (
-                  <div className="border-t border-slate-200 pt-1 space-y-1.5 mb-1">
-                    <div className="text-[9px] font-bold uppercase tracking-widest text-slate-500">
-                      {m.contributions.length > 1 ? `Znaleziono tutaj (${m.contributions.length}):` : 'Dowód:'}
+            <Marker
+              key={m.id}
+              position={[m.location.lat, m.location.lng]}
+              icon={coloredIcon(m.color, m.prominence, markerShifts.get(m.id))}
+              // Miejsce znalezienia ciała zawsze na wierzchu.
+              zIndexOffset={m.prominence === 'crime' ? 1000 : 0}
+              ref={(ref) => {
+                if (ref) markerRefs.current.set(m.id, ref);
+                else markerRefs.current.delete(m.id);
+              }}
+              eventHandlers={{
+                mouseover: () => onMarkerHover?.({ id: m.id, label: m.label }),
+                mouseout: () => onMarkerHover?.(null),
+              }}
+            >
+              <Popup>
+                {/* `normal-case` — cytaty mają być czytelne niezależnie od stylów mapy. */}
+                <div
+                  className="text-xs normal-case"
+                  style={{
+                    minWidth: 240,
+                    maxWidth: 320,
+                    // Dymek dziedziczy font z warstwy mapy; wyłączamy „ss01/ss02”, które dawały kapitaliki.
+                    fontFamily: '"IBM Plex Sans", ui-sans-serif, system-ui, sans-serif',
+                    fontVariant: 'normal',
+                    fontFeatureSettings: 'normal',
+                    textTransform: 'none',
+                  }}
+                >
+                  <div className="font-bold text-slate-900 mb-0.5">{m.label}</div>
+                  <div className="text-slate-600 text-[11px] mb-1">{m.displayAddress}</div>
+                  {m.time && <div className="text-[10px] text-slate-500 italic mb-1">Godzina zdarzenia: {m.time}</div>}
+                  {m.contributions.length > 0 && (
+                    <div className="border-t border-slate-200 pt-1 space-y-1.5 mb-1">
+                      <div className="text-[11.5px] font-semibold text-slate-500">
+                        {m.contributions.length > 1 ? `Znaleziono tutaj (${m.contributions.length}):` : 'Dowód:'}
+                      </div>
+                      {m.contributions.map((c, i) => (
+                        <div key={i} className="text-[11px]">
+                          <span className="font-bold text-slate-800">{c.label}</span>
+                          {c.time && <span className="text-slate-500 italic"> ({c.time})</span>}
+                          {c.personId && (
+                            <span className="text-slate-500">
+                              {' '}
+                              — przedstawiony: {suspectById.get(c.personId)?.fullName ?? c.personId}
+                            </span>
+                          )}
+                          <div className="text-slate-700">{c.description}</div>
+                        </div>
+                      ))}
                     </div>
-                    {m.contributions.map((c, i) => (
-                      <div key={i} className="text-[11px]">
-                        <span className="font-bold text-slate-800">{c.label}</span>
-                        {c.time && <span className="text-slate-500 italic"> ({c.time})</span>}
-                        {c.personId && (
-                          <span className="text-slate-500"> — przedstawiony: {suspectById.get(c.personId)?.fullName ?? c.personId}</span>
-                        )}
-                        <div className="text-slate-700">{c.description}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {m.mentions.length > 0 && (
-                  <div className="border-t border-slate-200 pt-1 space-y-1.5">
-                    <div className="text-[9px] font-bold uppercase tracking-widest text-slate-500">Wspomnieli:</div>
-                    {m.mentions.map((mn, i) => (
-                      <div key={i} className="text-[11px]">
-                        <span className="font-bold mr-1" style={{ color: mn.suspectColorHex }}>
-                          {mn.suspectName}:
-                        </span>
-                        <span className="text-slate-700 italic">„{mn.quote}"</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </Popup>
-          </Marker>
-        ))}
+                  )}
+                  {m.mentions.length > 0 && (
+                    <div className="border-t border-slate-200 pt-1 space-y-1.5">
+                      <div className="text-[11.5px] font-semibold text-slate-500">Wspomnieli:</div>
+                      {m.mentions.map((mn, i) => (
+                        <div key={i} className="text-[11px]">
+                          <span className="font-bold mr-1" style={{ color: mn.suspectColorHex }}>
+                            {mn.suspectName}:
+                          </span>
+                          <span className="text-slate-700 italic">„{mn.quote}"</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </Popup>
+            </Marker>
+          ))}
       </MapContainer>
     </div>
   );

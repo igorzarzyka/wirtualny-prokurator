@@ -35,7 +35,6 @@ function minutesApart(a: string, b: string): number | null {
   return Math.min(d, 1440 - d);
 }
 
-
 /** Próg, powyżej którego wersje godzin różnych świadków oznaczamy jako rozbieżne. */
 export const TIME_DISCREPANCY_MIN = 15;
 
@@ -58,7 +57,9 @@ function spread(times: string[]): number {
 export function rangeTimesDiffer(r: TimelineRange): boolean {
   const v = r.variants ?? [];
   if (v.length < 2) return false;
-  return spread(v.map((x) => x.startTime)) > TIME_DISCREPANCY_MIN || spread(v.map((x) => x.endTime)) > TIME_DISCREPANCY_MIN;
+  return (
+    spread(v.map((x) => x.startTime)) > TIME_DISCREPANCY_MIN || spread(v.map((x) => x.endTime)) > TIME_DISCREPANCY_MIN
+  );
 }
 
 /** Czy świadkowie tego samego zdarzenia podali godziny różniące się o więcej niż próg. */
@@ -66,4 +67,3 @@ export function eventTimesDiffer(ev: TimelineEvent): boolean {
   const v = ev.variants ?? [];
   return v.length >= 2 && spread(v.map((x) => x.time)) > TIME_DISCREPANCY_MIN;
 }
-

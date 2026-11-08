@@ -58,7 +58,8 @@ describe('keyTimeline', () => {
 });
 
 describe('isKeyNode', () => {
-  const node = (n: Partial<TestimonyNode>): TestimonyNode => ({ id: 'n', label: 'n', type: 'event', suspects: [], status: 'unverified', ...n }) as TestimonyNode;
+  const node = (n: Partial<TestimonyNode>): TestimonyNode =>
+    ({ id: 'n', label: 'n', type: 'event', suspects: [], status: 'unverified', ...n }) as TestimonyNode;
 
   it('osoba i węzeł z ustaleniem zawsze; fakt z okna zgonu — tylko na karcie osoby; dowód bez ustalenia — tło', () => {
     expect(isKeyNode(node({ type: 'person' }), caseData, false)).toBe(true);
@@ -71,7 +72,16 @@ describe('isKeyNode', () => {
 });
 
 describe('evidenceForPerson — kolor dowodu na karcie osoby', () => {
-  const ev = { id: 'ev-1', label: 'Billing', type: 'evidence', suspects: ['S1', 'S2'], status: 'contradiction', polarity: 'incriminating', refutesClaimOf: ['S1'], outcomeBy: ['S1'] } as any;
+  const ev = {
+    id: 'ev-1',
+    label: 'Billing',
+    type: 'evidence',
+    suspects: ['S1', 'S2'],
+    status: 'contradiction',
+    polarity: 'incriminating',
+    refutesClaimOf: ['S1'],
+    outcomeBy: ['S1'],
+  } as unknown as TestimonyNode;
 
   it('dowód obalający kłamstwo innej osoby jest na tej karcie neutralny; na karcie osoby, której dotyczy — bez zmian', () => {
     expect(evidenceForPerson(ev, 'S2')).toMatchObject({ status: 'unverified', polarity: 'neutral' });

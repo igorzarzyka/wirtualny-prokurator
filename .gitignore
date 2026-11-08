@@ -12,3 +12,7 @@ server/venv/
 server/__pycache__/
 server/.pytest_cache/
 *.pyc
+
+# Pamięć podręczna narzędzi Pythona
+.mypy_cache/
+.pytest_cache/

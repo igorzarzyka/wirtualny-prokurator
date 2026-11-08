@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { Printer, X } from 'lucide-react';
 import { getCrossWitnessCache } from '../../agents/pipeline';
 import { sessionFindings } from '../../agents/sessionFacts';
@@ -21,10 +21,7 @@ interface PrintableProtocolProps {
   onClose: () => void;
 }
 
-/**
- * Jasny widok do druku i PDF. Korzysta tylko z danych, które App.tsx już ma. Graf i mapę pokazujemy tekstem, bo
- * canvas i kafle mapy źle się drukują.
- */
+/** Jasny widok do druku i PDF. */
 export function PrintableProtocol({
   caseData,
   messages,
@@ -36,7 +33,10 @@ export function PrintableProtocol({
   questionCount,
   onClose,
 }: PrintableProtocolProps) {
-  const suspectName = (id: string) => caseData.suspects.find((s) => s.id === id)?.fullName ?? id;
+  const suspectName = useCallback(
+    (id: string) => caseData.suspects.find((s) => s.id === id)?.fullName ?? id,
+    [caseData]
+  );
 
   const transcript = useMemo(
     () =>
@@ -46,7 +46,7 @@ export function PrintableProtocol({
           ...m,
           speakerName: m.sender === 'prosecutor' ? 'Prokurator' : suspectName(m.suspectId),
         })),
-    [messages, caseData]
+    [messages, suspectName]
   );
 
   const citedEvidence = useMemo(() => {
@@ -55,12 +55,20 @@ export function PrintableProtocol({
   }, [messages, caseData]);
 
   const contradictions = getCrossWitnessCache();
-  // Ta sama lista ustaleń co w oknie werdyktu.
-  const contradictionList = useMemo(() => caseContradictions(sessionFindings(), caseData), [caseData, verdictReasoning]);
+  // Ta sama lista ustaleń co w oknie werdyktu, zawsze z bieżących ustaleń sesji.
+  const contradictionList = caseContradictions(sessionFindings(), caseData);
 
   const coverage = useMemo(() => computeEvidenceCoverage(caseData, messages), [caseData, messages]);
   const assessments = useMemo(
-    () => assessSuspects({ caseData, messages, nodes, crossWitness: contradictions, reasoning: verdictReasoning, findings: sessionFindings() }),
+    () =>
+      assessSuspects({
+        caseData,
+        messages,
+        nodes,
+        crossWitness: contradictions,
+        reasoning: verdictReasoning,
+        findings: sessionFindings(),
+      }),
     [caseData, messages, nodes, contradictions, verdictReasoning]
   );
 
@@ -70,7 +78,7 @@ export function PrintableProtocol({
       .map((e) => `${e.label}: ${e.location!.address} (${e.location!.lat.toFixed(4)}, ${e.location!.lng.toFixed(4)})`);
     const fromMentions = locationMentions.map((m) => `${m.name} — wspomniane przez ${suspectName(m.suspectId)}`);
     return [...fromEvidence, ...fromMentions];
-  }, [caseData, locationMentions]);
+  }, [caseData, locationMentions, suspectName]);
 
   const relations = useMemo(
     () =>
@@ -89,17 +97,17 @@ export function PrintableProtocol({
     <div className="fixed inset-0 z-[400] bg-white text-slate-900 overflow-y-auto print:static print:inset-auto print:z-auto print:overflow-visible print:h-auto">
       {/* Pasek narzędzi (ukryty przy druku) */}
       <div className="print:hidden sticky top-0 z-10 bg-slate-900 text-white px-6 py-3 flex items-center justify-between shadow-md">
-        <p className="text-xs font-bold uppercase tracking-widest">Podgląd protokołu przesłuchania</p>
+        <p className="text-xs font-bold uppercase tracking-[0.12em]">Podgląd protokołu przesłuchania</p>
         <div className="flex items-center gap-2">
           <button
             onClick={() => window.print()}
-            className="flex items-center gap-2 bg-cyan-600 hover:bg-cyan-500 px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-widest transition-all"
+            className="flex items-center gap-2 bg-brass-500 hover:bg-brass-400 text-slate-950 px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-[0.12em] transition-all"
           >
             <Printer className="w-3.5 h-3.5" /> Drukuj / Zapisz jako PDF
           </button>
           <button
             onClick={onClose}
-            className="flex items-center gap-2 bg-slate-700 hover:bg-slate-600 px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-widest transition-all"
+            className="flex items-center gap-2 bg-slate-700 hover:bg-slate-600 px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-[0.12em] transition-all"
           >
             <X className="w-3.5 h-3.5" /> Zamknij
           </button>
@@ -109,28 +117,28 @@ export function PrintableProtocol({
       <div className="max-w-3xl mx-auto p-10 print:p-0">
         {/* Nagłówek sprawy */}
         <header className="border-b-2 border-slate-900 pb-4 mb-6">
-          <p className="text-[10px] font-mono uppercase tracking-widest text-slate-500">
+          <p className="text-[10px] font-mono uppercase tracking-[0.12em] text-slate-500">
             Protokół przesłuchania — {caseData.caseCode}
           </p>
           <h1 className="text-2xl font-bold mt-1">{caseData.caseTitle}</h1>
           <p className="text-sm text-slate-600 mt-2">{caseData.synopsis}</p>
           <dl className="grid grid-cols-2 gap-x-6 gap-y-1 mt-4 text-xs">
             <div>
-              <dt className="font-bold uppercase tracking-widest text-slate-500">Data zdarzenia</dt>
+              <dt className="font-bold uppercase tracking-[0.12em] text-slate-500">Data zdarzenia</dt>
               <dd>{caseData.crimeDate}</dd>
             </div>
             <div>
-              <dt className="font-bold uppercase tracking-widest text-slate-500">Ofiara</dt>
+              <dt className="font-bold uppercase tracking-[0.12em] text-slate-500">Ofiara</dt>
               <dd>
                 {caseData.victim.fullName} ({caseData.victim.role}), zgon: {caseData.victim.deathTime}
               </dd>
             </div>
             <div>
-              <dt className="font-bold uppercase tracking-widest text-slate-500">Przesłuchani</dt>
+              <dt className="font-bold uppercase tracking-[0.12em] text-slate-500">Przesłuchani</dt>
               <dd>{caseData.suspects.map((s) => `${s.fullName} (${s.role})`).join('; ')}</dd>
             </div>
             <div>
-              <dt className="font-bold uppercase tracking-widest text-slate-500">Liczba pytań</dt>
+              <dt className="font-bold uppercase tracking-[0.12em] text-slate-500">Liczba pytań</dt>
               <dd>{questionCount}</dd>
             </div>
           </dl>
@@ -138,7 +146,7 @@ export function PrintableProtocol({
 
         {/* Transkrypt */}
         <section className="mb-8 break-inside-avoid-page">
-          <h2 className="text-sm font-bold uppercase tracking-widest border-b border-slate-300 pb-1 mb-3">
+          <h2 className="text-sm font-bold uppercase tracking-[0.12em] border-b border-slate-300 pb-1 mb-3">
             Transkrypt przesłuchania
           </h2>
           {transcript.length === 0 ? (
@@ -147,7 +155,7 @@ export function PrintableProtocol({
             <ol className="space-y-2.5">
               {transcript.map((m, i) => (
                 <li key={m.id} className="text-xs leading-relaxed break-inside-avoid">
-                  <span className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mr-1.5">
+                  <span className="font-bold uppercase tracking-[0.12em] text-[10px] text-slate-500 mr-1.5">
                     {i + 1}. {m.speakerName}:
                   </span>
                   {m.text}
@@ -159,13 +167,14 @@ export function PrintableProtocol({
 
         {/* Ocena każdej przesłuchiwanej osoby. */}
         <section className="mb-8 break-inside-avoid-page">
-          <h2 className="text-sm font-bold uppercase tracking-widest border-b border-slate-300 pb-1 mb-3">
+          <h2 className="text-sm font-bold uppercase tracking-[0.12em] border-b border-slate-300 pb-1 mb-3">
             Ocena przesłuchiwanych
           </h2>
           <ul className="space-y-2.5">
             {assessments.map((a) => (
               <li key={a.suspectId} className="text-xs leading-relaxed">
-                <span className="font-bold">{suspectName(a.suspectId)}</span> — {closingStatement(a, caseData, verdictReasoning)}
+                <span className="font-bold">{suspectName(a.suspectId)}</span> —{' '}
+                {closingStatement(a, caseData, verdictReasoning)}
                 <span className="block text-[11px] text-slate-600 mt-0.5">
                   {countLabel(a.questionsAsked, 'pytanie', 'pytania', 'pytań')},{' '}
                   {countLabel(a.answersGiven, 'odpowiedź', 'odpowiedzi', 'odpowiedzi')},{' '}
@@ -181,7 +190,7 @@ export function PrintableProtocol({
         {/* Przywołane dowody z liczbą wszystkich. */}
         {(citedEvidence.length > 0 || coverage.planned.length > 0) && (
           <section className="mb-8 break-inside-avoid-page">
-            <h2 className="text-sm font-bold uppercase tracking-widest border-b border-slate-300 pb-1 mb-3">
+            <h2 className="text-sm font-bold uppercase tracking-[0.12em] border-b border-slate-300 pb-1 mb-3">
               Materiał dowodowy — przedstawiono {coverage.confronted.length} z {coverage.planned.length}
             </h2>
             <ul className="space-y-2">
@@ -198,10 +207,7 @@ export function PrintableProtocol({
             {coverage.skipped.length > 0 && (
               <p className="text-xs text-slate-600 mt-2 leading-relaxed">
                 <span className="font-bold">Nieprzedstawione w przesłuchaniu:</span>{' '}
-                {coverage.skipped
-                  .map((id) => caseData.keyEvidence.find((e) => e.id === id)?.label ?? id)
-                  .join(', ')}
-                .
+                {coverage.skipped.map((id) => caseData.keyEvidence.find((e) => e.id === id)?.label ?? id).join(', ')}.
               </p>
             )}
           </section>
@@ -210,7 +216,7 @@ export function PrintableProtocol({
         {/* Wykryte sprzeczności */}
         {contradictionList.length > 0 && (
           <section className="mb-8 break-inside-avoid-page">
-            <h2 className="text-sm font-bold uppercase tracking-widest border-b border-slate-300 pb-1 mb-3">
+            <h2 className="text-sm font-bold uppercase tracking-[0.12em] border-b border-slate-300 pb-1 mb-3">
               Wykryte sprzeczności
             </h2>
             <ul className="space-y-2.5">
@@ -230,7 +236,7 @@ export function PrintableProtocol({
         {/* Miejsca i powiązania w formie tekstu */}
         {(places.length > 0 || relations.length > 0) && (
           <section className="mb-8 break-inside-avoid-page">
-            <h2 className="text-sm font-bold uppercase tracking-widest border-b border-slate-300 pb-1 mb-3">
+            <h2 className="text-sm font-bold uppercase tracking-[0.12em] border-b border-slate-300 pb-1 mb-3">
               Miejsca i powiązania
             </h2>
             {places.length > 0 && (
@@ -250,20 +256,20 @@ export function PrintableProtocol({
 
         {/* Werdykt */}
         <section className="break-before-page">
-          <h2 className="text-sm font-bold uppercase tracking-widest border-b border-slate-300 pb-1 mb-3">
-            Werdykt
-          </h2>
+          <h2 className="text-sm font-bold uppercase tracking-[0.12em] border-b border-slate-300 pb-1 mb-3">Werdykt</h2>
           {!verdict ? (
             <p className="text-xs text-slate-500 italic">Przesłuchanie w toku — brak jeszcze werdyktu.</p>
           ) : verdictReasoning ? (
             <div className="space-y-4 text-xs">
               <p>
-                <span className="font-bold uppercase tracking-widest text-[10px] text-slate-500">
+                <span className="font-bold uppercase tracking-[0.12em] text-[10px] text-slate-500">
                   {verdictReasoning.accusedId === null ? 'Sprawa nierozstrzygnięta' : 'Akt oskarżenia'}
                 </span>
                 <br />
                 <span className="font-bold text-base">{verdictReasoning.accusedName}</span>
-                {namesLegalArticle(verdictReasoning.charge) ? ` — ${verdictReasoning.charge}` : ` — ${CHARGE_UNSETTLED}`}
+                {namesLegalArticle(verdictReasoning.charge)
+                  ? ` — ${verdictReasoning.charge}`
+                  : ` — ${CHARGE_UNSETTLED}`}
               </p>
               {verdictReasoning.chargeReview && (
                 <p className="text-xs font-bold mb-1">[KWALIFIKACJA WYMAGA PRZEGLĄDU]</p>
@@ -276,22 +282,22 @@ export function PrintableProtocol({
               )}
               {verdictReasoning.relationAnalysis === 'unavailable' && (
                 <p className="text-slate-600 leading-relaxed italic">
-                  Nie ustalono faktów z akt sprawy — zeznań nie porównano z dowodami, więc protokół nie zawiera
-                  kłamstw obalonych dowodami.
+                  Nie ustalono faktów z akt sprawy — zeznań nie porównano z dowodami, więc protokół nie zawiera kłamstw
+                  obalonych dowodami.
                 </p>
               )}
               {/* Uzasadnienie i motyw. */}
               {verdictReasoning.justification && (
                 <div>
-                  <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">
-                    Uzasadnienie
-                  </p>
+                  <p className="font-bold uppercase tracking-[0.12em] text-[10px] text-slate-500 mb-1">Uzasadnienie</p>
                   {verdictReasoning.justificationBasis && verdictReasoning.justificationBasis.length > 0 ? (
                     <>
                       <p className="text-[10px] text-slate-500 mb-0.5">Podstawa wskazania — ustalenia z protokołu:</p>
                       <ul className="list-disc pl-5 space-y-0.5 mb-1.5">
                         {verdictReasoning.justificationBasis.map((b, i) => (
-                          <li key={i} className="leading-relaxed">{b}</li>
+                          <li key={i} className="leading-relaxed">
+                            {b}
+                          </li>
                         ))}
                       </ul>
                       {verdictReasoning.justificationAssessment && (
@@ -307,7 +313,7 @@ export function PrintableProtocol({
                 </div>
               )}
               <div>
-                <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">
+                <p className="font-bold uppercase tracking-[0.12em] text-[10px] text-slate-500 mb-1">
                   {verdictReasoning.motive && verdictReasoning.motiveSource === 'inferred'
                     ? 'Motyw — wniosek z materiału'
                     : 'Ustalony motyw'}
@@ -323,13 +329,18 @@ export function PrintableProtocol({
               </div>
               {(verdictReasoning.admissions ?? []).length > 0 && (
                 <div>
-                  <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">Przyznanie się</p>
+                  <p className="font-bold uppercase tracking-[0.12em] text-[10px] text-slate-500 mb-1">
+                    Przyznanie się
+                  </p>
                   <ul className="list-disc pl-4 space-y-0.5">
                     {(verdictReasoning.admissions ?? []).map((a, i) => (
                       <li key={i}>
                         {/* Przyznanie do czynu i do elementu są oznaczone inaczej. */}
                         <span className="font-bold">{suspectName(a.suspectId)}</span>
-                        <span className="uppercase tracking-widest text-[9px] text-slate-600"> ({a.scope === 'element' ? 'element czynu' : 'do czynu'})</span>
+                        <span className="uppercase tracking-[0.12em] text-[9px] text-slate-600">
+                          {' '}
+                          ({a.scope === 'element' ? 'element czynu' : 'do czynu'})
+                        </span>
                         {a.scope === 'element' && a.label ? ` — ${a.label}` : ''}: „{a.statement}”
                       </li>
                     ))}
@@ -351,7 +362,7 @@ export function PrintableProtocol({
               )}
               {verdictReasoning.establishedFacts.length > 0 && (
                 <div>
-                  <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">
+                  <p className="font-bold uppercase tracking-[0.12em] text-[10px] text-slate-500 mb-1">
                     Ustalone fakty
                   </p>
                   <ul className="list-disc pl-4 space-y-0.5">
@@ -367,18 +378,29 @@ export function PrintableProtocol({
               )}
               {/* Kłamstwa każdej osoby, także zerowe. */}
               <div>
-                <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">Wykryte kłamstwa</p>
+                <p className="font-bold uppercase tracking-[0.12em] text-[10px] text-slate-500 mb-1">
+                  Wykryte kłamstwa
+                </p>
                 <ul className="list-disc pl-4 space-y-1">
                   {caseData.suspects.map((s) => {
                     const lies = verdictReasoning.detectedLies.filter((l) => l.suspectId === s.id);
                     return (
                       <li key={s.id}>
-                        <span className="font-bold">{s.fullName}</span> — {countLabel(lies.length, 'kłamstwo', 'kłamstwa', 'kłamstw')}
+                        <span className="font-bold">{s.fullName}</span> —{' '}
+                        {countLabel(lies.length, 'kłamstwo', 'kłamstwa', 'kłamstw')}
                         {lies.map((l, i) => (
                           <span key={i} className="block pl-2 text-slate-700">
                             „{l.statement}” — obala: {l.evidenceContradicting}
-                            {l.relevance === 'charge' ? ' (istotne dla zarzutu)' : l.relevance === 'side' ? ' (sprawa uboczna)' : ''}
-                            {l.source === 'engine' ? ' [reguła silnika]' : l.source === 'model' ? ' [analiza, zweryfikowane]' : ''}
+                            {l.relevance === 'charge'
+                              ? ' (istotne dla zarzutu)'
+                              : l.relevance === 'side'
+                                ? ' (sprawa uboczna)'
+                                : ''}
+                            {l.source === 'engine'
+                              ? ' [reguła silnika]'
+                              : l.source === 'model'
+                                ? ' [analiza, zweryfikowane]'
+                                : ''}
                           </span>
                         ))}
                       </li>
@@ -388,7 +410,7 @@ export function PrintableProtocol({
               </div>
               {verdictReasoning.logicalChain.length > 0 && (
                 <div>
-                  <p className="font-bold uppercase tracking-widest text-[10px] text-slate-500 mb-1">
+                  <p className="font-bold uppercase tracking-[0.12em] text-[10px] text-slate-500 mb-1">
                     Łańcuch rozumowania
                   </p>
                   <ol className="list-decimal pl-4 space-y-0.5">

@@ -1,9 +1,4 @@
-/**
- * Ocena każdej przesłuchiwanej osoby osobno: materiał, który jej dotyczy, i stanowisko prokuratora. Bez
- * wskazanego sprawcy każda osoba dostaje stanowisko z własnego materiału. Dowód przypisujemy najpierw osobie,
- * której go przedstawiono, a dopiero potem według danych sprawy. Fakty oczyszczające nie liczą się do
- * sprzeczności.
- */
+/** Ocena każdej przesłuchiwanej osoby osobno: materiał, który jej dotyczy, i stanowisko prokuratora. */
 
 import type {
   CaseData,
@@ -23,10 +18,7 @@ import { countLabel } from './plural';
 import { genitiveOf } from './polishNames';
 import { sameQuote, sharedTokenCount } from './textLabels';
 
-/**
- * Stanowisko wobec osoby. `not_interrogated` i `not_assessed` wynikają z protokołu i ze stanu analizy, a nie z
- * werdyktu modelu.
- */
+/** Stanowisko wobec osoby. */
 export type Standing = 'accused' | 'cleared' | 'unresolved' | 'not_interrogated' | 'not_assessed';
 
 export interface SuspectAssessment {
@@ -82,10 +74,7 @@ export interface ContradictionTally {
   crossTotal: number;
 }
 
-/**
- * Liczniki z jednej listy (`caseContradictions`). Nagłówek to suma kart; rozbieżność dwóch świadków liczy się w
- * nagłówku raz.
- */
+/** Liczniki z jednej listy (`caseContradictions`); nagłówek to suma kart. */
 export function contradictionTally(list: CaseContradiction[], suspectIds: string[]): ContradictionTally {
   const perSuspect: Record<string, number> = Object.fromEntries(suspectIds.map((id) => [id, 0]));
   const crossPerSuspect: Record<string, number> = Object.fromEntries(suspectIds.map((id) => [id, 0]));
@@ -113,16 +102,15 @@ export function contradictionDetails(
   );
   return contradictionsFor(nodes, suspectId).map((n) => {
     const fromCase = evidence.find((e) => e.id === n.id);
-    // Notę z przesłuchania dopasowujemy po jednym wspólnym rdzeniu, a gdy się nie uda — bierzemy ostatnią notę
-    // tej osoby.
+    // Notę z przesłuchania dopasowujemy po wspólnym rdzeniu, a w razie braku bierzemy ostatnią.
     const matched = notes.find((m) => sharedTokenCount(m.contradictionNote ?? '', n.label, 4) >= 1);
     const note = (matched ?? notes[notes.length - 1])?.contradictionNote;
     const basis = fromCase
       ? `Dowód ${inQuotes(fromCase.label)} przeczy tej wersji.`
-      : note ??
+      : (note ??
         ((n.refutesClaimOf ?? []).includes(suspectId)
           ? 'Twierdzenie obalone materiałem sprawy.'
-          : 'Wersja niezgodna z pozostałym materiałem.');
+          : 'Wersja niezgodna z pozostałym materiałem.'));
     return { label: n.label, ...(n.quote ? { said: n.quote } : {}), basis };
   });
 }
@@ -135,7 +123,7 @@ export function exculpatoryFor(nodes: TestimonyNode[], suspectId: string): Testi
       !n.admission &&
       // Dowód, który obalił twierdzenie osoby, nie jest na jej karcie oczyszczający.
       !(n.refutesClaimOf ?? []).includes(suspectId) &&
-      (n.outcomeBy && n.outcomeBy.length > 0 ? n.outcomeBy : n.suspects ?? []).includes(suspectId)
+      (n.outcomeBy && n.outcomeBy.length > 0 ? n.outcomeBy : (n.suspects ?? [])).includes(suspectId)
   );
 }
 
@@ -158,7 +146,8 @@ function admissionsFor(
     found.push({ quote: q, act });
   };
   for (const a of reasoning?.admissions ?? []) if (a.suspectId === suspectId) push(a.statement, a.scope !== 'element');
-  for (const n of nodes ?? []) if (n.admission && (n.saidBy ?? []).includes(suspectId)) push(n.quote, n.admissionScope !== 'element');
+  for (const n of nodes ?? [])
+    if (n.admission && (n.saidBy ?? []).includes(suspectId)) push(n.quote, n.admissionScope !== 'element');
   found.sort((a, b) => Number(b.act) - Number(a.act));
   return { quotes: found.map((x) => x.quote), actAdmitted: found.some((x) => x.act) };
 }
@@ -171,7 +160,7 @@ export function incriminatingContradictions(nodes: TestimonyNode[]): TestimonyNo
 /** Sprzeczności osoby: po `outcomeBy`, a gdy go brak — po podmiocie faktu. */
 export function contradictionsFor(nodes: TestimonyNode[], suspectId: string): TestimonyNode[] {
   return incriminatingContradictions(nodes).filter((n) =>
-    (n.outcomeBy && n.outcomeBy.length > 0 ? n.outcomeBy : n.suspects ?? []).includes(suspectId)
+    (n.outcomeBy && n.outcomeBy.length > 0 ? n.outcomeBy : (n.suspects ?? [])).includes(suspectId)
   );
 }
 
@@ -259,10 +248,7 @@ function runtimeEvidenceTargets(messages: Message[]): Map<string, string> {
   return out;
 }
 
-/**
- * Przypisanie dowodu do osoby według priorytetu. Dowód przedstawiony konkretnej osobie należy tylko do niej;
- * dane sprawy liczą się dopiero bez tego. Zwraca źródło przypisania albo `null`.
- */
+/** Przypisanie dowodu do osoby według priorytetu. */
 function joinSource(
   e: Evidence,
   suspectId: string,
@@ -310,7 +296,9 @@ function incriminatingParts(a: SuspectAssessment): string[] {
     parts.push(`${countLabel(evidenceLies, 'kłamstwo', 'kłamstwa', 'kłamstw')} w konfrontacji z dowodami`);
   }
   if (a.crossWitnessConflicts.length > 0) {
-    parts.push(`${countLabel(a.crossWitnessConflicts.length, 'rozbieżność', 'rozbieżności', 'rozbieżności')} z innymi świadkami`);
+    parts.push(
+      `${countLabel(a.crossWitnessConflicts.length, 'rozbieżność', 'rozbieżności', 'rozbieżności')} z innymi świadkami`
+    );
   }
   return parts;
 }
@@ -361,10 +349,7 @@ function deriveStanding(a: SuspectAssessment): { standing: Standing; summary: st
   return { standing: 'unresolved', summary: 'Brak materiału obciążającego, brak niezależnego potwierdzenia.' };
 }
 
-/**
- * Materiał tylko oczyszcza osobę: jest potwierdzenie, a nie ma sprzeczności obciążających, kłamstw o czyn ani
- * przyznania. Rozbieżność ze wskazanym sprawcą jej nie obciąża.
- */
+/** Materiał tylko oczyszcza osobę: jest potwierdzenie, a nie ma nic obciążającego. */
 function onlyExculpatory(a: SuspectAssessment, accusedId: string): boolean {
   if (a.exculpatory.length === 0 && a.confirmedFacts.length === 0) return false;
   if (a.contradictionCount > 0 || a.chargeLies > 0 || a.admissions.length > 0) return false;
@@ -373,10 +358,7 @@ function onlyExculpatory(a: SuspectAssessment, accusedId: string): boolean {
   );
 }
 
-/**
- * Osoba z przyznaniem do czynu, której werdykt nie wskazał, nie jest „oczyszczona”. Przyznanie do elementu nie
- * zmienia stanowiska, tylko trafia do opisu.
- */
+/** Osoba z przyznaniem do czynu, której werdykt nie wskazał, nie jest „oczyszczona”. */
 function admissionNotChosen(a: SuspectAssessment): { standing: Standing; summary: string } {
   return {
     standing: 'unresolved',
@@ -385,7 +367,10 @@ function admissionNotChosen(a: SuspectAssessment): { standing: Standing; summary
 }
 
 /** Dopisuje do opisu przyznanie do elementu czynu. */
-function withElementAdmission(a: SuspectAssessment, r: { standing: Standing; summary: string }): { standing: Standing; summary: string } {
+function withElementAdmission(
+  a: SuspectAssessment,
+  r: { standing: Standing; summary: string }
+): { standing: Standing; summary: string } {
   if (a.actAdmitted || a.admissions.length === 0 || r.standing === 'accused') return r;
   if (r.summary.includes(a.admissions[0])) return r;
   return { ...r, summary: `${r.summary} Zarejestrowano przyznanie się do elementu czynu: „${a.admissions[0]}".` };
@@ -417,10 +402,7 @@ function notAssessed(a: SuspectAssessment): { standing: Standing; summary: strin
   };
 }
 
-/**
- * Stanowisko wobec osoby, w kolejności: ocena modelu dla tej osoby, wskazanie jej jako sprawcy, wskazanie kogoś
- * innego, wyprowadzenie z materiału.
- */
+/** Stanowisko wobec osoby: ocena modelu, wskazanie sprawcy albo wniosek z materiału. */
 function resolveStanding(
   a: SuspectAssessment,
   caseData: CaseData,
@@ -430,8 +412,7 @@ function resolveStanding(
   if (!reasoning) return derived;
   const otherAccused = !!reasoning.accusedId && reasoning.accusedId !== a.suspectId;
 
-  // Po awarii analizy zostaje brak wyjaśnień i wskazanie z reguły przyznania; reszta dostaje stan „nie
-  // oceniono”.
+  // Po awarii analizy zostaje brak wyjaśnień i wskazanie z reguły przyznania; reszta dostaje stan „nie oceniono”.
   if (reasoning.analysisFailed && reasoning.accusedId !== a.suspectId) {
     return derived.standing === 'not_interrogated' ? derived : notAssessed(a);
   }
@@ -443,7 +424,10 @@ function resolveStanding(
     if (entry.standing === 'unresolved' && otherAccused && onlyExculpatory(a, reasoning.accusedId as string)) {
       return { standing: 'cleared', summary: clearedByOtherSummary(a, caseData, reasoning) };
     }
-    return withElementAdmission(a, { standing: entry.standing as Standing, summary: entry.summary?.trim() || derived.summary });
+    return withElementAdmission(a, {
+      standing: entry.standing as Standing,
+      summary: entry.summary?.trim() || derived.summary,
+    });
   }
 
   if (reasoning.accusedId && reasoning.accusedId === a.suspectId) {
@@ -486,12 +470,16 @@ export function assessSuspects(input: AssessSuspectsInput): SuspectAssessment[] 
 
   const findings = input.findings;
   // Przed werdyktem karta pokazuje ustalenia silnika.
-  const lieSource = reasoning ? reasoning.detectedLies ?? [] : findings ? toDetectedLies(findings, caseData) : [];
+  const lieSource = reasoning ? (reasoning.detectedLies ?? []) : findings ? toDetectedLies(findings, caseData) : [];
   const lies = lieSource.map((lie) => ({
     lie,
     owner: lieOwner(lie, known, runtimeTargets, byId),
   }));
-  const support = reasoning ? reasoning.crossWitnessSupport ?? [] : findings ? toWitnessSupport(findings, caseData) : [];
+  const support = reasoning
+    ? (reasoning.crossWitnessSupport ?? [])
+    : findings
+      ? toWitnessSupport(findings, caseData)
+      : [];
 
   return suspects.map((s) => {
     const confrontedEvidence: Array<{ id: string; label: string }> = [];
@@ -523,10 +511,16 @@ export function assessSuspects(input: AssessSuspectsInput): SuspectAssessment[] 
       confrontedEvidence,
       unconfrontedEvidence,
       // Z ustaleniami: wersja obalona późniejszą wersją tej samej osoby. Bez nich — z węzłów grafu.
-      contradictionCount: findings ? ownInternal.length + ownInconsistencies.length : contradictionsFor(nodes, s.id).length,
+      contradictionCount: findings
+        ? ownInternal.length + ownInconsistencies.length
+        : contradictionsFor(nodes, s.id).length,
       contradictions: findings
         ? [
-            ...ownInternal.map((l) => ({ label: LIE_LABEL.internal, said: l.lie.statement, basis: l.lie.evidenceContradicting })),
+            ...ownInternal.map((l) => ({
+              label: LIE_LABEL.internal,
+              said: l.lie.statement,
+              basis: l.lie.evidenceContradicting,
+            })),
             ...ownInconsistencies.map((l) => ({
               label: LIE_LABEL.inconsistency,
               said: quotedWithClock(l.statement, l.statementClock).slice(1, -1),
@@ -544,7 +538,9 @@ export function assessSuspects(input: AssessSuspectsInput): SuspectAssessment[] 
         const { quotes, actAdmitted } = admissionsFor(s.id, nodes, reasoning ?? null);
         return { admissions: quotes, actAdmitted };
       })(),
-      exculpatory: findings ? confirmedByEvidence : exculpatoryFor(nodes, s.id).map((n) => ({ id: n.id, label: n.label })),
+      exculpatory: findings
+        ? confirmedByEvidence
+        : exculpatoryFor(nodes, s.id).map((n) => ({ id: n.id, label: n.label })),
       ...(findings && alibiEvidence.length > 0 ? { alibi: alibiEvidence } : {}),
       // Potwierdzenie liczy się osobie, której wersję potwierdzono (`about`).
       confirmedFacts: support.filter((f) => (f.about ? f.about === s.id : (f.confirmedBy ?? []).includes(s.id))),
@@ -561,11 +557,7 @@ export function assessSuspects(input: AssessSuspectsInput): SuspectAssessment[] 
 }
 
 /** Zdanie zamykające dla osoby — stały szablon odmieniony według płci. Bez osoby w sprawie używamy id. */
-export function closingStatement(
-  a: SuspectAssessment,
-  caseData: CaseData,
-  reasoning: VerdictReasoning | null
-): string {
+export function closingStatement(a: SuspectAssessment, caseData: CaseData, reasoning: VerdictReasoning | null): string {
   const suspect = (caseData?.suspects ?? []).find((s) => s.id === a.suspectId);
   const fullName = suspect?.fullName?.trim() || a.suspectId;
   const f = suspect?.gender === 'F';
@@ -584,7 +576,9 @@ export function closingStatement(
 
   if (a.standing === 'not_assessed') {
     const parts = incriminatingParts(a);
-    const head = wobec('nie zajęto stanowiska — pełnej analizy materiału nie udało się przeprowadzić z przyczyn technicznych.');
+    const head = wobec(
+      'nie zajęto stanowiska — pełnej analizy materiału nie udało się przeprowadzić z przyczyn technicznych.'
+    );
     return parts.length > 0
       ? `${head} Z samego protokołu ustalono: ${parts.join(', ')}.`
       : `${head} Materiał wymaga ponownego wygenerowania analizy.`;
@@ -627,7 +621,8 @@ export function closingStatement(
 
   if (a.standing === 'cleared') {
     const head = wobec('nie stwierdzono podstaw do postawienia zarzutu.');
-    if ((a.alibi ?? []).length > 0) return `${head} Alibi potwierdza dowód: ${a.alibi!.map((e) => e.label).join(', ')}.`;
+    if ((a.alibi ?? []).length > 0)
+      return `${head} Alibi potwierdza dowód: ${a.alibi!.map((e) => e.label).join(', ')}.`;
     return a.confirmedFacts.length > 0
       ? `${head} Wersję ${osoba} potwierdzają inni świadkowie — ${countLabel(
           a.confirmedFacts.length,
@@ -643,16 +638,27 @@ export function closingStatement(
   const support = [
     ...((a.alibi ?? []).length > 0 ? [`alibi potwierdza dowód: ${a.alibi!.map((e) => e.label).join(', ')}`] : []),
     ...(a.exculpatory.length > (a.alibi ?? []).length
-      ? [`wersję potwierdza dowód: ${a.exculpatory.filter((e) => !(a.alibi ?? []).some((x) => x.id === e.id)).map((e) => e.label).join(', ')}`]
+      ? [
+          `wersję potwierdza dowód: ${a.exculpatory
+            .filter((e) => !(a.alibi ?? []).some((x) => x.id === e.id))
+            .map((e) => e.label)
+            .join(', ')}`,
+        ]
       : []),
-    ...(a.confirmedFacts.length > 0 ? [`wersję potwierdzają inni świadkowie (${countLabel(a.confirmedFacts.length, 'fakt', 'fakty', 'faktów')})`] : []),
+    ...(a.confirmedFacts.length > 0
+      ? [`wersję potwierdzają inni świadkowie (${countLabel(a.confirmedFacts.length, 'fakt', 'fakty', 'faktów')})`]
+      : []),
   ];
   if (parts.length === 0 && support.length > 0) {
-    return wobec(`brak materiału obciążającego; ${support.join('; ')}. Prokurator nie uznał tego za wystarczające do oczyszczenia.`);
+    return wobec(
+      `brak materiału obciążającego; ${support.join('; ')}. Prokurator nie uznał tego za wystarczające do oczyszczenia.`
+    );
   }
   const head =
     parts.length > 0
-      ? wobec(`materiał pozostaje niejednoznaczny: ${parts.join(', ')}${support.length > 0 ? `; zarazem ${support.join('; ')}` : ''}.`)
+      ? wobec(
+          `materiał pozostaje niejednoznaczny: ${parts.join(', ')}${support.length > 0 ? `; zarazem ${support.join('; ')}` : ''}.`
+        )
       : wobec('materiał pozostaje niejednoznaczny — brak materiału obciążającego i brak niezależnego potwierdzenia.');
   return `${head} Nie pozwala on ani obciążyć, ani oczyścić ${osoba}.`;
 }

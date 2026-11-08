@@ -1,13 +1,32 @@
-/**
- * Ustalenia sprawy liczone z faktów zeznań i dowodów: kłamstwa, rozbieżności, potwierdzenia i przyznania. Z tej
- * jednej listy korzystają raport, graf, oś czasu i karty osób.
- */
+/** Ustalenia sprawy liczone z faktów zeznań i dowodów: kłamstwa, rozbieżności, potwierdzenia i przyznania. */
 
 import type { CaseData, CrossWitnessContradiction, SuspectId, VerdictReasoning } from '../types';
 import { cleanQuote } from './quoteClean';
 import { inQuotes } from './quoteParts';
-import { ANYONE, LOCATION_PREDICATES, isHomePlace, normKey, onAxis, placeRelation, sameObject, sameWordForm, spanOf, type CaseRegistry, type Fact, type Span, strictlyWithin } from './facts';
-import { SAME_MOMENT_MIN, alignedTo, chargeRelevance, relate, touchesCrimeObject, withOwnTime, type RelationContext } from './factRelations';
+import {
+  ANYONE,
+  LOCATION_PREDICATES,
+  isHomePlace,
+  normKey,
+  onAxis,
+  placeRelation,
+  sameObject,
+  sameWordForm,
+  spanOf,
+  type CaseRegistry,
+  type Fact,
+  type Span,
+  strictlyWithin,
+} from './facts';
+import {
+  SAME_MOMENT_MIN,
+  alignedTo,
+  chargeRelevance,
+  relate,
+  touchesCrimeObject,
+  withOwnTime,
+  type RelationContext,
+} from './factRelations';
 import { clockMentioned } from './polishClock';
 import { sharedTokenCount } from './textLabels';
 import { ACTION_KIND, factLabel, spokenObjectName } from './factLabel';
@@ -29,10 +48,7 @@ export interface EngineLie {
   basis: string;
   basisFactId: string;
   relevance: 'charge' | 'side';
-  /**
-   * `evidence` — obalone dowodem, `internal` — osoba najpierw zaprzeczyła, potem przyznała, `inconsistency` —
-   * dwie wykluczające się wersje bez wskazania, która jest fałszywa.
-   */
+  /** Rodzaj kłamstwa: obalone dowodem, odwołane przez osobę albo dwie wykluczające się wersje. */
   kind: 'evidence' | 'internal' | 'inconsistency';
   /** Wszystkie fakty tej sprzeczności po scaleniu powtórzeń. */
   factIds?: string[];
@@ -95,7 +111,13 @@ export interface Findings {
   corroborations?: Corroboration[];
 }
 
-export const EMPTY_FINDINGS: Findings = { lies: [], crossWitness: [], confirmations: [], witnessSupport: [], admissions: [] };
+export const EMPTY_FINDINGS: Findings = {
+  lies: [],
+  crossWitness: [],
+  confirmations: [],
+  witnessSupport: [],
+  admissions: [],
+};
 
 /** Id rozbieżności wyprowadzonej z faktów: `xfact:<id A>|<id B>`. */
 const CROSS_PREFIX = 'xfact:';
@@ -106,7 +128,10 @@ export function crossWitnessFactIds(c: CrossWitnessContradiction): string[] {
 }
 
 /** Scala rozbieżności tych samych dwóch osób dotyczące jednej sprawy w jedną pozycję. */
-function consolidateCross(list: CrossWitnessContradiction[], same: (a: string, b: string) => boolean): CrossWitnessContradiction[] {
+function consolidateCross(
+  list: CrossWitnessContradiction[],
+  same: (a: string, b: string) => boolean
+): CrossWitnessContradiction[] {
   const parent = new Map<string, string>();
   const find = (x: string): string => {
     const p = parent.get(x) ?? x;
@@ -134,7 +159,10 @@ function consolidateCross(list: CrossWitnessContradiction[], same: (a: string, b
     const more: Array<{ suspectId: SuspectId; text: string; id: string }> = [];
     for (const c of group) {
       const [a, b] = crossWitnessFactIds(c);
-      for (const [id, st] of [[a, c.statementA], [b, c.statementB]] as const) {
+      for (const [id, st] of [
+        [a, c.statementA],
+        [b, c.statementB],
+      ] as const) {
         if (!id || shown.has(id)) continue;
         // Pomijamy parafrazy już pokazanej wypowiedzi.
         if ([...shown].some((s) => same(s, id)) || more.some((m) => same(m.id, id))) continue;
@@ -191,10 +219,7 @@ export function factTopic(f: Fact, caseData: CaseData): string {
   return `${PREDICATE_TOPIC[f.predicate]} — ${nameOf(f.subject, caseData)}`;
 }
 
-/**
- * Istotność kłamstwa liczona z faktu dowodu: kłamstwo, które odsuwa osobę od miejsca zdarzenia, jest sprawą
- * uboczną.
- */
+/** Istotność kłamstwa z faktu dowodu; kłamstwo odsuwające od miejsca zdarzenia jest sprawą uboczną. */
 function evidenceLieRelevance(claim: Fact, evidence: Fact, ctx: RelationContext): 'charge' | 'side' {
   if (claim.predicate === 'violence') return 'charge';
   return chargeRelevance(alignedTo(claim, evidence), ctx);
@@ -208,7 +233,8 @@ function clockOf(f: Fact, ctx?: RelationContext): string | undefined {
   if (ends.every((m) => clockMentioned(m, f.quote))) return undefined;
   const toEnd = t.to !== undefined && (f.untilEnd || (!!ctx && onAxis(t.to, ctx.axis) >= ctx.axis.length - 1));
   if (t.from !== undefined && (t.to === undefined || toEnd)) return `od ${minutesToTime(t.from)}`;
-  if (t.from !== undefined && t.to !== undefined && t.from !== t.to) return `${minutesToTime(t.from)}–${minutesToTime(t.to)}`;
+  if (t.from !== undefined && t.to !== undefined && t.from !== t.to)
+    return `${minutesToTime(t.from)}–${minutesToTime(t.to)}`;
   if (t.from === undefined && t.to !== undefined) return `do ${minutesToTime(t.to)}`;
   return minutesToTime((t.from ?? t.to)!);
 }
@@ -231,17 +257,17 @@ function disputeRelevance(a: Fact, b: Fact, ctx: RelationContext): 'charge' | 's
   return chargeRelevance(a, ctx) === 'charge' || chargeRelevance(b, ctx) === 'charge' ? 'charge' : 'side';
 }
 
-/**
- * Przyznanie wynikające z jednego faktu albo `null`. Przyznaniem jest twierdzenie o sobie: przemoc wobec ofiary
- * (czyn) albo czynność będąca elementem czynu.
- */
+/** Przyznanie wynikające z jednego faktu albo `null`. */
 export function admissionFromFact(f: Fact, ctx: RelationContext, actAdmitted = false): EngineAdmission | null {
   return isTestimony(f) ? admissionOf(f, ctx, actAdmitted) : null;
 }
 
 /** Czy fakt opisuje sam atak na ofiarę. */
 export function describesAttack(f: Fact): boolean {
-  return (f.predicate === 'violence' && f.object === 'victim') || (f.crimeLink === 'act' && (f.predicate === 'violence' || f.predicate === 'action'));
+  return (
+    (f.predicate === 'violence' && f.object === 'victim') ||
+    (f.crimeLink === 'act' && (f.predicate === 'violence' || f.predicate === 'action'))
+  );
 }
 
 /** `actAdmitted` — osoba przyznała się do ataku w tej albo innej odpowiedzi. */
@@ -263,11 +289,7 @@ export function fittingLabel(f: Pick<Fact, 'label' | 'quote'>): string | undefin
   return label && sharedTokenCount(label, f.quote, 4) > 0 ? label : undefined;
 }
 
-/**
- * Czy czynność jest elementem czynu: zabranie rzeczy ofiary albo narzędzia, ukrycie ciała, zacieranie śladów.
- * Czynność sprzed okna zgonu (poza narzędziem) nie jest elementem, a ukrycie zwykłej rzeczy liczy się dopiero
- * po czynie i z kategorią „element”.
- */
+/** Czy czynność jest elementem czynu: zabranie rzeczy ofiary albo narzędzia, ukrycie ciała, zacieranie śladów. */
 export function elementOfAct(f: Fact, ctx: RelationContext, actAdmitted = false): boolean {
   if (f.predicate !== 'action' || (f.actionType !== 'take' && f.actionType !== 'conceal')) return false;
   const weapon = ctx.registry.objects.find((o) => o.key === f.object)?.role === 'weapon';
@@ -310,14 +332,15 @@ export function closeOpenStays<T extends Fact>(claims: T[], ctx: RelationContext
     let { to } = f.time;
     let untilEnd = !!f.untilEnd;
     let derivedTo = false;
-    // Pobyt „do końca”, po którym ta sama odpowiedź przenosi osobę gdzie indziej, kończy się w chwili tego
-    // ruchu.
+    // Pobyt „do końca”, po którym ta sama odpowiedź przenosi osobę gdzie indziej, kończy się w chwili tego ruchu.
     if (untilEnd) {
       const moves = mine.filter(
         (g) =>
           sameAnswer(g, 'after') &&
           !!g.place &&
-          ((g.predicate !== 'departure' && LOCATION_PREDICATES.has(g.predicate) && placeRelation(f.place, g.place, ctx.registry) !== 'same') ||
+          ((g.predicate !== 'departure' &&
+            LOCATION_PREDICATES.has(g.predicate) &&
+            placeRelation(f.place, g.place, ctx.registry) !== 'same') ||
             (g.predicate === 'departure' && placeRelation(f.place, g.place, ctx.registry) === 'same'))
       );
       if (moves.length > 0) {
@@ -332,21 +355,33 @@ export function closeOpenStays<T extends Fact>(claims: T[], ctx: RelationContext
     const changed = untilEnd !== !!f.untilEnd;
     // „Resztę wieczoru” z godziną z innego zdania liczymy od ostatniej chwili opowiedzianej wcześniej.
     const borrowedStart = untilEnd && !!f.timeBorrowed && from !== undefined;
-    const reshaped = (time: { from?: number; to?: number }, flags: { derivedFrom?: boolean; derivedTo?: boolean }): T => {
+    const reshaped = (
+      time: { from?: number; to?: number },
+      flags: { derivedFrom?: boolean; derivedTo?: boolean }
+    ): T => {
       const { untilEnd: _dropped, time: _old, ...rest } = f;
       void _dropped;
       void _old;
       const hasTime = time.from !== undefined || time.to !== undefined;
-      return { ...(rest as unknown as T), ...(hasTime ? { time } : {}), ...(untilEnd ? { untilEnd: true } : {}), ...flags };
+      return {
+        ...(rest as unknown as T),
+        ...(hasTime ? { time } : {}),
+        ...(untilEnd ? { untilEnd: true } : {}),
+        ...flags,
+      };
     };
     if (untilEnd && from !== undefined && !borrowedStart) return f;
-    if (from !== undefined && to !== undefined && !borrowedStart) return changed ? reshaped({ from, to }, derivedTo ? { derivedTo: true } : {}) : f;
+    if (from !== undefined && to !== undefined && !borrowedStart)
+      return changed ? reshaped({ from, to }, derivedTo ? { derivedTo: true } : {}) : f;
     if (from === undefined && to === undefined) return changed ? reshaped({}, {}) : f;
     // Granice z innych chwil tej osoby: pobyt w innym miejscu, wyjście z tego miejsca albo przyjście do niego.
     const different = (g: Fact) => {
       if (!g.place) return false;
       const relation = placeRelation(f.place, g.place, ctx.registry);
-      return relation === 'different' || (relation === 'unknown' && isHomePlace(f.place, ctx.registry) !== isHomePlace(g.place, ctx.registry));
+      return (
+        relation === 'different' ||
+        (relation === 'unknown' && isHomePlace(f.place, ctx.registry) !== isHomePlace(g.place, ctx.registry))
+      );
     };
     const same = (g: Fact) => !!g.place && placeRelation(f.place, g.place, ctx.registry) === 'same';
     const elsewhere = mine.filter(different).flatMap((g) => [g.time?.from, g.time?.to]);
@@ -358,8 +393,7 @@ export function closeOpenStays<T extends Fact>(claims: T[], ctx: RelationContext
       if (next === undefined) return changed ? reshaped({ from }, {}) : f;
       return reshaped({ from, to: next }, { derivedTo: true });
     }
-    // Pobyt do końca wieczoru bez początku zaczyna się po ostatniej chwili opowiedzianej wcześniej w tej samej
-    // odpowiedzi.
+    // Pobyt do końca wieczoru bez początku zaczyna się po ostatniej wcześniejszej chwili tej odpowiedzi.
     const end = to!;
     const narrated = untilEnd
       ? claims
@@ -375,7 +409,9 @@ export function closeOpenStays<T extends Fact>(claims: T[], ctx: RelationContext
           .flatMap((g) => [g.time?.from, g.time?.to])
       : [];
     const earlierHere = (g: Fact) =>
-      g.origin.kind === 'testimony' && g.origin.messageId === messageId && (f.pos === undefined || g.pos === undefined || g.pos < f.pos);
+      g.origin.kind === 'testimony' &&
+      g.origin.messageId === messageId &&
+      (f.pos === undefined || g.pos === undefined || g.pos < f.pos);
     const starts = (
       untilEnd
         ? [
@@ -432,7 +468,8 @@ export function observedWindows(u: Testimony, claims: Testimony[], ctx: Relation
     const sg = spanOf(g, ctx.axis, ctx.deathWindow);
     if (!sg) {
       // Pobyt bez godziny w tej samej odpowiedzi — przez czas wypowiedzi.
-      if (g.predicate === 'presence' && g.origin.messageId === u.origin.messageId && su) out.push({ lo: su.lo, hi: su.hi });
+      if (g.predicate === 'presence' && g.origin.messageId === u.origin.messageId && su)
+        out.push({ lo: su.lo, hi: su.hi });
       continue;
     }
     let w: Span;
@@ -466,10 +503,7 @@ export function observedWindows(u: Testimony, claims: Testimony[], ctx: Relation
   return out;
 }
 
-/**
- * Ustala, od kiedy obowiązują zaprzeczenia ruchu i pobyty bez godziny, na podstawie innych faktów tej samej
- * odpowiedzi.
- */
+/** Ustala, od kiedy obowiązują zaprzeczenia ruchu i pobyty bez godziny. */
 export function anchorStays<T extends Fact>(claims: T[], ctx: RelationContext): T[] {
   const axisEnd = (ctx.axis.start + ctx.axis.length - 1) % 1440;
   const timeOf = (g: Fact) => g.time?.from ?? g.time?.to;
@@ -512,25 +546,45 @@ export function anchorStays<T extends Fact>(claims: T[], ctx: RelationContext): 
       const start = f.time?.from;
       const end = start === undefined ? f.time?.to : undefined;
       if (!f.timeBorrowed && start !== undefined && f.time?.to !== undefined && start !== f.time.to) return f;
-      if (!f.timeBorrowed && start !== undefined && Math.abs(onAxis(start, ctx.axis) - onAxis(left, ctx.axis)) > SAME_MOMENT_MIN) return f;
+      if (
+        !f.timeBorrowed &&
+        start !== undefined &&
+        Math.abs(onAxis(start, ctx.axis) - onAxis(left, ctx.axis)) > SAME_MOMENT_MIN
+      )
+        return f;
       if (!f.timeBorrowed && end !== undefined && onAxis(end, ctx.axis) <= onAxis(left, ctx.axis)) return f;
       const keepEnd = !f.timeBorrowed && end !== undefined;
       const { timeBorrowed: _borrowed, ...rest } = f;
       void _borrowed;
-      return { ...(rest as unknown as T), time: { from: left, ...(keepEnd ? { to: end } : {}) }, relativeToAct: undefined };
+      return {
+        ...(rest as unknown as T),
+        time: { from: left, ...(keepEnd ? { to: end } : {}) },
+        relativeToAct: undefined,
+      };
     }
     const deniedDeparture = f.predicate === 'departure' && f.polarity === 'denied';
     // Zaprzeczone wyjście po opisanym wcześniej wyjściu z tego miejsca to w praktyce zaprzeczony powrót.
     if (deniedDeparture && f.place && f.pos !== undefined && !(f.time && !f.timeBorrowed)) {
       const here = f.place;
-      const atHere = (g: Fact) => !!g.place && placeRelation(g.place, here, ctx.registry) === 'same' && !strictlyWithin(g.place, here, ctx.registry);
+      const atHere = (g: Fact) =>
+        !!g.place &&
+        placeRelation(g.place, here, ctx.registry) === 'same' &&
+        !strictlyWithin(g.place, here, ctx.registry);
       const exit = claims
-        .filter((g) => sameAnswer(g) && g.predicate === 'departure' && atHere(g) && g.pos !== undefined && g.pos < f.pos!)
+        .filter(
+          (g) => sameAnswer(g) && g.predicate === 'departure' && atHere(g) && g.pos !== undefined && g.pos < f.pos!
+        )
         .map((g) => timeOf(g)!)
         .sort((x, y) => onAxis(y, ctx.axis) - onAxis(x, ctx.axis))[0];
       const back =
         exit !== undefined &&
-        claims.some((g) => sameAnswer(g) && g.predicate === 'arrival' && atHere(g) && onAxis(timeOf(g)!, ctx.axis) > onAxis(exit, ctx.axis));
+        claims.some(
+          (g) =>
+            sameAnswer(g) &&
+            g.predicate === 'arrival' &&
+            atHere(g) &&
+            onAxis(timeOf(g)!, ctx.axis) > onAxis(exit, ctx.axis)
+        );
       if (exit !== undefined && !back) {
         const { timeBorrowed: _borrowed, untilEnd: _until, relativeToAct: _relative, ...rest } = f;
         void _borrowed;
@@ -558,8 +612,11 @@ export function anchorStays<T extends Fact>(claims: T[], ctx: RelationContext): 
       latest(candidates, startOf) ??
       latest(candidates, timeOf);
     if (!anchor && ownEnd === undefined) return f;
-    const anchorAt = anchor ? startOf(anchor) ?? timeOf(anchor) : undefined;
-    const since = anchorAt !== undefined && (ownEnd === undefined || onAxis(anchorAt, ctx.axis) < onAxis(ownEnd, ctx.axis)) ? anchorAt : undefined;
+    const anchorAt = anchor ? (startOf(anchor) ?? timeOf(anchor)) : undefined;
+    const since =
+      anchorAt !== undefined && (ownEnd === undefined || onAxis(anchorAt, ctx.axis) < onAxis(ownEnd, ctx.axis))
+        ? anchorAt
+        : undefined;
     // Miejsce bez nazwy w zdaniu bierzemy z wcześniejszego pobytu albo z przyjścia do domu.
     const anchorPlace =
       anchor?.place &&
@@ -570,8 +627,7 @@ export function anchorStays<T extends Fact>(claims: T[], ctx: RelationContext): 
     const place = f.place ?? anchorPlace;
     if (deniedDeparture && !place) return f;
     if (deniedDeparture) {
-      // „Nie wychodziłam” to pobyt bez wyjścia — do własnej godziny końca, najbliższego wyjścia z tej
-      // odpowiedzi albo do końca okresu.
+      // „Nie wychodziłam” to pobyt bez wyjścia, do najbliższej znanej granicy.
       const after = (m: number) => since === undefined || onAxis(m, ctx.axis) > onAxis(since, ctx.axis);
       // Wyjście z pokoju nie jest wyjściem z domu.
       const exit = claims
@@ -579,14 +635,21 @@ export function anchorStays<T extends Fact>(claims: T[], ctx: RelationContext): 
           (g) =>
             sameAnswer(g) &&
             g.predicate === 'departure' &&
-            (!place || !g.place || (placeRelation(g.place, place, ctx.registry) === 'same' && !strictlyWithin(g.place, place, ctx.registry)))
+            (!place ||
+              !g.place ||
+              (placeRelation(g.place, place, ctx.registry) === 'same' && !strictlyWithin(g.place, place, ctx.registry)))
         )
         .map((g) => timeOf(g)!)
         .filter(after)
         .sort((x, y) => onAxis(x, ctx.axis) - onAxis(y, ctx.axis))[0];
       const span =
-        anchor?.predicate === 'presence' && !anchor.untilEnd && !strictlyWithin(anchor.place, place, ctx.registry) ? anchor.time : undefined;
-      const described = span?.from !== undefined && span.to !== undefined && span.from !== span.to && after(span.to) ? span.to : undefined;
+        anchor?.predicate === 'presence' && !anchor.untilEnd && !strictlyWithin(anchor.place, place, ctx.registry)
+          ? anchor.time
+          : undefined;
+      const described =
+        span?.from !== undefined && span.to !== undefined && span.from !== span.to && after(span.to)
+          ? span.to
+          : undefined;
       const end = ownEnd ?? exit ?? described;
       const untilEnd = end === undefined || (!!f.untilEnd && end === ownEnd);
       const { timeBorrowed: _borrowed, untilEnd: _until, ...rest } = f;
@@ -633,10 +696,7 @@ function sameMoment(a: Span, b: Span): boolean {
   return Math.min(a.hi, b.hi) > Math.max(a.lo, b.lo);
 }
 
-/**
- * Ostatnie wyjście z miejsca zaprzeczenia podane we wcześniejszych odpowiedziach, jeśli osoba później tam nie
- * wróciła.
- */
+/** Ostatnie wcześniejsze wyjście z miejsca zaprzeczenia, jeśli osoba tam nie wróciła. */
 function priorExit(f: Fact, claims: Fact[], ctx: RelationContext): number | undefined {
   if (f.origin.kind !== 'testimony' || !f.place) return undefined;
   const { speakerId, seq } = f.origin;
@@ -657,27 +717,36 @@ function priorExit(f: Fact, claims: Fact[], ctx: RelationContext): number | unde
     .map((g) => timeOf(g)!)
     .sort((x, y) => onAxis(y, ctx.axis) - onAxis(x, ctx.axis))[0];
   if (exit === undefined) return undefined;
-  const back = claims.some((g) => here(g) && g.predicate === 'arrival' && onAxis(timeOf(g)!, ctx.axis) > onAxis(exit, ctx.axis));
+  const back = claims.some(
+    (g) => here(g) && g.predicate === 'arrival' && onAxis(timeOf(g)!, ctx.axis) > onAxis(exit, ctx.axis)
+  );
   return back ? undefined : exit;
 }
 
 /** Czy nazwa przedmiotu pada w cytacie. */
 function objectNamedInQuote(object: string | undefined, quote: string, registry: CaseRegistry): boolean {
   if (!object || object === ANYONE || object === 'victim' || /^S[1-4]$/.test(object)) return false;
-  const name = object.startsWith('other:') ? object.slice(6) : registry.objects.find((o) => o.key === object)?.name ?? object.replace(/_/g, ' ');
-  const head = normKey(name).split(' ').filter((w) => w.length >= 3);
+  const name = object.startsWith('other:')
+    ? object.slice(6)
+    : (registry.objects.find((o) => o.key === object)?.name ?? object.replace(/_/g, ' '));
+  const head = normKey(name)
+    .split(' ')
+    .filter((w) => w.length >= 3);
   const said = normKey(quote).split(' ');
   return head.length > 0 && said.some((x) => sameWordForm(head[0], x));
 }
 
-/**
- * Ten sam element czynu opisany dwa razy: ta sama czynność na tym samym przedmiocie, w tym samym zdaniu albo
- * przedmiot jednego opisu wymieniony w drugim.
- */
+/** Ten sam element czynu opisany dwa razy (ta sama czynność na tym samym przedmiocie). */
 function sameElement(prev: Fact, c: Fact, registry: CaseRegistry): boolean {
   if (prev.predicate !== c.predicate || prev.actionType !== c.actionType) return false;
   if (sameObject(prev.object, c.object, registry) || sameFragment(prev, c)) return true;
-  if (prev.origin.kind === 'testimony' && c.origin.kind === 'testimony' && prev.origin.messageId === c.origin.messageId && sameSentence(prev, c)) return true;
+  if (
+    prev.origin.kind === 'testimony' &&
+    c.origin.kind === 'testimony' &&
+    prev.origin.messageId === c.origin.messageId &&
+    sameSentence(prev, c)
+  )
+    return true;
   return objectNamedInQuote(prev.object, c.quote, registry) || objectNamedInQuote(c.object, prev.quote, registry);
 }
 
@@ -687,7 +756,8 @@ export function sameSentence(a: Fact, b: Fact): boolean {
 
 /** Dwa cytaty tej samej odpowiedzi, które na siebie zachodzą. */
 function sameFragment(a: Fact, b: Fact): boolean {
-  if (a.origin.kind !== 'testimony' || b.origin.kind !== 'testimony' || a.origin.messageId !== b.origin.messageId) return false;
+  if (a.origin.kind !== 'testimony' || b.origin.kind !== 'testimony' || a.origin.messageId !== b.origin.messageId)
+    return false;
   if (a.pos === undefined || b.pos === undefined) {
     const qa = a.quote.toLowerCase();
     const qb = b.quote.toLowerCase();
@@ -706,7 +776,10 @@ export interface FindingsInput {
 export function deriveFindings(input: FindingsInput): Findings {
   const { ctx, caseData } = input;
   const claims = closeOpenStays(anchorStays(input.claims.filter(isTestimony), ctx), ctx).sort(chronological);
-  const evidence = input.evidenceFacts.filter((f) => f.origin.kind === 'evidence').slice().sort(byId);
+  const evidence = input.evidenceFacts
+    .filter((f) => f.origin.kind === 'evidence')
+    .slice()
+    .sort(byId);
 
   const lies: EngineLie[] = [];
   const confirmations: Confirmation[] = [];
@@ -781,7 +854,13 @@ export function deriveFindings(input: FindingsInput): Findings {
   const refutedByEvidence = new Set(lies.map((l) => l.claimId));
   const supported: Array<{ claim: Testimony; evidenceId: string }> = [];
   for (const c of claims) {
-    if (c.subject !== c.origin.speakerId || c.polarity !== 'affirmed' || !LOCATION_PREDICATES.has(c.predicate) || c.habitual) continue;
+    if (
+      c.subject !== c.origin.speakerId ||
+      c.polarity !== 'affirmed' ||
+      !LOCATION_PREDICATES.has(c.predicate) ||
+      c.habitual
+    )
+      continue;
     if (refutedByEvidence.has(c.id)) continue;
     for (const e of evidence) {
       if (relate(c, e, ctx) !== 'supports') continue;
@@ -791,7 +870,8 @@ export function deriveFindings(input: FindingsInput): Findings {
       const known = confirmations.find((x) => x.suspectId === c.origin.speakerId && x.evidenceId === evidenceId);
       if (known?.alibi) continue;
       const span = spanOf(c, ctx.axis, ctx.deathWindow);
-      const elsewhere = scenes.length > 0 && scenes.every((p) => placeRelation(c.place, p, ctx.registry) === 'different');
+      const elsewhere =
+        scenes.length > 0 && scenes.every((p) => placeRelation(c.place, p, ctx.registry) === 'different');
       // Potwierdzone wyjście z miejsca zdarzenia przed oknem zgonu też daje alibi.
       const leftScene =
         c.predicate === 'departure' &&
@@ -804,8 +884,13 @@ export function deriveFindings(input: FindingsInput): Findings {
       const backAtScene =
         !!w &&
         claims.some((g) => {
-          if (g.origin.speakerId !== c.origin.speakerId || g.subject !== c.subject || g.polarity !== 'affirmed') return false;
-          if (!LOCATION_PREDICATES.has(g.predicate) || !scenes.some((p) => placeRelation(g.place, p, ctx.registry) === 'same')) return false;
+          if (g.origin.speakerId !== c.origin.speakerId || g.subject !== c.subject || g.polarity !== 'affirmed')
+            return false;
+          if (
+            !LOCATION_PREDICATES.has(g.predicate) ||
+            !scenes.some((p) => placeRelation(g.place, p, ctx.registry) === 'same')
+          )
+            return false;
           const sg = spanOf(g, ctx.axis, ctx.deathWindow);
           return !!sg && sg.lo <= w.hi && w.lo <= sg.hi;
         });
@@ -833,7 +918,13 @@ export function deriveFindings(input: FindingsInput): Findings {
       const b = claims[j];
       const sameSpeaker = a.origin.speakerId === b.origin.speakerId;
       const refutedPair = !sameSpeaker && (refutedClaims.has(a.id) || refutedClaims.has(b.id));
-      const absence = sameSpeaker ? null : absenceConflict(a, b, ctx, claims) ? [a, b] : absenceConflict(b, a, ctx, claims) ? [b, a] : null;
+      const absence = sameSpeaker
+        ? null
+        : absenceConflict(a, b, ctx, claims)
+          ? [a, b]
+          : absenceConflict(b, a, ctx, claims)
+            ? [b, a]
+            : null;
       if (absence) {
         if (!refutedPair) pushCross(a, b, absence[1]);
         continue;
@@ -864,7 +955,13 @@ export function deriveFindings(input: FindingsInput): Findings {
       const owner = [a, b].find((f) => f.subject === f.origin.speakerId);
       if (!owner) continue;
       const other = owner === a ? b : a;
-      if (witnessSupport.some((w) => w.suspectId === owner.origin.speakerId && w.confirmedBy === other.origin.speakerId && w.claimId === owner.id)) continue;
+      if (
+        witnessSupport.some(
+          (w) =>
+            w.suspectId === owner.origin.speakerId && w.confirmedBy === other.origin.speakerId && w.claimId === owner.id
+        )
+      )
+        continue;
       witnessSupport.push({
         suspectId: owner.origin.speakerId,
         confirmedBy: other.origin.speakerId,
@@ -872,7 +969,11 @@ export function deriveFindings(input: FindingsInput): Findings {
         supportingId: other.id,
         // Potwierdzone jest położenie osoby, więc podpis bierzemy z pól faktu.
         label: factLabel(
-          { ...owner, label: undefined, place: strictlyWithin(owner.place, other.place, ctx.registry) ? other.place : owner.place },
+          {
+            ...owner,
+            label: undefined,
+            place: strictlyWithin(owner.place, other.place, ctx.registry) ? other.place : owner.place,
+          },
           ctx.registry,
           caseData
         ),
@@ -882,8 +983,12 @@ export function deriveFindings(input: FindingsInput): Findings {
 
   // 3. Przyznania. Ten sam czyn opisany kilka razy to jedno przyznanie.
   const factById = new Map(claims.map((c) => [c.id, c] as const));
-  const actBy = new Set(claims.filter((c) => !c.habitual && admissionOf(c, ctx)?.scope === 'act').map((c) => c.origin.speakerId));
-  const actAnswers = new Set(claims.filter((c) => !c.habitual && admissionOf(c, ctx)?.scope === 'act').map((c) => c.origin.messageId));
+  const actBy = new Set(
+    claims.filter((c) => !c.habitual && admissionOf(c, ctx)?.scope === 'act').map((c) => c.origin.speakerId)
+  );
+  const actAnswers = new Set(
+    claims.filter((c) => !c.habitual && admissionOf(c, ctx)?.scope === 'act').map((c) => c.origin.messageId)
+  );
   for (const c of claims) {
     if (c.habitual) continue;
     const adm = admissionOf(c, ctx, actBy.has(c.origin.speakerId));
@@ -892,7 +997,9 @@ export function deriveFindings(input: FindingsInput): Findings {
       if (x.factId === adm.factId) return true;
       if (x.suspectId !== adm.suspectId || x.scope !== adm.scope) return false;
       if (x.scope === 'act' || x.quote === adm.quote) return true;
-      const members = [x.factId, ...(x.memberIds ?? [])].map((id) => factById.get(id)).filter((g): g is Testimony => !!g);
+      const members = [x.factId, ...(x.memberIds ?? [])]
+        .map((id) => factById.get(id))
+        .filter((g): g is Testimony => !!g);
       return members.some((prev) => sameElement(prev, c, ctx.registry));
     });
     if (dup) dup.memberIds = Array.from(new Set([...(dup.memberIds ?? []), c.id]));
@@ -923,23 +1030,33 @@ export function deriveFindings(input: FindingsInput): Findings {
     (w, i) =>
       !witnessSupport
         .slice(0, i)
-        .some((x) => x.suspectId === w.suspectId && x.confirmedBy === w.confirmedBy && (x.claimId === w.claimId || same(x.claimId, w.claimId)))
+        .some(
+          (x) =>
+            x.suspectId === w.suspectId &&
+            x.confirmedBy === w.confirmedBy &&
+            (x.claimId === w.claimId || same(x.claimId, w.claimId))
+        )
   );
   // Twierdzenia sprzed przyznania o innych osobach nie tworzą już rozbieżności.
   const confessedAt = new Map<string, number>();
   for (const a of admissions) {
     if (a.scope !== 'act') continue;
     const f = factById.get(a.factId);
-    if (f?.origin.kind === 'testimony') confessedAt.set(a.suspectId, Math.min(confessedAt.get(a.suspectId) ?? Infinity, f.origin.seq));
+    if (f?.origin.kind === 'testimony')
+      confessedAt.set(a.suspectId, Math.min(confessedAt.get(a.suspectId) ?? Infinity, f.origin.seq));
   }
   const withdrawn = (id: string) => {
     const c = factById.get(id);
-    return !!c && c.origin.kind === 'testimony' && c.subject !== c.origin.speakerId && c.origin.seq < (confessedAt.get(c.origin.speakerId) ?? -Infinity);
+    return (
+      !!c &&
+      c.origin.kind === 'testimony' &&
+      c.subject !== c.origin.speakerId &&
+      c.origin.seq < (confessedAt.get(c.origin.speakerId) ?? -Infinity)
+    );
   };
   const standing = crossWitness.filter((c) => !crossWitnessFactIds(c).some(withdrawn));
   const story = withdrawnStory(claims, evidence, confessedAt, ctx);
-  // Zaprzeczenie własnego twierdzenia w odpowiedzi z przyznaniem to odwołanie dawnej wersji, a nie zmiana
-  // wersji.
+  // Zaprzeczenie własnego twierdzenia w odpowiedzi z przyznaniem to odwołanie dawnej wersji, a nie zmiana wersji.
   const keptLies = lies.filter((l) => {
     if (story.has(l.claimId) && l.kind !== 'evidence') return false;
     if (l.kind !== 'internal') return true;
@@ -958,12 +1075,17 @@ export function deriveFindings(input: FindingsInput): Findings {
     standing.filter((c) => !crossWitnessFactIds(c).some((id) => story.has(id))),
     same
   );
-  const chargeLiars = new Set(merged.filter((l) => l.kind === 'evidence' && l.relevance === 'charge').map((l) => l.suspectId));
-  const settled = alibiFromWhereabouts(confirmations, supported, claims, ctx).map((c) => (c.alibi && chargeLiars.has(c.suspectId) ? { ...c, alibi: false } : c));
+  const chargeLiars = new Set(
+    merged.filter((l) => l.kind === 'evidence' && l.relevance === 'charge').map((l) => l.suspectId)
+  );
+  const settled = alibiFromWhereabouts(confirmations, supported, claims, ctx).map((c) =>
+    c.alibi && chargeLiars.has(c.suspectId) ? { ...c, alibi: false } : c
+  );
   for (const a of admissions) {
     if (a.scope !== 'element') continue;
     const members = [a.factId, ...(a.memberIds ?? [])].map((id) => factById.get(id)).filter((g): g is Testimony => !!g);
-    if (members.length > 1 || a.label === 'Element czynu') a.label = elementLabel(members, ctx.registry, caseData) || a.label;
+    if (members.length > 1 || a.label === 'Element czynu')
+      a.label = elementLabel(members, ctx.registry, caseData) || a.label;
   }
   return {
     lies: merged,
@@ -980,10 +1102,7 @@ export function deriveFindings(input: FindingsInput): Findings {
   };
 }
 
-/**
- * Alibi z ciągu potwierdzonych pobytów: wyjście z miejsca zdarzenia, przyjście gdzie indziej i pobyt tam razem
- * pokrywają okno zgonu.
- */
+/** Alibi z ciągu potwierdzonych pobytów, które razem pokrywają okno zgonu. */
 function alibiFromWhereabouts(
   confirmations: Confirmation[],
   supported: Array<{ claim: Testimony; evidenceId: string }>,
@@ -994,7 +1113,8 @@ function alibiFromWhereabouts(
   const scenes = ctx.registry.scenePlaces;
   if (!w || scenes.length === 0) return confirmations;
   const atScene = (f: Fact) => scenes.some((p) => placeRelation(f.place, p, ctx.registry) === 'same');
-  const elsewhere = (f: Fact) => !!f.place && scenes.every((p) => placeRelation(f.place, p, ctx.registry) === 'different');
+  const elsewhere = (f: Fact) =>
+    !!f.place && scenes.every((p) => placeRelation(f.place, p, ctx.registry) === 'different');
   const out = confirmations.map((c) => ({ ...c }));
   for (const suspect of new Set(out.map((c) => c.suspectId))) {
     const parts: Array<{ c: string; lo: number; hi: number }> = [];
@@ -1023,9 +1143,18 @@ function alibiFromWhereabouts(
     }
     if (reach < w.hi - SAME_MOMENT_MIN) continue;
     const back = claims.some((g) => {
-      if (g.origin.speakerId !== suspect || g.subject !== suspect || g.polarity !== 'affirmed' || !LOCATION_PREDICATES.has(g.predicate) || !atScene(g)) return false;
+      if (
+        g.origin.speakerId !== suspect ||
+        g.subject !== suspect ||
+        g.polarity !== 'affirmed' ||
+        !LOCATION_PREDICATES.has(g.predicate) ||
+        !atScene(g)
+      )
+        return false;
       const sg = spanOf(g, ctx.axis, ctx.deathWindow);
-      return !!sg && sg.lo <= w.hi && w.lo <= sg.hi && !(g.predicate === 'departure' && sg.hi <= w.lo + SAME_MOMENT_MIN);
+      return (
+        !!sg && sg.lo <= w.hi && w.lo <= sg.hi && !(g.predicate === 'departure' && sg.hi <= w.lo + SAME_MOMENT_MIN)
+      );
     });
     if (back) continue;
     for (const c of out) if (c.suspectId === suspect && used.has(c.evidenceId)) c.alibi = true;
@@ -1062,13 +1191,16 @@ export function elementLabel(facts: Fact[], registry: CaseRegistry, caseData: Ca
   return names.length > 0 ? `${ACTION_NOUN[type]} — ${names.slice(0, 4).join(', ')}` : ACTION_NOUN[type];
 }
 
-/**
- * Fakty z porzuconej wersji: wcześniejsze twierdzenia o innych osobach, których nie potwierdza dowód, inny
- * świadek ani późniejsze zeznanie tej osoby.
- */
-function withdrawnStory(claims: Testimony[], evidence: Fact[], confessedAt: Map<string, number>, ctx: RelationContext): Set<string> {
+/** Fakty z porzuconej wersji: wcześniejsze twierdzenia o innych osobach bez potwierdzenia. */
+function withdrawnStory(
+  claims: Testimony[],
+  evidence: Fact[],
+  confessedAt: Map<string, number>,
+  ctx: RelationContext
+): Set<string> {
   const out = new Set<string>();
-  const isOther = (id: string | undefined, speaker: string) => !!id && id !== speaker && id !== 'victim' && id !== ANYONE && (/^S[1-4]$/.test(id) || id.startsWith('other:'));
+  const isOther = (id: string | undefined, speaker: string) =>
+    !!id && id !== speaker && id !== 'victim' && id !== ANYONE && (/^S[1-4]$/.test(id) || id.startsWith('other:'));
   const near = (a: Fact, b: Fact) => {
     const sa = spanOf(a, ctx.axis, ctx.deathWindow);
     const sb = spanOf(b, ctx.axis, ctx.deathWindow);
@@ -1078,7 +1210,9 @@ function withdrawnStory(claims: Testimony[], evidence: Fact[], confessedAt: Map<
     const since = confessedAt.get(c.origin.speakerId);
     if (since === undefined || c.origin.seq >= since || c.habitual) continue;
     const speaker = c.origin.speakerId;
-    const aboutOther = isOther(c.subject, speaker) || ((c.predicate === 'violence' || c.predicate === 'sighting') && isOther(c.object, speaker));
+    const aboutOther =
+      isOther(c.subject, speaker) ||
+      ((c.predicate === 'violence' || c.predicate === 'sighting') && isOther(c.object, speaker));
     if (!aboutOther) continue;
     const confirmed =
       evidence.some(
@@ -1086,21 +1220,36 @@ function withdrawnStory(claims: Testimony[], evidence: Fact[], confessedAt: Map<
           relate(c, e, ctx) === 'supports' ||
           (c.predicate === 'sighting' && e.subject === c.object && LOCATION_PREDICATES.has(e.predicate) && near(c, e))
       ) ||
-      claims.some((g) => g !== c && (g.origin.speakerId !== speaker || g.origin.seq >= since) && relate(c, g, ctx) === 'supports');
+      claims.some(
+        (g) => g !== c && (g.origin.speakerId !== speaker || g.origin.seq >= since) && relate(c, g, ctx) === 'supports'
+      );
     if (!confirmed) out.add(c.id);
   }
   return out;
 }
 
 /** Fakty z przyznania potwierdzone dowodem. */
-function corroborationsOf(claims: Testimony[], evidence: Fact[], confessedAt: Map<string, number>, ctx: RelationContext): Corroboration[] {
+function corroborationsOf(
+  claims: Testimony[],
+  evidence: Fact[],
+  confessedAt: Map<string, number>,
+  ctx: RelationContext
+): Corroboration[] {
   const out: Corroboration[] = [];
   const handles = new Set<Fact['predicate']>(['action', 'possession']);
   for (const c of claims) {
     const since = confessedAt.get(c.origin.speakerId);
-    if (since === undefined || c.origin.seq < since || c.habitual || c.polarity !== 'affirmed' || c.subject !== c.origin.speakerId) continue;
+    if (
+      since === undefined ||
+      c.origin.seq < since ||
+      c.habitual ||
+      c.polarity !== 'affirmed' ||
+      c.subject !== c.origin.speakerId
+    )
+      continue;
     for (const e of evidence) {
-      if (out.some((x) => x.evidenceFactId === e.id || (x.evidenceId === evidenceIdOf(e) && x.claimId === c.id))) continue;
+      if (out.some((x) => x.evidenceFactId === e.id || (x.evidenceId === evidenceIdOf(e) && x.claimId === c.id)))
+        continue;
       const handled =
         handles.has(c.predicate) &&
         handles.has(e.predicate) &&
@@ -1117,10 +1266,7 @@ function corroborationsOf(claims: Testimony[], evidence: Fact[], confessedAt: Ma
   return out;
 }
 
-/**
- * Fakty odwołanej albo obalonej wersji pobytu wraz z tym, co osoba powiedziała o tym miejscu w tej samej
- * odpowiedzi.
- */
+/** Fakty odwołanej albo obalonej wersji pobytu razem z tym, co osoba powiedziała o tym miejscu. */
 function retractedVersion(lies: EngineLie[], claims: Testimony[], ctx: RelationContext): string[] {
   const out = new Set<string>();
   const byId = new Map(claims.map((c) => [c.id, c] as const));
@@ -1131,7 +1277,12 @@ function retractedVersion(lies: EngineLie[], claims: Testimony[], ctx: RelationC
     out.add(root.id);
     const span = spanOf(root, ctx.axis, ctx.deathWindow);
     for (const c of claims) {
-      if (c.id === root.id || c.origin.speakerId !== root.origin.speakerId || c.origin.messageId !== root.origin.messageId) continue;
+      if (
+        c.id === root.id ||
+        c.origin.speakerId !== root.origin.speakerId ||
+        c.origin.messageId !== root.origin.messageId
+      )
+        continue;
       if (c.place && root.place && placeRelation(c.place, root.place, ctx.registry) === 'different') continue;
       const sc = spanOf(c, ctx.axis, ctx.deathWindow);
       const inside = !!span && !!sc && sc.lo >= span.lo - 10 && sc.hi <= span.hi + 10;
@@ -1151,7 +1302,14 @@ function movedBetween(a: Testimony, b: Testimony, facts: Fact[], ctx: RelationCo
   const hi = Math.max(sa.lo, sb.lo);
   const opposite = a.predicate === 'arrival' ? 'departure' : 'arrival';
   return facts.some((g) => {
-    if (g === a || g === b || g.subject !== a.subject || g.polarity !== 'affirmed' || !LOCATION_PREDICATES.has(g.predicate)) return false;
+    if (
+      g === a ||
+      g === b ||
+      g.subject !== a.subject ||
+      g.polarity !== 'affirmed' ||
+      !LOCATION_PREDICATES.has(g.predicate)
+    )
+      return false;
     const sg = spanOf(g, ctx.axis, ctx.deathWindow);
     if (g.predicate === opposite) {
       if (!sg) return placeRelation(g.place, a.place, ctx.registry) !== 'different';
@@ -1166,7 +1324,9 @@ function movedBetween(a: Testimony, b: Testimony, facts: Fact[], ctx: RelationCo
 export function consolidateLies(lies: EngineLie[], same: (a: string, b: string) => boolean = () => false): EngineLie[] {
   const evidence = new Map<string, EngineLie>();
   for (const l of lies.filter((x) => x.kind === 'evidence')) {
-    const hit = evidence.get(l.claimId) ?? [...evidence.values()].find((e) => e.suspectId === l.suspectId && same(e.claimId, l.claimId));
+    const hit =
+      evidence.get(l.claimId) ??
+      [...evidence.values()].find((e) => e.suspectId === l.suspectId && same(e.claimId, l.claimId));
     if (!hit) {
       evidence.set(l.claimId, { ...l, factIds: [l.claimId, l.basisFactId], messageIds: [l.messageId], more: [] });
       continue;
@@ -1179,7 +1339,10 @@ export function consolidateLies(lies: EngineLie[], same: (a: string, b: string) 
   }
   const refuted = new Set(lies.filter((x) => x.kind === 'evidence').map((x) => x.claimId));
 
-  const own = lies.filter((x) => x.kind !== 'evidence' && !refuted.has(x.claimId) && !(x.kind === 'inconsistency' && refuted.has(x.basisFactId)));
+  const own = lies.filter(
+    (x) =>
+      x.kind !== 'evidence' && !refuted.has(x.claimId) && !(x.kind === 'inconsistency' && refuted.has(x.basisFactId))
+  );
   const parent = new Map<string, string>();
   const find = (x: string): string => {
     const p = parent.get(x) ?? x;
@@ -1217,7 +1380,9 @@ export function consolidateLies(lies: EngineLie[], same: (a: string, b: string) 
       relevance: group.some((l) => l.relevance === 'charge') ? 'charge' : rep.relevance,
       factIds: ids,
       messageIds: Array.from(new Set(ids.map((id) => messageOf.get(id)).filter((m): m is string => !!m))),
-      more: Array.from(new Set(extra.map((id) => quoteOf.get(id) ?? ''))).filter((q) => q && q !== rep.statement && q !== rep.basis),
+      more: Array.from(new Set(extra.map((id) => quoteOf.get(id) ?? ''))).filter(
+        (q) => q && q !== rep.statement && q !== rep.basis
+      ),
     });
   }
   return [...evidence.values(), ...merged];
@@ -1227,7 +1392,9 @@ export function consolidateLies(lies: EngineLie[], same: (a: string, b: string) 
 export function findingsInvolving(findings: Findings, factIds: Iterable<string>): Findings {
   const ids = new Set(factIds);
   return {
-    lies: findings.lies.filter((l) => ids.has(l.claimId) || ids.has(l.basisFactId) || (l.factIds ?? []).some((id) => ids.has(id))),
+    lies: findings.lies.filter(
+      (l) => ids.has(l.claimId) || ids.has(l.basisFactId) || (l.factIds ?? []).some((id) => ids.has(id))
+    ),
     crossWitness: findings.crossWitness.filter((c) => crossWitnessFactIds(c).some((id) => ids.has(id))),
     confirmations: findings.confirmations.filter((c) => ids.has(c.claimId)),
     witnessSupport: findings.witnessSupport.filter((w) => ids.has(w.claimId) || ids.has(w.supportingId)),
@@ -1242,7 +1409,8 @@ export function describeLie(lie: EngineLie, caseData: CaseData): string {
   const basis = quotedWithClock(lie.basis, lie.basisClock);
   const female = caseData.suspects.find((s) => s.id === lie.suspectId)?.gender === 'F';
   if (lie.kind === 'internal') return `${who} najpierw: ${said}, a później: ${basis}.`;
-  if (lie.kind === 'inconsistency') return `${who} ${female ? 'podała' : 'podał'} dwie różne wersje: ${said} oraz ${basis}.`;
+  if (lie.kind === 'inconsistency')
+    return `${who} ${female ? 'podała' : 'podał'} dwie różne wersje: ${said} oraz ${basis}.`;
   const label = caseData.keyEvidence.find((e) => e.id === lie.evidenceId)?.label ?? lie.evidenceId;
   return `${who}: ${said}. Dowód ${inQuotes(label)} wskazuje: ${lie.basis}`;
 }
@@ -1251,7 +1419,12 @@ export function describeLie(lie: EngineLie, caseData: CaseData): string {
 export function admissionsForVerdict(
   findings: Findings | undefined
 ): Array<{ suspectId: SuspectId; quote: string; scope: 'act' | 'element'; label?: string }> {
-  return (findings?.admissions ?? []).map((a) => ({ suspectId: a.suspectId, quote: a.quote, scope: a.scope, ...(a.label ? { label: a.label } : {}) }));
+  return (findings?.admissions ?? []).map((a) => ({
+    suspectId: a.suspectId,
+    quote: a.quote,
+    scope: a.scope,
+    ...(a.label ? { label: a.label } : {}),
+  }));
 }
 
 /** Potwierdzenia przyznania do raportu. */
@@ -1261,7 +1434,10 @@ export function toCorroborations(
   evidenceFacts: Fact[]
 ): NonNullable<VerdictReasoning['corroborations']> {
   // Jedna pozycja na dowód — ta, w której słowa najbardziej się pokrywają.
-  const best = new Map<string, { suspectId: SuspectId; evidenceId: string; said: string; basis: string; score: number }>();
+  const best = new Map<
+    string,
+    { suspectId: SuspectId; evidenceId: string; said: string; basis: string; score: number }
+  >();
   for (const c of findings?.corroborations ?? []) {
     const said = claims.find((f) => f.id === c.claimId);
     const basis = evidenceFacts.find((f) => f.id === c.evidenceFactId);
@@ -1270,7 +1446,13 @@ export function toCorroborations(
     const key = `${c.suspectId}|${c.evidenceId}`;
     const known = best.get(key);
     if (known && known.score >= score) continue;
-    best.set(key, { suspectId: c.suspectId, evidenceId: c.evidenceId, said: cleanQuote(said.quote), basis: cleanQuote(basis.quote), score });
+    best.set(key, {
+      suspectId: c.suspectId,
+      evidenceId: c.evidenceId,
+      said: cleanQuote(said.quote),
+      basis: cleanQuote(basis.quote),
+      score,
+    });
   }
   return Array.from(best.values()).map(({ score: _score, ...rest }) => rest);
 }
@@ -1280,7 +1462,8 @@ export function toDetectedLies(findings: Findings | undefined, caseData: CaseDat
   const out: VerdictReasoning['detectedLies'] = [];
   for (const l of (findings?.lies ?? []).filter((x) => x.kind !== 'inconsistency')) {
     const statement = cleanQuote(l.statement);
-    if (out.some((x) => x.suspectId === l.suspectId && x.evidenceId === l.evidenceId && x.statement === statement)) continue;
+    if (out.some((x) => x.suspectId === l.suspectId && x.evidenceId === l.evidenceId && x.statement === statement))
+      continue;
     const label = caseData.keyEvidence.find((e) => e.id === l.evidenceId)?.label ?? '';
     out.push({
       suspectId: l.suspectId,
@@ -1298,14 +1481,22 @@ export function toDetectedLies(findings: Findings | undefined, caseData: CaseDat
 }
 
 /** Potwierdzenia przez innych świadków, pogrupowane po fakcie. */
-export function toWitnessSupport(findings: Findings | undefined, caseData: CaseData): VerdictReasoning['crossWitnessSupport'] {
+export function toWitnessSupport(
+  findings: Findings | undefined,
+  caseData: CaseData
+): VerdictReasoning['crossWitnessSupport'] {
   const out: VerdictReasoning['crossWitnessSupport'] = [];
   const byClaim = new Map<string, WitnessSupport[]>();
   for (const w of findings?.witnessSupport ?? []) byClaim.set(w.claimId, [...(byClaim.get(w.claimId) ?? []), w]);
   for (const list of byClaim.values()) {
     const owner = list[0].suspectId;
     const name = nameOf(owner, caseData);
-    const label = list[0].label.split(name).join(' ').replace(/^[\s—–,-]+|[\s—–,-]+$/g, '').replace(/\s{2,}/g, ' ') || 'pobyt';
+    const label =
+      list[0].label
+        .split(name)
+        .join(' ')
+        .replace(/^[\s—–,-]+|[\s—–,-]+$/g, '')
+        .replace(/\s{2,}/g, ' ') || 'pobyt';
     const fact = `${name} — ${label.charAt(0).toLocaleLowerCase('pl-PL')}${label.slice(1)}`;
     const confirmedBy = Array.from(new Set(list.map((w) => w.confirmedBy)));
     const same = out.find((x) => x.about === owner && x.fact === fact);

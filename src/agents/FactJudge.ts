@@ -18,7 +18,7 @@ export async function judgeFactCoverage(
     .map((m, i) => `Wypowiedź ${i + 1}: "${m.text}"`)
     .join('\n');
 
-  if (!priorText.trim()) return {};  // brak wypowiedzi → wszystko unknown
+  if (!priorText.trim()) return {}; // brak wypowiedzi → wszystko unknown
 
   const factsList = factSpecs.map((f) => `  - key="${f.key}": ${f.label}`).join('\n');
 
@@ -52,8 +52,8 @@ Odpowiadaj WYŁĄCZNIE surowym JSON w formacie:
       if (!validKeys.has(k)) continue;
       if (typeof v !== 'object' || v == null) continue;
       result[k] = {
-        answered: !!(v as any).answered,
-        evidence: String((v as any).evidence ?? ''),
+        answered: !!(v as { answered?: unknown }).answered,
+        evidence: String((v as { evidence?: unknown }).evidence ?? ''),
       };
     }
     return result;

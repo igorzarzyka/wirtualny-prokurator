@@ -38,9 +38,9 @@ const conflict = (overrides: Partial<CrossWitnessContradiction> = {}): CrossWitn
 
 describe('contradictionLabel', () => {
   it('opis tematu zostaje etykietą', () => {
-    expect(contradictionLabel(conflict({ topic: 'Godzina wyjścia z biura', subject: 'Henryk Zduniak' }), caseData())).toBe(
-      'Godzina wyjścia z biura'
-    );
+    expect(
+      contradictionLabel(conflict({ topic: 'Godzina wyjścia z biura', subject: 'Henryk Zduniak' }), caseData())
+    ).toBe('Godzina wyjścia z biura');
   });
 
   it('samo nazwisko osoby, która nie zeznawała, nie jest etykietą wiersza', () => {

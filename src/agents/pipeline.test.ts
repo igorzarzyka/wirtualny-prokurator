@@ -61,10 +61,7 @@ function prosecutorMsg(suspectId: SuspectId, overrides: Partial<Message> = {}): 
   };
 }
 
-/**
- * Pytania faz 1–3 (pouczenie, swobodna wypowiedź, pytania szczegółowe) w kolejności, w jakiej generuje je
- * pickProsecutorAction.
- */
+/** Pytania faz 1–3 w kolejności, w jakiej generuje je pickProsecutorAction. */
 function phase123Messages(suspectIds: SuspectId[]): Message[] {
   const msgs: Message[] = [];
   for (let round = 0; round < 3; round++) {
@@ -124,7 +121,13 @@ function rotationCase(): CaseData {
     suspects: [suspect('S1'), suspect('S2'), suspect('S3')],
     keyEvidence: [
       { id: 'ev-1', label: 'Dowód 1', type: 'evidence', description: '', suspectIds: ['S1'] },
-      { id: 'ev-2', label: 'Nagranie z kamery przy wejściu', type: 'evidence', description: 'Wejście do biura o 21:35.', suspectIds: ['S1'] },
+      {
+        id: 'ev-2',
+        label: 'Nagranie z kamery przy wejściu',
+        type: 'evidence',
+        description: 'Wejście do biura o 21:35.',
+        suspectIds: ['S1'],
+      },
       { id: 'ev-3', label: 'Wspólne spotkanie', type: 'evidence', description: '', suspectIds: ['S1', 'S2'] },
     ],
     verificationQuestions: [],
@@ -151,7 +154,14 @@ function withLies(...lies: EngineLie[]): Findings {
 }
 
 function withAdmission(messageId: string, quote: string): Findings {
-  const admission: EngineAdmission = { suspectId: 'S1', quote, scope: 'element', label: 'zabranie portfela', factId: `t:${messageId}#0`, messageId };
+  const admission: EngineAdmission = {
+    suspectId: 'S1',
+    quote,
+    scope: 'element',
+    label: 'zabranie portfela',
+    factId: `t:${messageId}#0`,
+    messageId,
+  };
   return { ...EMPTY_FINDINGS, admissions: [admission] };
 }
 
@@ -379,7 +389,14 @@ describe('effectiveConfrontationSequence', () => {
   it('wyklucza wyłącznie dowód zadeklarowany jako miejsce znalezienia ciała', () => {
     const caseData = baseCaseData({
       keyEvidence: [
-        { id: 'ev-scene', label: 'Biuro przy Mokotowskiej', kind: 'scene', type: 'event', description: '', suspectIds: ['S1'] },
+        {
+          id: 'ev-scene',
+          label: 'Biuro przy Mokotowskiej',
+          kind: 'scene',
+          type: 'event',
+          description: '',
+          suspectIds: ['S1'],
+        },
         { id: 'ev-1', label: 'Odcisk palca', type: 'evidence', description: '', suspectIds: ['S1'] },
       ],
     });
@@ -432,7 +449,12 @@ describe('openThreads — dopytanie po niepełnym przyznaniu', () => {
   });
 
   it('przyznanie do czynu nie otwiera tego wątku — przebieg jest już opisany', () => {
-    const threads = openThreads(phase123Messages(['S1', 'S2']), baseCaseData(), [], [{ suspectId: 'S1', scope: 'act' }]);
+    const threads = openThreads(
+      phase123Messages(['S1', 'S2']),
+      baseCaseData(),
+      [],
+      [{ suspectId: 'S1', scope: 'act' }]
+    );
     expect(threads.some((t) => t.kind === 'admission_gap')).toBe(false);
   });
 
@@ -461,9 +483,7 @@ describe('openThreads i faza doprecyzowania', () => {
     const caseData = baseCaseData({
       keyEvidence: [{ id: 'ev-1', label: 'Odcisk', type: 'evidence', description: '', suspectIds: ['S1'] }],
     });
-    expect(openThreads([], caseData)).toEqual([
-      { suspectId: 'S1', kind: 'unconfronted_evidence', ref: 'ev-1' },
-    ]);
+    expect(openThreads([], caseData)).toEqual([{ suspectId: 'S1', kind: 'unconfronted_evidence', ref: 'ev-1' }]);
   });
 
   it('nie zgłasza dowodu, który już przedstawiono', () => {
@@ -512,7 +532,9 @@ describe('openThreads i faza doprecyzowania', () => {
     const action = pickProsecutorAction(messages, caseData, [conflict('x-new')]);
     expect(action.phase).toBe('doprecyzowanie');
     expect(action.focusKind).toBe('cross_witness');
-    messages.push(prosecutorMsg(action.targetSuspectId, { phase: 'doprecyzowanie', focusKind: 'cross_witness', focusRef: 'x-new' }));
+    messages.push(
+      prosecutorMsg(action.targetSuspectId, { phase: 'doprecyzowanie', focusKind: 'cross_witness', focusRef: 'x-new' })
+    );
     expect(pickProsecutorAction(messages, caseData, [conflict('x-new')]).phase).toBe('werdykt');
   });
 
@@ -520,7 +542,9 @@ describe('openThreads i faza doprecyzowania', () => {
     const caseData = baseCaseData();
     const messages = phase123Messages(['S1', 'S2']);
     for (let i = 0; i < MAX_FOLLOW_UPS_PER_SUSPECT; i++) {
-      messages.push(prosecutorMsg('S1', { phase: 'doprecyzowanie', focusKind: 'cross_witness', focusRef: `used-${i}` }));
+      messages.push(
+        prosecutorMsg('S1', { phase: 'doprecyzowanie', focusKind: 'cross_witness', focusRef: `used-${i}` })
+      );
     }
     const action = pickProsecutorAction(messages, caseData, [conflict('x-new')]);
     expect(action.phase).toBe('doprecyzowanie');
@@ -547,10 +571,11 @@ describe('openThreads i faza doprecyzowania', () => {
     const messages = phase123Messages(['S1', 'S2']);
     messages.push(prosecutorMsg('S1', { citedEvidenceId: 'ev-1' }));
     // Osoba z dowodem też dostaje pytanie o motyw.
-    expect(openThreads(messages, caseData).filter((t) => t.kind === 'motive').map((t) => t.suspectId)).toEqual([
-      'S1',
-      'S2',
-    ]);
+    expect(
+      openThreads(messages, caseData)
+        .filter((t) => t.kind === 'motive')
+        .map((t) => t.suspectId)
+    ).toEqual(['S1', 'S2']);
   });
 
   it('motyw raz podjęty nie wraca jako wątek', () => {
@@ -559,7 +584,11 @@ describe('openThreads i faza doprecyzowania', () => {
     });
     const messages = phase123Messages(['S1', 'S2']);
     messages.push(prosecutorMsg('S1', { focusKind: 'motive', focusRef: 'S1' }));
-    expect(openThreads(messages, caseData).filter((t) => t.kind === 'motive').map((t) => t.suspectId)).toEqual(['S2']);
+    expect(
+      openThreads(messages, caseData)
+        .filter((t) => t.kind === 'motive')
+        .map((t) => t.suspectId)
+    ).toEqual(['S2']);
   });
 
   it('bez opisu relacji w sprawie nie ma wątku motywu — zmyślanie jest gorsze niż cisza', () => {
@@ -660,7 +689,9 @@ describe('suspectLink — związek dwóch osób musi wynikać z danych', () => {
   it('wspólny dowód jest związkiem', () => {
     const caseData = {
       ...people(),
-      keyEvidence: [{ id: 'ev-1', label: 'SMS-y', type: 'evidence' as const, description: '', suspectIds: ['S1', 'S2'] }],
+      keyEvidence: [
+        { id: 'ev-1', label: 'SMS-y', type: 'evidence' as const, description: '', suspectIds: ['S1', 'S2'] },
+      ],
     };
     expect(suspectLink('S1', 'S2', [], caseData)).toContain('SMS-y');
   });
@@ -689,7 +720,10 @@ describe('suspectLink — związek dwóch osób musi wynikać z danych', () => {
   });
 
   it('dwie osoby w dwóch miastach o tej samej godzinie — brak związku', () => {
-    const messages = [said('S1', 'O 22:00 byłem w Krakowie na konferencji.'), said('S2', 'O 22:00 byłam w Gdańsku u siostry.')];
+    const messages = [
+      said('S1', 'O 22:00 byłem w Krakowie na konferencji.'),
+      said('S2', 'O 22:00 byłam w Gdańsku u siostry.'),
+    ];
     expect(suspectLink('S1', 'S2', messages, people())).toBeNull();
   });
 });
@@ -784,7 +818,14 @@ describe('alreadyConfrontedEvidence', () => {
 });
 
 describe('ensureEvidencePresented — pytanie z przypisanym dowodem zawsze go okazuje', () => {
-  const evidence = { id: 'ev-1', label: 'Nagranie z kamery', type: 'evidence', description: '', suspectIds: [], time: '21:35' } as CaseData['keyEvidence'][number];
+  const evidence = {
+    id: 'ev-1',
+    label: 'Nagranie z kamery',
+    type: 'evidence',
+    description: '',
+    suspectIds: [],
+    time: '21:35',
+  } as CaseData['keyEvidence'][number];
 
   it('dopisuje nazwę i godzinę dowodu, gdy pytanie go nie wymienia', () => {
     // Okazanie dowodu musi być w treści pytania.
@@ -812,7 +853,12 @@ describe('ensureEvidencePresented — pytanie z przypisanym dowodem zawsze go ok
       description: `Włókna są zgodne z bluzą zabezpieczoną u ${s1.fullName}. Mankiet bluzy jest naderwany.`,
       suspectIds: [],
     } as unknown as CaseData['keyEvidence'][number];
-    const out = ensureEvidencePresented(`Panie ${s1.fullName.split(' ')[1]}, czy ktoś jeszcze mógł Pana widzieć przy bramie?`, fibres, s1, data);
+    const out = ensureEvidencePresented(
+      `Panie ${s1.fullName.split(' ')[1]}, czy ktoś jeszcze mógł Pana widzieć przy bramie?`,
+      fibres,
+      s1,
+      data
+    );
     expect(out).not.toContain('czy ktoś jeszcze mógł');
     expect(out).toContain('w aktach sprawy znajduje się dowód: Ekspertyza włókien spod paznokci.');
     expect(out).toContain('Mankiet bluzy jest naderwany.');
@@ -821,7 +867,13 @@ describe('ensureEvidencePresented — pytanie z przypisanym dowodem zawsze go ok
 
   it('pytanie, które mówi o dowodzie innymi słowami jego nazwy, zostaje', () => {
     const data = baseCaseData({ suspects: [suspect('S1')] });
-    const fibres = { id: 'ev-2', label: 'Ekspertyza włókien spod paznokci', type: 'evidence', description: '', suspectIds: [] } as unknown as CaseData['keyEvidence'][number];
+    const fibres = {
+      id: 'ev-2',
+      label: 'Ekspertyza włókien spod paznokci',
+      type: 'evidence',
+      description: '',
+      suspectIds: [],
+    } as unknown as CaseData['keyEvidence'][number];
     const q = 'Panie Testowy, ekspertyza wykazała zgodność włókien z Pana bluzą. Jak Pan to wyjaśni?';
     expect(ensureEvidencePresented(q, fibres, data.suspects[0], data)).toBe(q);
   });
@@ -843,7 +895,11 @@ describe('freshCrack — ta sama sprzeczność nie wraca', () => {
     const messages = confrontedTwice('Wyszłam bramą około 22:10.');
     messages.push(prosecutorMsg('S1', { focusKind: 'contradiction', focusRef: 'ans-2', text: first!.questionText }));
     messages.push(suspectMsg('S1', 'To były dwa różne wyjścia: o 20:10 i o 22:10.', 'ans-3'));
-    const again = freshCrack(messages, rotationCase(), withLies({ ...internal, messageIds: ['earlier', 'ans-2', 'ans-3'] }));
+    const again = freshCrack(
+      messages,
+      rotationCase(),
+      withLies({ ...internal, messageIds: ['earlier', 'ans-2', 'ans-3'] })
+    );
     expect(again).toBeNull();
   });
 });

@@ -28,8 +28,8 @@ export const CASE_DATA_OLIMPIA: CaseData = {
     'Restauracja La Bella': { lat: 50.0552, lng: 19.9385, address: 'ul. Różana 11, Kraków' },
     'Żabka ul. Różana': { lat: 50.0554, lng: 19.9389, address: 'ul. Różana 11b, Kraków' },
     'Bar Neon': { lat: 50.0613, lng: 19.9375, address: 'ul. Szewska, Kraków' },
-    'Podchorążych (Tomasz)': { lat: 50.0577, lng: 19.9250, address: 'ul. Podchorążych, Kraków' },
-    'Mieszkanie Artura': { lat: 50.048, lng: 19.940, address: 'ul. Krakowska 17, Kraków-Kazimierz' },
+    'Podchorążych (Tomasz)': { lat: 50.0577, lng: 19.925, address: 'ul. Podchorążych, Kraków' },
+    'Mieszkanie Artura': { lat: 50.048, lng: 19.94, address: 'ul. Krakowska 17, Kraków-Kazimierz' },
   },
 
   suspects: [
@@ -40,7 +40,8 @@ export const CASE_DATA_OLIMPIA: CaseData = {
       color: 'amber',
       gender: 'F',
       scenarioTruthful: true,
-      publicProfile: 'Była nauczycielka, 38 lat. Mężatka z Wiktorem od 15 lat. Wiedziała o romansie z Marią (kelnerką) — wybaczyła mu dwa tygodnie przed zbrodnią. Twierdziła że tego wieczoru była na wieczorze panieńskim.',
+      publicProfile:
+        'Była nauczycielka, 38 lat. Mężatka z Wiktorem od 15 lat. Wiedziała o romansie z Marią (kelnerką) — wybaczyła mu dwa tygodnie przed zbrodnią. Twierdziła że tego wieczoru była na wieczorze panieńskim.',
       scenarioNotes: `Joanna mówi prawdę w 100%. Alibi żelazne: bar "Neon" ul. Szewska 19:30-23:30 (monitoring + 11 świadków), taksówka Bolt do domu paragon 23:41, policja zadzwoniła o 01:15.
 Ważne informacje, które ujawni gdy zostanie o to zapytana:
 - W piątek słyszała kłótnię Wiktora z Arturem przez telefon: "Nie obchodzi mnie co mówi inwestor, to moja firma!"
@@ -56,7 +57,8 @@ Można ją naciskać o romans (reaguje emocjonalnie ale utrzyma alibi).`,
       color: 'cyan',
       gender: 'M',
       scenarioTruthful: true,
-      publicProfile: 'Szef kuchni, 45 lat, 8 lat w "La Bella". Miał napięte relacje z Wiktorem przez ostatni rok (obcięta premia). Dwa tygodnie temu Wiktor umorzył mu pożyczkę 15 000 PLN. Twierdzi że wyszedł z restauracji ok. 22:45.',
+      publicProfile:
+        'Szef kuchni, 45 lat, 8 lat w "La Bella". Miał napięte relacje z Wiktorem przez ostatni rok (obcięta premia). Dwa tygodnie temu Wiktor umorzył mu pożyczkę 15 000 PLN. Twierdzi że wyszedł z restauracji ok. 22:45.',
       scenarioNotes: `Tomasz mówi prawdę. Alibi mocne: paragon Żabka ul. Różana 11b godz. 23:02 (piwo i papierosy), sąsiad widział go wchodzącego do mieszkania na ul. Podchorążych ~23:20.
 Kluczowe zeznania które ujawni:
 - O ~22:40 słyszał jak Wiktor mówił do telefonu: "OK, przyjedź. Mam tu dokumenty, które musisz zobaczyć."
@@ -72,7 +74,8 @@ Można go naciskać o motyw (umorzenie długu), ale powie że właśnie Wiktor b
       color: 'rose',
       gender: 'M',
       scenarioTruthful: false,
-      publicProfile: 'Wspólnik "La Bella" od 5 lat, 40 lat. Wcześniej prowadził upadłą firmę cateringową. Historia hazardu (dług 80k PLN spłacony rok temu). Twierdzi że od 21:00 był w domu. Temperamentny, w przeszłości kłótnie z Wiktorem.',
+      publicProfile:
+        'Wspólnik "La Bella" od 5 lat, 40 lat. Wcześniej prowadził upadłą firmę cateringową. Historia hazardu (dług 80k PLN spłacony rok temu). Twierdzi że od 21:00 był w domu. Temperamentny, w przeszłości kłótnie z Wiktorem.',
       scenarioNotes: `Artur KŁAMIE. Jego prawdziwa historia:
 CHRONOLOGIA ZBRODNI:
 - 19:32 — telefonował do Wiktora przez 4 min (twierdzi że "nie pamięta tej rozmowy")
@@ -118,15 +121,24 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
         targetSuspectId: 'S3',
         text: 'kamera bocznego wejścia restauracji o godz. 23:04 uchwyciła sylwetkę w ciemnej kurtce z kapturem, wzrost około 185 cm. Pana wzrost wynosi 183 cm. Czy to Pan wszedł wtedy do restauracji?',
         expectedFacts: [
-          { key: 'kto_na_kamerze', label: 'tożsamość osoby na nagraniu o 23:04',
+          {
+            key: 'kto_na_kamerze',
+            label: 'tożsamość osoby na nagraniu o 23:04',
             keywords: ['to nie ja', 'nie wiem kto', 'nie byłem', 'być może', 'ktoś inny', 'nie poznaję'],
-            questionFragment: 'kto Pana zdaniem mógł być tą osobą w kapturze na nagraniu o godz. 23:04' },
-          { key: 'argument_wzrostu', label: 'wyjaśnienie różnicy wzrostu 185 vs 183 cm',
+            questionFragment: 'kto Pana zdaniem mógł być tą osobą w kapturze na nagraniu o godz. 23:04',
+          },
+          {
+            key: 'argument_wzrostu',
+            label: 'wyjaśnienie różnicy wzrostu 185 vs 183 cm',
             keywords: ['183', '185', 'wzrost', 'centymetr', 'wysok', 'niższy', 'wyższy'],
-            questionFragment: 'jak wyjaśnia Pan różnicę 2 cm w wzroście między nagraniem a Pana wzrostem' },
-          { key: 'kurtka_kaptur', label: 'czy Pan posiada ciemną kurtkę z kapturem',
+            questionFragment: 'jak wyjaśnia Pan różnicę 2 cm w wzroście między nagraniem a Pana wzrostem',
+          },
+          {
+            key: 'kurtka_kaptur',
+            label: 'czy Pan posiada ciemną kurtkę z kapturem',
             keywords: ['kurtka', 'kaptur', 'taka kurtka', 'nie noszę', 'nigdy', 'nie posiadam'],
-            questionFragment: 'czy posiada Pan ciemną kurtkę z kapturem podobną do tej z nagrania' },
+            questionFragment: 'czy posiada Pan ciemną kurtkę z kapturem podobną do tej z nagrania',
+          },
         ],
         deepeningTemplates: [
           'czy Pan posiada konkretne alibi z osobą trzecią o godz. 23:04, która mogłaby Pana zobaczyć fizycznie poza restauracją',
@@ -153,15 +165,35 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
         targetSuspectId: 'S3',
         text: 'dane operatora wskazują, że Pana telefon logował się do stacji BTS przy ul. Różanej między 22:55 a 00:10 — czyli dokładnie w oknie zbrodni. Jak Pan to wyjaśni, skoro twierdzi Pan że był w domu?',
         expectedFacts: [
-          { key: 'wyjaśnienie_bts', label: 'wyjaśnienie obecności telefonu przy ul. Różanej',
-            keywords: ['pomyłka', 'pomylił', 'błąd', 'zostawiłem telefon', 'nie wiem skąd', 'manipul', 'ktoś inny miał', 'samochód', 'auto'],
-            questionFragment: 'jak wyjaśnia Pan, że Pana telefon logował się do BTS przy ul. Różanej między 22:55 a 00:10' },
-          { key: 'gdzie_był_telefon', label: 'lokalizacja telefonu w godz. 22:55-00:10',
+          {
+            key: 'wyjaśnienie_bts',
+            label: 'wyjaśnienie obecności telefonu przy ul. Różanej',
+            keywords: [
+              'pomyłka',
+              'pomylił',
+              'błąd',
+              'zostawiłem telefon',
+              'nie wiem skąd',
+              'manipul',
+              'ktoś inny miał',
+              'samochód',
+              'auto',
+            ],
+            questionFragment:
+              'jak wyjaśnia Pan, że Pana telefon logował się do BTS przy ul. Różanej między 22:55 a 00:10',
+          },
+          {
+            key: 'gdzie_był_telefon',
+            label: 'lokalizacja telefonu w godz. 22:55-00:10',
             keywords: ['w domu', 'na komodzie', 'leżał', 'zostawiłem', 'w samochodzie', 'w aucie'],
-            questionFragment: 'gdzie Pana zdaniem znajdował się telefon w trakcie godzin wskazanych przez BTS' },
-          { key: 'kto_miał_dostęp', label: 'kto miał dostęp do telefonu',
+            questionFragment: 'gdzie Pana zdaniem znajdował się telefon w trakcie godzin wskazanych przez BTS',
+          },
+          {
+            key: 'kto_miał_dostęp',
+            label: 'kto miał dostęp do telefonu',
             keywords: ['żona', 'Marta', 'nikt nie miał', 'sam miałem', 'mam ja', 'tylko ja'],
-            questionFragment: 'czy ktoś inny mógł mieć fizyczny dostęp do Pana telefonu w tym czasie' },
+            questionFragment: 'czy ktoś inny mógł mieć fizyczny dostęp do Pana telefonu w tym czasie',
+          },
         ],
         deepeningTemplates: [
           'czy potrafi Pan przedstawić billing rozmów z tego wieczoru pokazujący lokalizację innego BTS niż Różana',
@@ -181,22 +213,33 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
       id: 'ev-sms',
       label: 'SMS Wiktora do S3',
       type: 'evidence',
-      description: 'SMS z telefonu ofiary do Artura Lisa 22:15: "Przyjedź do restauracji. Mam dokumenty od inwestora. Musimy porozmawiać." Odpowiedź S3 22:18: "OK za chwilę".',
+      description:
+        'SMS z telefonu ofiary do Artura Lisa 22:15: "Przyjedź do restauracji. Mam dokumenty od inwestora. Musimy porozmawiać." Odpowiedź S3 22:18: "OK za chwilę".',
       time: '22:15',
       suspectIds: ['S3'],
       confrontation: {
         targetSuspectId: 'S3',
         text: 'o godz. 22:15 otrzymał Pan SMS od ofiary o treści: «Przyjedź do restauracji. Mam dokumenty od inwestora. Musimy porozmawiać». O 22:18 odpisał Pan: «OK za chwilę». Czy stawił się Pan w restauracji?',
         expectedFacts: [
-          { key: 'pamiętanie_sms', label: 'pamiętanie otrzymania SMS od ofiary',
+          {
+            key: 'pamiętanie_sms',
+            label: 'pamiętanie otrzymania SMS od ofiary',
             keywords: ['nie pamiętam', 'nie czytałem', 'nie widziałem', 'pamiętam', 'tak pamiętam', 'czytałem'],
-            questionFragment: 'czy Pan pamięta otrzymanie SMS od Wiktora o godz. 22:15 i napisanie odpowiedzi o 22:18' },
-          { key: 'kto_odpisał', label: 'autor odpowiedzi z 22:18',
+            questionFragment: 'czy Pan pamięta otrzymanie SMS od Wiktora o godz. 22:15 i napisanie odpowiedzi o 22:18',
+          },
+          {
+            key: 'kto_odpisał',
+            label: 'autor odpowiedzi z 22:18',
             keywords: ['ja odpisałem', 'odpisałem', 'żona', 'machnęła', 'nie ja', 'ktoś inny', 'może żona'],
-            questionFragment: 'kto napisał odpowiedź "OK za chwilę" z Pana telefonu o 22:18, skoro twierdzi Pan że telefon leżał na komodzie' },
-          { key: 'stawienie_w_restauracji', label: 'czy stawił się w restauracji po SMS',
+            questionFragment:
+              'kto napisał odpowiedź "OK za chwilę" z Pana telefonu o 22:18, skoro twierdzi Pan że telefon leżał na komodzie',
+          },
+          {
+            key: 'stawienie_w_restauracji',
+            label: 'czy stawił się w restauracji po SMS',
             keywords: ['nie pojechałem', 'nie stawiłem', 'nie byłem', 'byłem w domu', 'nie pojechałem do restauracji'],
-            questionFragment: 'czy stawił się Pan w restauracji La Bella zgodnie z prośbą zawartą w SMS od ofiary' },
+            questionFragment: 'czy stawił się Pan w restauracji La Bella zgodnie z prośbą zawartą w SMS od ofiary',
+          },
         ],
         deepeningTemplates: [
           'jakie dokumenty od inwestora miał Wiktor na myśli pisząc do Pana o godz. 22:15 — czy zna Pan ich treść',
@@ -223,15 +266,25 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
         targetSuspectId: 'S2',
         text: 'paragon ze sklepu Żabka przy ul. Różanej 11b o godz. 23:02 potwierdza Pana obecność tam. Czy może Pan opisać dokładną trasę z restauracji do tego sklepu i co Pan kupił?',
         expectedFacts: [
-          { key: 'trasa_do_żabki', label: 'trasa pieszo restauracja → Żabka',
+          {
+            key: 'trasa_do_żabki',
+            label: 'trasa pieszo restauracja → Żabka',
             keywords: ['pieszo', 'piechotą', 'Różaną', 'tylnymi drzwiami', 'tylnym wejściem', 'minut'],
-            questionFragment: 'jaką dokładnie trasą szedł Pan z restauracji La Bella do sklepu Żabka i jak długo to trwało' },
-          { key: 'zakupy_w_żabce', label: 'co Pan kupił w Żabce',
+            questionFragment:
+              'jaką dokładnie trasą szedł Pan z restauracji La Bella do sklepu Żabka i jak długo to trwało',
+          },
+          {
+            key: 'zakupy_w_żabce',
+            label: 'co Pan kupił w Żabce',
             keywords: ['piwo', 'Tyskie', 'papieros', 'Marlboro', 'tytoń', 'piwa'],
-            questionFragment: 'co konkretnie Pan kupił w sklepie Żabka i czy posiada Pan ten paragon przy sobie' },
-          { key: 'godz_wyjścia_restauracji', label: 'godzina opuszczenia restauracji',
+            questionFragment: 'co konkretnie Pan kupił w sklepie Żabka i czy posiada Pan ten paragon przy sobie',
+          },
+          {
+            key: 'godz_wyjścia_restauracji',
+            label: 'godzina opuszczenia restauracji',
             keywords: ['22:45', '22:50', '22:40', 'koło 23', 'przed 23', 'po 22:30'],
-            questionFragment: 'o której godzinie konkretnie opuścił Pan restaurację La Bella przed pójściem do Żabki' },
+            questionFragment: 'o której godzinie konkretnie opuścił Pan restaurację La Bella przed pójściem do Żabki',
+          },
         ],
         deepeningTemplates: [
           'czy w drodze do Żabki spotkał Pan jakichkolwiek znajomych lub osoby z personelu restauracji',
@@ -258,18 +311,30 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
         targetSuspectId: 'S1',
         text: 'monitoring baru Neon przy ul. Szewskiej oraz 11 świadków potwierdza Pani obecność tam od godz. 19:30 do 23:30. O której konkretnie wyszła Pani z baru i w jaki sposób wróciła do domu?',
         expectedFacts: [
-          { key: 'godz_wyjścia_baru', label: 'godzina wyjścia z baru Neon',
+          {
+            key: 'godz_wyjścia_baru',
+            label: 'godzina wyjścia z baru Neon',
             keywords: ['23:30', '23:25', '23:35', 'tuż przed 23', 'pół do', 'wpół'],
-            questionFragment: 'o której konkretnie godzinie wyszła Pani z baru Neon' },
-          { key: 'środek_powrotu', label: 'sposób powrotu do domu',
+            questionFragment: 'o której konkretnie godzinie wyszła Pani z baru Neon',
+          },
+          {
+            key: 'środek_powrotu',
+            label: 'sposób powrotu do domu',
             keywords: ['Bolt', 'Boltem', 'taksówk', 'uber', 'taxi'],
-            questionFragment: 'w jaki sposób wracała Pani z baru do domu' },
-          { key: 'godz_powrotu_dom', label: 'godzina dotarcia do domu',
+            questionFragment: 'w jaki sposób wracała Pani z baru do domu',
+          },
+          {
+            key: 'godz_powrotu_dom',
+            label: 'godzina dotarcia do domu',
             keywords: ['23:41', '23:40', '23:45', '00:00', 'północy'],
-            questionFragment: 'o której godzinie konkretnie dotarła Pani do swojego mieszkania' },
-          { key: 'paragon_taksówki', label: 'paragon lub potwierdzenie taksówki',
+            questionFragment: 'o której godzinie konkretnie dotarła Pani do swojego mieszkania',
+          },
+          {
+            key: 'paragon_taksówki',
+            label: 'paragon lub potwierdzenie taksówki',
             keywords: ['paragon mam', 'mam paragon', 'rachunek', 'potwierdzenie', 'mam to', 'mogę pokazać'],
-            questionFragment: 'czy zachowała Pani paragon lub potwierdzenie z taksówki' },
+            questionFragment: 'czy zachowała Pani paragon lub potwierdzenie z taksówki',
+          },
         ],
         deepeningTemplates: [
           'jaki konkretnie był nastrój męża podczas Państwa ostatniej rozmowy przed wyjściem na wieczór panieński',
@@ -290,21 +355,49 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
       id: 'ev-odcisk',
       label: 'Odcisk S3 na butelce wina',
       type: 'evidence',
-      description: 'Odcisk palca Artura Lisa na butelce wina otwartej tego wieczoru. Sommelier potwierdza: butelka była zapieczętowana i nie otwierana przed sobotą.',
+      description:
+        'Odcisk palca Artura Lisa na butelce wina otwartej tego wieczoru. Sommelier potwierdza: butelka była zapieczętowana i nie otwierana przed sobotą.',
       suspectIds: ['S3'],
       confrontation: {
         targetSuspectId: 'S3',
         text: 'na butelce wina otwartej w noc zbrodni znaleziono Pana odcisk palca. Sommelier zeznał, że butelka była zapieczętowana i nie otwierana przed sobotą wieczorem. Jak Pana odcisk znalazł się na tej butelce?',
         expectedFacts: [
-          { key: 'wyjaśnienie_odcisku', label: 'wyjaśnienie obecności odcisku',
-            keywords: ['piątek', 'wcześniej', 'omawialiśmy', 'omawiałem', 'dotykałem', 'może wtedy', 'nie pamiętam', 'pomylił'],
-            questionFragment: 'jak wyjaśnia Pan obecność własnego odcisku palca na butelce wina otwartej dopiero w sobotę' },
-          { key: 'wizyta_w_piątek', label: 'obecność w restauracji w piątek',
+          {
+            key: 'wyjaśnienie_odcisku',
+            label: 'wyjaśnienie obecności odcisku',
+            keywords: [
+              'piątek',
+              'wcześniej',
+              'omawialiśmy',
+              'omawiałem',
+              'dotykałem',
+              'może wtedy',
+              'nie pamiętam',
+              'pomylił',
+            ],
+            questionFragment:
+              'jak wyjaśnia Pan obecność własnego odcisku palca na butelce wina otwartej dopiero w sobotę',
+          },
+          {
+            key: 'wizyta_w_piątek',
+            label: 'obecność w restauracji w piątek',
             keywords: ['w piątek', 'piątek po południu', 'piątek wieczór', 'omawialiśmy zamówienia'],
-            questionFragment: 'kiedy ostatni raz przed sobotą był Pan w restauracji La Bella i czego dotyczyła ta wizyta' },
-          { key: 'kontestacja_sommeliera', label: 'kontestacja zeznań sommeliera',
-            keywords: ['mógł się pomylić', 'pomyłka sommeliera', 'sommelier się myli', 'może się mylić', 'data otwarcia'],
-            questionFragment: 'czy sugeruje Pan, że sommelier mylił się co do daty otwarcia butelki, i na jakiej podstawie' },
+            questionFragment:
+              'kiedy ostatni raz przed sobotą był Pan w restauracji La Bella i czego dotyczyła ta wizyta',
+          },
+          {
+            key: 'kontestacja_sommeliera',
+            label: 'kontestacja zeznań sommeliera',
+            keywords: [
+              'mógł się pomylić',
+              'pomyłka sommeliera',
+              'sommelier się myli',
+              'może się mylić',
+              'data otwarcia',
+            ],
+            questionFragment:
+              'czy sugeruje Pan, że sommelier mylił się co do daty otwarcia butelki, i na jakiej podstawie',
+          },
         ],
         deepeningTemplates: [
           'kto poza Panem miał swobodny dostęp do piwniczki i regałów z winem w sobotę po południu',
@@ -330,15 +423,30 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
         targetSuspectId: 'S3',
         text: 'tydzień przed zbrodnią kupił Pan bilet lotniczy Kraków → Cancún z datą wylotu na poniedziałek 17 marca — dwa dni po śmierci wspólnika. Dlaczego dokładnie wtedy zaplanował Pan wyjazd?',
         expectedFacts: [
-          { key: 'cel_wyjazdu_meksyk', label: 'cel wyjazdu do Cancún',
+          {
+            key: 'cel_wyjazdu_meksyk',
+            label: 'cel wyjazdu do Cancún',
             keywords: ['wakacje', 'urlop', 'odpoczynek', 'wypoczynek', 'turystyka', 'plaża'],
-            questionFragment: 'jaki był cel Pana wyjazdu do Cancún i z kim Pan planował tam być' },
-          { key: 'kiedy_kupiono_bilet', label: 'okoliczności zakupu biletu',
+            questionFragment: 'jaki był cel Pana wyjazdu do Cancún i z kim Pan planował tam być',
+          },
+          {
+            key: 'kiedy_kupiono_bilet',
+            label: 'okoliczności zakupu biletu',
             keywords: ['tydzień wcześniej', 'na tydzień przed', 'promocja', 'okazja', 'sprzedaż'],
-            questionFragment: 'czy może Pan podać dokładną datę zakupu biletu i czy ten zakup był wcześniej planowany' },
-          { key: 'kto_wiedział_o_locie', label: 'kto wiedział o planowanym wyjeździe',
-            keywords: ['żona wiedziała', 'Marta wiedziała', 'Wiktor wiedział', 'wspomniałem komuś', 'nikt nie wiedział'],
-            questionFragment: 'czy Wiktor Nowak lub ktoś z bliskich wiedział o planowanym wyjeździe do Meksyku' },
+            questionFragment: 'czy może Pan podać dokładną datę zakupu biletu i czy ten zakup był wcześniej planowany',
+          },
+          {
+            key: 'kto_wiedział_o_locie',
+            label: 'kto wiedział o planowanym wyjeździe',
+            keywords: [
+              'żona wiedziała',
+              'Marta wiedziała',
+              'Wiktor wiedział',
+              'wspomniałem komuś',
+              'nikt nie wiedział',
+            ],
+            questionFragment: 'czy Wiktor Nowak lub ktoś z bliskich wiedział o planowanym wyjeździe do Meksyku',
+          },
         ],
         deepeningTemplates: [
           'czy w okresie zakupu biletu (tydzień przed śmiercią Wiktora) miał Pan jakieś rozmowy z bankiem na temat przelewów zagranicznych',
@@ -361,15 +469,32 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
     S1: {
       text: 'proszę podać konkretne nazwiska 3-4 osób z baru Neon które mogłyby potwierdzić Pani obecność tam, oraz numer telefonu kierowcy taksówki Bolt, którym Pani wracała.',
       expectedFacts: [
-        { key: 'nazwiska_z_baru', label: 'konkretne nazwiska 3-4 osób z baru Neon',
+        {
+          key: 'nazwiska_z_baru',
+          label: 'konkretne nazwiska 3-4 osób z baru Neon',
           keywords: ['Wiśniewsk', 'Kowalsk', 'Dąbrowsk', 'Anna', 'Magda', 'Karolin', 'Ola'],
-          questionFragment: 'proszę podać nazwiska 3-4 koleżanek obecnych z Panią w barze Neon, które mogą potwierdzić obecność' },
-        { key: 'tel_kierowcy_bolt', label: 'numer telefonu lub identyfikator kierowcy Bolt',
-          keywords: ['numer kierowcy', 'tel kierowcy', 'telefon kierowcy', 'nazwisko kierowcy', 'na paragonie', 'jest na paragonie'],
-          questionFragment: 'czy zna Pani numer telefonu, nazwisko lub identyfikator kierowcy taksówki Bolt' },
-        { key: 'identyfikator_taksówki', label: 'numer rejestracyjny lub identyfikator pojazdu Bolt',
+          questionFragment:
+            'proszę podać nazwiska 3-4 koleżanek obecnych z Panią w barze Neon, które mogą potwierdzić obecność',
+        },
+        {
+          key: 'tel_kierowcy_bolt',
+          label: 'numer telefonu lub identyfikator kierowcy Bolt',
+          keywords: [
+            'numer kierowcy',
+            'tel kierowcy',
+            'telefon kierowcy',
+            'nazwisko kierowcy',
+            'na paragonie',
+            'jest na paragonie',
+          ],
+          questionFragment: 'czy zna Pani numer telefonu, nazwisko lub identyfikator kierowcy taksówki Bolt',
+        },
+        {
+          key: 'identyfikator_taksówki',
+          label: 'numer rejestracyjny lub identyfikator pojazdu Bolt',
           keywords: ['numer rejestrac', 'rej. taksówki', 'tablice', 'identyfikator'],
-          questionFragment: 'czy zna Pani numer rejestracyjny taksówki Bolt którą wracała Pani do domu' },
+          questionFragment: 'czy zna Pani numer rejestracyjny taksówki Bolt którą wracała Pani do domu',
+        },
       ],
       deepeningTemplates: [
         'czy któraś z koleżanek z baru może mieć w telefonie zdjęcie ze wspólnego wieczoru z timestamp',
@@ -387,15 +512,25 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
     S2: {
       text: 'proszę podać dokładny numer rejestracyjny czerwonego Audi, które Pan widział na parkingu o godz. 22:50, oraz nazwisko sąsiada który widział Pana wracającego do mieszkania na Podchorążych.',
       expectedFacts: [
-        { key: 'numer_audi', label: 'numer rejestracyjny czerwonego Audi',
+        {
+          key: 'numer_audi',
+          label: 'numer rejestracyjny czerwonego Audi',
           keywords: ['KR 7744', 'KR7744', '7744U', 'rejestracj'],
-          questionFragment: 'proszę podać dokładny numer rejestracyjny czerwonego Audi widzianego na parkingu' },
-        { key: 'nazwisko_sąsiada', label: 'nazwisko sąsiada potwierdzającego powrót do mieszkania',
+          questionFragment: 'proszę podać dokładny numer rejestracyjny czerwonego Audi widzianego na parkingu',
+        },
+        {
+          key: 'nazwisko_sąsiada',
+          label: 'nazwisko sąsiada potwierdzającego powrót do mieszkania',
           keywords: ['Kowalsk', 'sąsiad', 'pan Kowalski', 'mieszkanie 14', 'pan z mieszkania'],
-          questionFragment: 'proszę podać nazwisko sąsiada który widział Pana wracającego do mieszkania na Podchorążych' },
-        { key: 'godz_powrotu_dom_tomasz', label: 'godzina wejścia do mieszkania na Podchorążych',
+          questionFragment:
+            'proszę podać nazwisko sąsiada który widział Pana wracającego do mieszkania na Podchorążych',
+        },
+        {
+          key: 'godz_powrotu_dom_tomasz',
+          label: 'godzina wejścia do mieszkania na Podchorążych',
           keywords: ['23:20', '23:15', '23:25', 'około 23:20', 'przed 23:30'],
-          questionFragment: 'o której godzinie konkretnie dotarł Pan do mieszkania na Podchorążych' },
+          questionFragment: 'o której godzinie konkretnie dotarł Pan do mieszkania na Podchorążych',
+        },
       ],
       deepeningTemplates: [
         'czy poza panem Kowalskim widziało Pana na klatce schodowej ktokolwiek inny — może kamery monitoringu',
@@ -413,15 +548,26 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
     S3: {
       text: 'proszę podać dokładny adres Pana miejsca zamieszkania oraz numer telefonu osoby, z którą można skontaktować się celem potwierdzenia Pana obecności w domu między 21:00 a 00:30.',
       expectedFacts: [
-        { key: 'adres_zamieszkania', label: 'dokładny adres zamieszkania Artura',
+        {
+          key: 'adres_zamieszkania',
+          label: 'dokładny adres zamieszkania Artura',
           keywords: ['Krakowsk', 'Krakowska 17', 'mieszkanie 4', 'adres'],
-          questionFragment: 'proszę podać dokładny adres Pana miejsca zamieszkania' },
-        { key: 'tel_potwierdzenia', label: 'numer telefonu osoby która potwierdzi obecność w domu',
+          questionFragment: 'proszę podać dokładny adres Pana miejsca zamieszkania',
+        },
+        {
+          key: 'tel_potwierdzenia',
+          label: 'numer telefonu osoby która potwierdzi obecność w domu',
           keywords: ['numer żony', 'tel żony', 'numer Marty', 'tel Marty', 'mam w kontaktach', 'numer telefonu żony'],
-          questionFragment: 'proszę podać numer telefonu osoby, która może potwierdzić Pana obecność w domu między 21:00 a 00:30' },
-        { key: 'inni_świadkowie_domu', label: 'inni świadkowie potwierdzający obecność w domu',
+          questionFragment:
+            'proszę podać numer telefonu osoby, która może potwierdzić Pana obecność w domu między 21:00 a 00:30',
+        },
+        {
+          key: 'inni_świadkowie_domu',
+          label: 'inni świadkowie potwierdzający obecność w domu',
           keywords: ['sąsiad', 'kurier', 'listonosz', 'ktoś widział', 'ktoś dzwonił do drzwi'],
-          questionFragment: 'czy ktokolwiek inny poza żoną mógł zauważyć Pana obecność w domu (sąsiad, kurier, telefon)' },
+          questionFragment:
+            'czy ktokolwiek inny poza żoną mógł zauważyć Pana obecność w domu (sąsiad, kurier, telefon)',
+        },
       ],
       deepeningTemplates: [
         'co konkretnie Pan oglądał w telewizji w godzinach 21:00 do 00:30 — programy, stacje, najważniejsze momenty',
@@ -439,15 +585,7 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
   },
 
   // Kolejność dowodów w konfrontacji.
-  confrontationSequence: [
-    'ev-neon',
-    'ev-paragon',
-    'ev-bts',
-    'ev-sms',
-    'ev-kamera',
-    'ev-odcisk',
-    'ev-meksyk',
-  ],
+  confrontationSequence: ['ev-neon', 'ev-paragon', 'ev-bts', 'ev-sms', 'ev-kamera', 'ev-odcisk', 'ev-meksyk'],
 
   // Pytania weryfikacyjne do świadków między konfrontacjami.
   verificationQuestions: [
@@ -455,15 +593,24 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
       targetSuspectId: 'S2',
       text: 'czy podczas Pana zmiany w kuchni lub w drodze do Żabki zauważył Pan jakieś nietypowe lub znane Panu pojazdy zaparkowane w okolicy restauracji, oraz osoby przy nich?',
       expectedFacts: [
-        { key: 'pojazdy_w_okolicy', label: 'pojazdy widziane przy restauracji',
+        {
+          key: 'pojazdy_w_okolicy',
+          label: 'pojazdy widziane przy restauracji',
           keywords: ['Audi', 'czerwon', 'samochód', 'auto', 'pojazd', 'nie widziałem żadn', 'nie zauważyłem'],
-          questionFragment: 'czy widział Pan jakieś pojazdy zaparkowane w okolicy restauracji lub w drodze do Żabki' },
-        { key: 'identyfikacja_pojazdu', label: 'identyfikacja widzianego pojazdu (marka/numer)',
+          questionFragment: 'czy widział Pan jakieś pojazdy zaparkowane w okolicy restauracji lub w drodze do Żabki',
+        },
+        {
+          key: 'identyfikacja_pojazdu',
+          label: 'identyfikacja widzianego pojazdu (marka/numer)',
           keywords: ['KR 7744', '7744U', 'numer rejestracyjny', 'marka', 'Audi A4'],
-          questionFragment: 'jeśli widział Pan jakiś pojazd, czy zna Pan jego markę lub numer rejestracyjny' },
-        { key: 'osoby_przy_pojeździe', label: 'osoby widziane przy pojazdach',
+          questionFragment: 'jeśli widział Pan jakiś pojazd, czy zna Pan jego markę lub numer rejestracyjny',
+        },
+        {
+          key: 'osoby_przy_pojeździe',
+          label: 'osoby widziane przy pojazdach',
           keywords: ['nie widziałem nikogo', 'nikogo', 'kierowca', 'osoba', 'sylwetka'],
-          questionFragment: 'czy zauważył Pan kogoś wchodzącego, wychodzącego lub stojącego przy widzianym pojeździe' },
+          questionFragment: 'czy zauważył Pan kogoś wchodzącego, wychodzącego lub stojącego przy widzianym pojeździe',
+        },
       ],
       deepeningTemplates: [
         'czy poza Audi widział Pan inne pojazdy na parkingu tylnym tego wieczoru',
@@ -482,15 +629,34 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
       targetSuspectId: 'S1',
       text: 'czy w tygodniu przed śmiercią męża słyszała Pani lub była Pani świadkiem jakiejkolwiek rozmowy telefonicznej lub osobistej między mężem a Panem Lisem, oraz czy mąż wspominał o planach lub spotkaniach na sobotę?',
       expectedFacts: [
-        { key: 'rozmowy_mąż_lis', label: 'rozmowy telefoniczne lub osobiste męża z Panem Lisem',
-          keywords: ['kłótnia', 'kłócili', 'rozmawiali', 'krzyczał', 'inwestor', 'firma', 'nie pamiętam takich rozmów', 'nie słyszałam'],
-          questionFragment: 'czy słyszała Pani jakąkolwiek rozmowę telefoniczną lub osobistą między mężem a Panem Lisem w tygodniu przed śmiercią' },
-        { key: 'plany_meza_sobota', label: 'plany męża na sobotni wieczór',
+        {
+          key: 'rozmowy_mąż_lis',
+          label: 'rozmowy telefoniczne lub osobiste męża z Panem Lisem',
+          keywords: [
+            'kłótnia',
+            'kłócili',
+            'rozmawiali',
+            'krzyczał',
+            'inwestor',
+            'firma',
+            'nie pamiętam takich rozmów',
+            'nie słyszałam',
+          ],
+          questionFragment:
+            'czy słyszała Pani jakąkolwiek rozmowę telefoniczną lub osobistą między mężem a Panem Lisem w tygodniu przed śmiercią',
+        },
+        {
+          key: 'plany_meza_sobota',
+          label: 'plany męża na sobotni wieczór',
           keywords: ['spotkanie', 'sobota', 'planował', 'umawiał', 'inwestor', 'restauracj', 'nic nie mówił'],
-          questionFragment: 'czy mąż wspominał o planowanym spotkaniu lub innych planach na sobotni wieczór' },
-        { key: 'nastrój_meza_tygodnia', label: 'nastrój męża w tygodniu przed śmiercią',
+          questionFragment: 'czy mąż wspominał o planowanym spotkaniu lub innych planach na sobotni wieczór',
+        },
+        {
+          key: 'nastrój_meza_tygodnia',
+          label: 'nastrój męża w tygodniu przed śmiercią',
           keywords: ['zaniepokojony', 'zdenerwowany', 'spokojny', 'rozwiąże', 'normalny', 'jak zawsze'],
-          questionFragment: 'jak Pani opisuje stan emocjonalny męża w tygodniu przed śmiercią' },
+          questionFragment: 'jak Pani opisuje stan emocjonalny męża w tygodniu przed śmiercią',
+        },
       ],
       deepeningTemplates: [
         'czy mąż wspominał Pani że kupował coś nietypowego (dokumenty, sejf, zabezpieczenia) w tygodniu przed śmiercią',
@@ -509,15 +675,24 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
       targetSuspectId: 'S2',
       text: 'tuż przed wyjściem z restauracji o 22:45, czy słyszał Pan rozmowę telefoniczną ofiary lub widział Pan kogoś jeszcze w lokalu poza personelem?',
       expectedFacts: [
-        { key: 'rozmowa_ofiary_telefon', label: 'rozmowa telefoniczna Wiktora przed 22:45',
+        {
+          key: 'rozmowa_ofiary_telefon',
+          label: 'rozmowa telefoniczna Wiktora przed 22:45',
           keywords: ['słyszałem', 'rozmawiał', 'dokumenty', 'przyjedź', 'pisał'],
-          questionFragment: 'co konkretnie usłyszał Pan z rozmowy telefonicznej Wiktora tuż przed wyjściem' },
-        { key: 'osoby_w_lokalu', label: 'osoby w restauracji poza personelem',
+          questionFragment: 'co konkretnie usłyszał Pan z rozmowy telefonicznej Wiktora tuż przed wyjściem',
+        },
+        {
+          key: 'osoby_w_lokalu',
+          label: 'osoby w restauracji poza personelem',
           keywords: ['nikogo nie widziałem', 'tylko personel', 'tylko kucharze', 'kelner', 'klientów już nie było'],
-          questionFragment: 'czy w restauracji o godz. 22:45 byli jakiś klienci lub osoby spoza personelu' },
-        { key: 'stan_wiktora', label: 'stan emocjonalny ofiary przed wyjściem',
+          questionFragment: 'czy w restauracji o godz. 22:45 byli jakiś klienci lub osoby spoza personelu',
+        },
+        {
+          key: 'stan_wiktora',
+          label: 'stan emocjonalny ofiary przed wyjściem',
           keywords: ['był spokojny', 'spokojny', 'zdenerwowany', 'zaniepokojony', 'zwyczajny', 'normalny'],
-          questionFragment: 'jak Pan ocenia stan emocjonalny Wiktora w chwili Pana wyjścia z restauracji' },
+          questionFragment: 'jak Pan ocenia stan emocjonalny Wiktora w chwili Pana wyjścia z restauracji',
+        },
       ],
       deepeningTemplates: [
         'czy Wiktor mówił komuś z personelu o spodziewanym spotkaniu lub o powodzie tego późnego pobytu w restauracji',
@@ -536,15 +711,25 @@ SŁABE PUNKTY DO EKSPLOATOWANIA: żona w Gdańsku (nie może potwierdzić), SMS 
       targetSuspectId: 'S1',
       text: 'czy mąż wspominał Pani kiedykolwiek o napięciach z Panem Lisem na tle finansowym, w szczególności o długach hazardowych lub planach zmiany właścicielskiej?',
       expectedFacts: [
-        { key: 'długi_hazardowe', label: 'wiedza o długach hazardowych Artura',
+        {
+          key: 'długi_hazardowe',
+          label: 'wiedza o długach hazardowych Artura',
           keywords: ['hazard', 'długi', 'hazardow', 'problemy finansowe', 'zadłużenie'],
-          questionFragment: 'czy mąż wspominał Pani o długach hazardowych Pana Lisa lub innych problemach finansowych' },
-        { key: 'zmiana_właścicielska', label: 'plany zmiany właścicielskiej w restauracji',
+          questionFragment: 'czy mąż wspominał Pani o długach hazardowych Pana Lisa lub innych problemach finansowych',
+        },
+        {
+          key: 'zmiana_właścicielska',
+          label: 'plany zmiany właścicielskiej w restauracji',
           keywords: ['inwestor', 'przejęcie', 'udziały', '35%', '40%', 'wykup'],
-          questionFragment: 'czy mąż mówił o planach zmiany struktury właścicielskiej restauracji lub przejęciu udziałów' },
-        { key: 'napięcia_finansowe_szczegóły', label: 'konkretne napięcia z Lisem na tle pieniędzy',
+          questionFragment:
+            'czy mąż mówił o planach zmiany struktury właścicielskiej restauracji lub przejęciu udziałów',
+        },
+        {
+          key: 'napięcia_finansowe_szczegóły',
+          label: 'konkretne napięcia z Lisem na tle pieniędzy',
           keywords: ['kłótnie o pieniądze', 'pieniądze', 'finanse', 'spory finansowe', 'PLN'],
-          questionFragment: 'jakie konkretne napięcia finansowe między mężem a Panem Lisem zna Pani z relacji męża' },
+          questionFragment: 'jakie konkretne napięcia finansowe między mężem a Panem Lisem zna Pani z relacji męża',
+        },
       ],
       deepeningTemplates: [
         'czy mąż wspominał kiedyś czy myślał o wykupieniu udziałów Pana Lisa lub odwrotnie',

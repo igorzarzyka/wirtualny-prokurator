@@ -1,7 +1,4 @@
-/**
- * Tożsamość sprawy: stałe id (klucz zapisu i Reacta) oraz widoczny kod. Funkcje wołamy przy otwarciu edytora,
- * nie przy imporcie modułu.
- */
+/** Tożsamość sprawy: stałe id (klucz zapisu i Reacta) oraz widoczny kod. */
 
 const CODE_PREFIX = 'WL';
 

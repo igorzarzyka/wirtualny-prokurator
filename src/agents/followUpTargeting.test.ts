@@ -4,7 +4,15 @@ import { contradictionInAnswer, focusInstruction, pickFollowUpFocus, resolveFocu
 import type { EngineLie } from '../lib/findings';
 
 function suspect(id: 'S1' | 'S2', overrides: Partial<CharacterBrief> = {}): CharacterBrief {
-  return { id, fullName: `Testowy ${id}`, role: 'świadek', color: 'cyan', gender: 'M', publicProfile: '', ...overrides };
+  return {
+    id,
+    fullName: `Testowy ${id}`,
+    role: 'świadek',
+    color: 'cyan',
+    gender: 'M',
+    publicProfile: '',
+    ...overrides,
+  };
 }
 
 function caseWith(overrides: Partial<CaseData> = {}): CaseData {
@@ -68,9 +76,7 @@ describe('pickFollowUpFocus — ranking po niewyjaśnieniu, nie po ogólnikowoś
 
   it('raz podniesiona sprzeczność nie jest podnoszona ponownie', () => {
     const caseData = caseWith();
-    const messages = [
-      msg({ sender: 'prosecutor', suspectId: 'S1', focusKind: 'cross_witness', focusRef: 'x1' }),
-    ];
+    const messages = [msg({ sender: 'prosecutor', suspectId: 'S1', focusKind: 'cross_witness', focusRef: 'x1' })];
     const focus = pickFollowUpFocus({ target: suspect('S1'), messages, caseData, crossWitness: [conflict('x1')] });
     expect(focus?.kind).not.toBe('cross_witness');
   });
@@ -81,7 +87,12 @@ describe('pickFollowUpFocus — ranking po niewyjaśnieniu, nie po ogólnikowoś
       statementA: { suspectId: 'S2', text: 'a' },
       statementB: { suspectId: 'S2', text: 'b' },
     };
-    const focus = pickFollowUpFocus({ target: suspect('S1'), messages: [], caseData: caseWith(), crossWitness: [other] });
+    const focus = pickFollowUpFocus({
+      target: suspect('S1'),
+      messages: [],
+      caseData: caseWith(),
+      crossWitness: [other],
+    });
     expect(focus?.kind).not.toBe('cross_witness');
   });
 
@@ -147,23 +158,41 @@ describe('resolveFocus — wątek wskazany przez maszynę stanów', () => {
 });
 
 describe('odpowiedź wymijająca jako temat pytania', () => {
-  const question = msg({ id: 'q1', sender: 'prosecutor', suspectId: 'S1', text: 'O czym dokładnie rozmawiała Pani z ofiarą?' });
+  const question = msg({
+    id: 'q1',
+    sender: 'prosecutor',
+    suspectId: 'S1',
+    text: 'O czym dokładnie rozmawiała Pani z ofiarą?',
+  });
   const answer = msg({ id: 'a1', sender: 'suspect', suspectId: 'S1', text: 'O różnych sprawach.', isEvasive: true });
 
   it('niedociśnięta odpowiedź wymijająca jest tematem przed motywem, z przytoczonym pytaniem', () => {
-    const caseData = caseWith({ synopsis: 'Ofiara prowadziła spółkę razem ze wspólnikiem, trwał spór o udziały i sukcesję.' });
-    const focus = pickFollowUpFocus({ target: suspect('S1', { role: 'wspólnik ofiary' }), messages: [question, answer], caseData });
+    const caseData = caseWith({
+      synopsis: 'Ofiara prowadziła spółkę razem ze wspólnikiem, trwał spór o udziały i sukcesję.',
+    });
+    const focus = pickFollowUpFocus({
+      target: suspect('S1', { role: 'wspólnik ofiary' }),
+      messages: [question, answer],
+      caseData,
+    });
     expect(focus).toMatchObject({ kind: 'evasive', ref: 'a1', question: question.text, answer: answer.text });
   });
 
   it('po dopytaniu nie wraca', () => {
     const pressed = msg({ sender: 'prosecutor', suspectId: 'S1', focusKind: 'evasive', focusRef: 'a1' });
-    const focus = pickFollowUpFocus({ target: suspect('S1'), messages: [question, answer, pressed], caseData: caseWith() });
+    const focus = pickFollowUpFocus({
+      target: suspect('S1'),
+      messages: [question, answer, pressed],
+      caseData: caseWith(),
+    });
     expect(focus?.kind).not.toBe('evasive');
   });
 
   it('resolveFocus odtwarza ją z trackera maszyny stanów', () => {
-    expect(resolveFocus('evasive', 'a1', caseWith(), [], [question, answer])).toMatchObject({ kind: 'evasive', ref: 'a1' });
+    expect(resolveFocus('evasive', 'a1', caseWith(), [], [question, answer])).toMatchObject({
+      kind: 'evasive',
+      ref: 'a1',
+    });
   });
 });
 
@@ -211,7 +240,15 @@ describe('contradictionInAnswer — sprzeczność ustalona przez silnik faktów 
 
   it('zmiana własnej wersji to sprzeczność bez dowodu — z drugą wersją jako podstawą', () => {
     const messages = transcript('a1');
-    const internal: EngineLie = { ...lie, kind: 'internal', evidenceId: '', messageId: 'a0', basisMessageId: 'a1', statement: 'nie znałem go', basis: 'znaliśmy się od lat' };
+    const internal: EngineLie = {
+      ...lie,
+      kind: 'internal',
+      evidenceId: '',
+      messageId: 'a0',
+      basisMessageId: 'a1',
+      statement: 'nie znałem go',
+      basis: 'znaliśmy się od lat',
+    };
     const found = contradictionInAnswer(messages, caseData, messages[1], [internal]);
     expect(found).toEqual({ claim: 'nie znałem go', basis: 'znaliśmy się od lat' });
     const focus = resolveFocus('contradiction', 'a1', caseData, [], messages, [internal]);

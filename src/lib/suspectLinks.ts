@@ -1,23 +1,13 @@
-/**
- * Związki między przesłuchiwanymi wynikające z danych sprawy: wspólny dowód, rozbieżność albo nazwisko jednej
- * osoby w zeznaniach drugiej. Używane przy pytaniach weryfikacyjnych i w werdykcie.
- */
+/** Związki między przesłuchiwanymi: wspólny dowód, rozbieżność albo nazwisko w zeznaniach. */
 
 import type { CaseData, CharacterBrief, CrossWitnessContradiction, Message } from '../types';
 
 import { inQuotes } from './quoteParts';
+import { lastName } from './personNames';
 /** Litery z polskimi znakami (`\b` w JS zna tylko ASCII). */
 const PL_WORD_CHAR = 'a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ0-9';
 
-function lastName(fullName: string): string {
-  const parts = fullName.trim().split(/\s+/);
-  return parts[parts.length - 1] ?? fullName;
-}
-
-/**
- * Czy wypowiedzi `speakerId` wymieniają nazwisko `other`. Nazwisko na samogłoskę porównujemy bez ostatniej
- * litery (odmiana). Wielkość liter ma znaczenie.
- */
+/** Czy wypowiedzi `speakerId` wymieniają nazwisko `other`. */
 function mentionsSurname(messages: Message[], speakerId: string, other: CharacterBrief): boolean {
   const surname = lastName(other.fullName);
   if (surname.length < 3) return false;
@@ -40,9 +30,7 @@ export function suspectLink(
   const b = caseData.suspects.find((s) => s.id === bId);
   if (!a || !b) return null;
 
-  const shared = (caseData.keyEvidence ?? []).find(
-    (e) => e.suspectIds.includes(aId) && e.suspectIds.includes(bId)
-  );
+  const shared = (caseData.keyEvidence ?? []).find((e) => e.suspectIds.includes(aId) && e.suspectIds.includes(bId));
   if (shared) return `obie osoby dotyczy dowód ${inQuotes(shared.label)}`;
 
   const conflict = crossWitness.find((c) => {

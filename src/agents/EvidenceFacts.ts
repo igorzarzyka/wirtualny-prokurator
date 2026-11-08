@@ -1,15 +1,25 @@
-/**
- * Fakty z akt sprawy, odczytywane raz na sprawę i zapamiętywane. Model zapisuje opisy dowodów jako fakty
- * atomowe i tworzy rejestr miejsc i przedmiotów; relacje z zeznaniami liczy potem `factRelations.ts`. Najpierw
- * rejestr, potem fakty — po kilka dowodów na wywołanie, równolegle. Zapamiętujemy tylko pełny odczyt.
- */
+/** Fakty z akt sprawy, odczytywane raz na sprawę i zapamiętywane. */
 
-import type { CaseData } from '../types';
+import type { CaseData, UntrustedJson } from '../types';
 import { callLLMJson, MODEL_REASONING } from './llmClient';
 import { normalizeRawFacts, uncoveredEvidenceClocks, withEvidenceMeetings } from '../lib/factNormalize';
 import { minutesToTime } from '../lib/timelineMerge';
-import { EMPTY_REGISTRY, normKey, sameWordForm, withPlaceSites, type CaseRegistry, type Fact, type RegistryObject, type RegistryPlace } from '../lib/facts';
-import { evidenceFactsKey, readEvidenceFacts, writeEvidenceFacts, type EvidenceFactsData } from '../lib/evidenceFactsCache';
+import {
+  EMPTY_REGISTRY,
+  normKey,
+  sameWordForm,
+  withPlaceSites,
+  type CaseRegistry,
+  type Fact,
+  type RegistryObject,
+  type RegistryPlace,
+} from '../lib/facts';
+import {
+  evidenceFactsKey,
+  readEvidenceFacts,
+  writeEvidenceFacts,
+  type EvidenceFactsData,
+} from '../lib/evidenceFactsCache';
 
 type Evidence = CaseData['keyEvidence'][number];
 
@@ -33,11 +43,13 @@ function slug(text: string): string {
 const PERSON_ID = /^(S[1-4]|victim)$/;
 
 /** Rejestr miejsc i przedmiotów — klucze unikalne, `within` wskazuje istniejące miejsce. */
-export function normalizeRegistry(raw: any, caseData: CaseData): CaseRegistry {
+export function normalizeRegistry(raw: UntrustedJson, caseData: CaseData): CaseRegistry {
   const places: RegistryPlace[] = [];
   for (const p of Array.isArray(raw?.places) ? raw.places.slice(0, 30) : []) {
     const key = slug(String(p?.key ?? p?.name ?? ''));
-    const name = String(p?.name ?? p?.key ?? '').trim().slice(0, 80);
+    const name = String(p?.name ?? p?.key ?? '')
+      .trim()
+      .slice(0, 80);
     if (!key || !name || places.some((x) => x.key === key)) continue;
     const homeRaw: unknown[] = Array.isArray(p?.homeOf) ? p.homeOf : [p?.homeOf];
     const homeOf = homeRaw
@@ -60,7 +72,9 @@ export function normalizeRegistry(raw: any, caseData: CaseData): CaseRegistry {
   const objects: RegistryObject[] = [];
   for (const o of Array.isArray(raw?.objects) ? raw.objects.slice(0, 30) : []) {
     const key = slug(String(o?.key ?? o?.name ?? ''));
-    const name = String(o?.name ?? o?.key ?? '').trim().slice(0, 80);
+    const name = String(o?.name ?? o?.key ?? '')
+      .trim()
+      .slice(0, 80);
     if (!key || !name || objects.some((x) => x.key === key)) continue;
     const role = o?.role === 'weapon' || o?.role === 'victim_property' ? o.role : undefined;
     objects.push({ key, name, ...(role ? { role } : {}) });
@@ -85,14 +99,16 @@ function parentPlace(raw: string, places: RegistryPlace[]): string | undefined {
   if (want.length === 0) return undefined;
   const forms = (text: string) => normKey(text).split(' ').filter(Boolean);
   return places.find((x) =>
-    [forms(x.name), forms(x.key.replace(/_/g, ' '))].some((have) => have.length === want.length && want.every((w, i) => sameWordForm(w, have[i])))
+    [forms(x.name), forms(x.key.replace(/_/g, ' '))].some(
+      (have) => have.length === want.length && want.every((w, i) => sameWordForm(w, have[i]))
+    )
   )?.key;
 }
 
 /** Fakty z odpowiedzi modelu, każdy przypisany do dowodu i sprawdzony w jego opisie. */
-export function normalizeEvidenceFacts(raw: any, caseData: CaseData): EvidenceFactsData {
+export function normalizeEvidenceFacts(raw: UntrustedJson, caseData: CaseData): EvidenceFactsData {
   const registry = normalizeRegistry(raw, caseData);
-  const byEvidence = new Map<string, any[]>();
+  const byEvidence = new Map<string, UntrustedJson[]>();
   for (const f of Array.isArray(raw?.facts) ? raw.facts : []) {
     const id = typeof f?.evidenceId === 'string' ? f.evidenceId.trim() : '';
     if (!id) continue;
@@ -125,7 +141,12 @@ export function normalizeEvidenceFacts(raw: any, caseData: CaseData): EvidenceFa
   if (registry.scenePlaces.length === 0) {
     const sceneIds = new Set((caseData?.keyEvidence ?? []).filter((e) => e.kind === 'scene').map((e) => e.id));
     for (const f of facts) {
-      if (f.origin.kind === 'evidence' && sceneIds.has(f.origin.evidenceId) && f.place && registry.places.some((p) => p.key === f.place)) {
+      if (
+        f.origin.kind === 'evidence' &&
+        sceneIds.has(f.origin.evidenceId) &&
+        f.place &&
+        registry.places.some((p) => p.key === f.place)
+      ) {
         if (!registry.scenePlaces.includes(f.place)) registry.scenePlaces.push(f.place);
       }
     }
@@ -176,10 +197,17 @@ REJESTR:
 }
 
 /** Fakty z kilku dowodów z kluczami rejestru. */
-function buildFactsPrompt(caseData: CaseData, registry: CaseRegistry, batch: Evidence[]): { system: string; user: string } {
+function buildFactsPrompt(
+  caseData: CaseData,
+  registry: CaseRegistry,
+  batch: Evidence[]
+): { system: string; user: string } {
   const places =
     registry.places
-      .map((p) => `  ${p.key}: ${p.name}${p.within ? ` (w: ${p.within})` : ''}${(p.homeOf ?? []).length > 0 ? ` (dom: ${(p.homeOf ?? []).join(', ')})` : ''}`)
+      .map(
+        (p) =>
+          `  ${p.key}: ${p.name}${p.within ? ` (w: ${p.within})` : ''}${(p.homeOf ?? []).length > 0 ? ` (dom: ${(p.homeOf ?? []).join(', ')})` : ''}`
+      )
       .join('\n') || '  (brak)';
   const objects = registry.objects.map((o) => `  ${o.key}: ${o.name}`).join('\n') || '  (brak)';
   const system = `Jesteś analitykiem akt sprawy karnej. Zamieniasz OPISY DOWODÓW na fakty atomowe. Nie oceniasz winy,
@@ -264,9 +292,17 @@ function chunks<T>(list: T[], size: number): T[][] {
 async function extractEvidenceFacts(caseData: CaseData): Promise<EvidenceFactsResult> {
   const unavailable: EvidenceFactsResult = { registry: EMPTY_REGISTRY, facts: [], status: 'unavailable' };
   const reg = buildRegistryPrompt(caseData);
-  const registryRaw = await callLLMJson<any>(reg.system, reg.user, 0, REGISTRY_MAX_TOKENS, MODEL_REASONING, null, {
-    timeoutMs: EXTRACTION_TIMEOUT_MS,
-  }).catch((e) => {
+  const registryRaw = await callLLMJson<UntrustedJson>(
+    reg.system,
+    reg.user,
+    0,
+    REGISTRY_MAX_TOKENS,
+    MODEL_REASONING,
+    null,
+    {
+      timeoutMs: EXTRACTION_TIMEOUT_MS,
+    }
+  ).catch((e) => {
     console.warn('[EvidenceFacts] rejestr nieudany:', e);
     return null;
   });
@@ -276,7 +312,7 @@ async function extractEvidenceFacts(caseData: CaseData): Promise<EvidenceFactsRe
   const parts = await Promise.all(
     batches.map(async (batch) => {
       const p = buildFactsPrompt(caseData, registry, batch);
-      const raw = await callLLMJson<any>(p.system, p.user, 0, FACTS_MAX_TOKENS, MODEL_REASONING, null, {
+      const raw = await callLLMJson<UntrustedJson>(p.system, p.user, 0, FACTS_MAX_TOKENS, MODEL_REASONING, null, {
         timeoutMs: EXTRACTION_TIMEOUT_MS,
       }).catch((e) => {
         console.warn(`[EvidenceFacts] fakty dowodów ${batch.map((e2) => e2.id).join(', ')} nieudane:`, e);
@@ -287,14 +323,24 @@ async function extractEvidenceFacts(caseData: CaseData): Promise<EvidenceFactsRe
   );
   const complete = parts.every((part) => part !== null);
   let rawFacts = parts.flatMap((part) => part ?? []);
-  // Godzina z opisu dowodu, której nie podaje żaden fakt, oznacza pominięty fakt — jedno dodatkowe wywołanie
-  // dla takich dowodów.
-  const gaps = uncoveredEvidenceClocks(caseData.keyEvidence ?? [], normalizeEvidenceFacts({ ...registryRaw, facts: rawFacts }, caseData).facts);
+  // Godzina z opisu dowodu bez faktu oznacza pominięty fakt, więc dopytujemy jeszcze raz.
+  const gaps = uncoveredEvidenceClocks(
+    caseData.keyEvidence ?? [],
+    normalizeEvidenceFacts({ ...registryRaw, facts: rawFacts }, caseData).facts
+  );
   if (complete && gaps.size > 0) {
     const batch = (caseData.keyEvidence ?? []).filter((e) => gaps.has(e.id));
     const p = buildFactsPrompt(caseData, registry, batch);
-    const note = batch.map((e) => `  ${e.id}: ${gaps.get(e.id)!.map((m) => minutesToTime(m)).join(', ')}`).join('\n');
-    const extra = await callLLMJson<any>(
+    const note = batch
+      .map(
+        (e) =>
+          `  ${e.id}: ${gaps
+            .get(e.id)!
+            .map((m) => minutesToTime(m))
+            .join(', ')}`
+      )
+      .join('\n');
+    const extra = await callLLMJson<UntrustedJson>(
       `${p.system}\n\nUZUPEŁNIENIE: poprzedni odczyt pominął fakty z tymi godzinami — wypisz WYŁĄCZNIE fakty, które je podają:\n${note}`,
       p.user,
       0,
@@ -304,8 +350,18 @@ async function extractEvidenceFacts(caseData: CaseData): Promise<EvidenceFactsRe
       { timeoutMs: EXTRACTION_TIMEOUT_MS }
     ).catch(() => null);
     if (extra && Array.isArray(extra.facts)) {
-      const seen = new Set(rawFacts.map((f: any) => `${f?.evidenceId}|${f?.predicate}|${f?.subject}|${f?.quote}|${f?.at ?? f?.from ?? ''}`));
-      rawFacts = [...rawFacts, ...extra.facts.filter((f: any) => !seen.has(`${f?.evidenceId}|${f?.predicate}|${f?.subject}|${f?.quote}|${f?.at ?? f?.from ?? ''}`))];
+      const seen = new Set(
+        rawFacts.map(
+          (f: UntrustedJson) => `${f?.evidenceId}|${f?.predicate}|${f?.subject}|${f?.quote}|${f?.at ?? f?.from ?? ''}`
+        )
+      );
+      rawFacts = [
+        ...rawFacts,
+        ...extra.facts.filter(
+          (f: UntrustedJson) =>
+            !seen.has(`${f?.evidenceId}|${f?.predicate}|${f?.subject}|${f?.quote}|${f?.at ?? f?.from ?? ''}`)
+        ),
+      ];
     }
   }
   const data = normalizeEvidenceFacts({ ...registryRaw, facts: rawFacts }, caseData);

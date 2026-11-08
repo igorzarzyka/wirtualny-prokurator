@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { minutesToTime, timeToMinutes } from './timelineMerge';
 
-
 describe('timeToMinutes / minutesToTime', () => {
   it('konwertuje poprawnie w obie strony', () => {
     expect(timeToMinutes('00:00')).toBe(0);
@@ -19,4 +18,3 @@ describe('timeToMinutes / minutesToTime', () => {
     expect(minutesToTime(-30)).toBe('23:30');
   });
 });
-

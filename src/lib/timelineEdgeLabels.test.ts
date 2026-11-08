@@ -53,7 +53,11 @@ describe('placeRangeEdgeLabels', () => {
   });
 
   it('jest deterministyczny — kolejność wejścia nie zmienia wyniku', () => {
-    const ranges = [bar('a', 400, 460, '21:50', '22:05'), bar('b', 432, 460, '21:58', '22:05'), bar('c', 100, 400, '20:00', '21:50')];
+    const ranges = [
+      bar('a', 400, 460, '21:50', '22:05'),
+      bar('b', 432, 460, '21:58', '22:05'),
+      bar('c', 100, 400, '20:00', '21:50'),
+    ];
     expect([...placeRangeEdgeLabels(ranges)]).toEqual([...placeRangeEdgeLabels([...ranges].reverse())]);
   });
 });

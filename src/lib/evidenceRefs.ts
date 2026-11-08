@@ -1,7 +1,4 @@
-/**
- * Zamienia identyfikatory na nazwy w tekście dla człowieka. Stosowane do każdego pola prozy werdyktu; id
- * zostają tylko w polach technicznych.
- */
+/** Zamienia identyfikatory na nazwy w tekście dla człowieka. */
 
 import type { CaseData } from '../types';
 import { inQuotes } from './quoteParts';
@@ -21,9 +18,7 @@ export function humanizeRefs(text: string, caseData: CaseData): string {
   if (!text) return text;
   let out = text;
 
-  const evidence = [...(caseData?.keyEvidence ?? [])]
-    .filter((e) => e.id)
-    .sort((a, b) => b.id.length - a.id.length);  // najdłuższe najpierw
+  const evidence = [...(caseData?.keyEvidence ?? [])].filter((e) => e.id).sort((a, b) => b.id.length - a.id.length); // najdłuższe najpierw
   const labelOf = new Map(evidence.map((e) => [e.id.toLowerCase(), (e.label || e.id).trim()]));
   const idAlt = evidence.map((e) => escapeRe(e.id)).join('|');
 
@@ -35,7 +30,10 @@ export function humanizeRefs(text: string, caseData: CaseData): string {
       return alreadyNamed(labels, whole, offset) ? '' : ` (${labels.map((l) => `„${l}"`).join(', ')})`;
     });
     // 2. Identyfikator w zdaniu.
-    out = out.replace(new RegExp(`(?<![\\w-])(?:${idAlt})(?![\\w-])`, 'gi'), (id) => `${inQuotes(labelOf.get(id.toLowerCase()) ?? id)}`);
+    out = out.replace(
+      new RegExp(`(?<![\\w-])(?:${idAlt})(?![\\w-])`, 'gi'),
+      (id) => `${inQuotes(labelOf.get(id.toLowerCase()) ?? id)}`
+    );
   }
 
   // 3. Nieznane identyfikatory usuwamy.

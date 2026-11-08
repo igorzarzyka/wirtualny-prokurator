@@ -2,14 +2,41 @@
 
 /** Skróty, po których kropka nie kończy zdania. */
 const ABBREVIATIONS = new Set([
-  'ul', 'al', 'pl', 'os', 'nr', 'godz', 'ok', 'tj', 'np', 'dr', 'prof', 'mgr', 'inż', 'św', 'gen', 'tzw', 'im', 'lok',
-  'm', 'r', 'ks', 'płk', 'mjr', 'kpt', 'mec', 'adw', 'tel', 'wg', 'pn', 'pt', 'sob', 'niedz',
+  'ul',
+  'al',
+  'pl',
+  'os',
+  'nr',
+  'godz',
+  'ok',
+  'tj',
+  'np',
+  'dr',
+  'prof',
+  'mgr',
+  'inż',
+  'św',
+  'gen',
+  'tzw',
+  'im',
+  'lok',
+  'm',
+  'r',
+  'ks',
+  'płk',
+  'mjr',
+  'kpt',
+  'mec',
+  'adw',
+  'tel',
+  'wg',
+  'pn',
+  'pt',
+  'sob',
+  'niedz',
 ]);
 
-/**
- * Czy znak kończy zdanie: nowa linia albo kropka/wykrzyknik/pytajnik przed wielką literą lub końcem tekstu.
- * Wielokropek i skróty nie kończą zdania.
- */
+/** Czy znak kończy zdanie: nowa linia albo kropka/wykrzyknik/pytajnik przed wielką literą lub końcem tekstu. */
 function isSentenceEnd(text: string, i: number): boolean {
   const ch = text[i];
   if (ch === '\n') return true;

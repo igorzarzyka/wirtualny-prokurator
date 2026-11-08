@@ -1,7 +1,4 @@
-/**
- * Fakty atomowe — wspólny zapis zeznań i dowodów. Model zamienia tekst na fakty o zamkniętej strukturze (kto,
- * co, gdzie, kiedy, twierdzi czy przeczy), a relacje między nimi liczy kod w `factRelations.ts`.
- */
+/** Fakty atomowe — wspólny zapis zeznań i dowodów. */
 
 import type { CaseData, SuspectId } from '../types';
 import { deathWindowMinutes } from './evidenceRelevance';
@@ -49,10 +46,7 @@ export type FactOrigin =
 /** Dopełnienie ogólne: „nikogo”, „niczego”. */
 export const ANYONE = '*';
 
-/**
- * Rodzaj czynności na przedmiocie. Porównujemy rodzaje, a nie czasowniki — „oddałem” i „zwróciłem” to ta sama
- * czynność.
- */
+/** Rodzaj czynności na przedmiocie. */
 export type ActionType =
   /** Zabranie, wyniesienie, przywłaszczenie. */
   | 'take'
@@ -78,12 +72,16 @@ export const CHANNELS: readonly Channel[] = ['talk', 'call', 'message', 'meet', 
 /** Rodzaj relacji między osobami. */
 export type RelationKind = 'romantic' | 'business' | 'family' | 'friendship' | 'conflict' | 'other';
 
-export const RELATION_KINDS: readonly RelationKind[] = ['romantic', 'business', 'family', 'friendship', 'conflict', 'other'];
+export const RELATION_KINDS: readonly RelationKind[] = [
+  'romantic',
+  'business',
+  'family',
+  'friendship',
+  'conflict',
+  'other',
+];
 
-/**
- * Związek faktu z zarzucanym czynem: sam czyn (`act`), jego element albo ukrycie (`element`) albo brak związku
- * (`none`). Kategorię nadaje model; na niej opiera się rozpoznanie przyznania.
- */
+/** Związek faktu z czynem: sam czyn (`act`), jego element (`element`) albo brak (`none`). */
 export type CrimeLink = 'act' | 'element' | 'none';
 
 /** Sposób działania przy czynie (do kwalifikacji prawnej). */
@@ -123,10 +121,7 @@ export interface Fact {
   quote: string;
   /** Krótka fraza nominalna do grafu i raportu. */
   label?: string;
-  /**
-   * Zwyczaj, stan ogólny albo przeszłość poza badanym okresem („zwykle”, „mieszkam sama”). Nie jest zdarzeniem
-   * z badanego czasu, więc niczemu nie przeczy i nie trafia na oś.
-   */
+  /** Zwyczaj, stan ogólny albo przeszłość poza badanym okresem („zwykle”, „mieszkam sama”). */
   habitual?: boolean;
   /** Pobyt do końca badanego okresu („resztę wieczoru spędziłem u siebie”). */
   untilEnd?: boolean;
@@ -135,10 +130,7 @@ export interface Fact {
   derivedTo?: boolean;
   /** Pobyt opisany jako „nie wychodziłam” — wyjście w jego trakcie mu przeczy (zwykłemu pobytowi nie). */
   stayed?: boolean;
-  /**
-   * Godzina nie pada w zdaniu faktu — model wziął ją z innego zdania albo z pytania. Taka godzina jest
-   * wskazówką, a nie granicą.
-   */
+  /** Godzina nie pada w zdaniu faktu — model wziął ją z innego zdania albo z pytania. */
   timeBorrowed?: boolean;
   /** Godzina pożyczona z pytania („wtedy mnie tam nie było”) należy do faktu. */
   timeFromQuestion?: boolean;
@@ -178,10 +170,7 @@ export const EMPTY_REGISTRY: CaseRegistry = { places: [], objects: [], scenePlac
 
 /* ─── Oś czasu sprawy ─── */
 
-/**
- * Oś czasu sprawy: przesunięcie i długość w minutach. Oś przez północ (18:00–05:00) jest jednym odcinkiem —
- * 00:30 leży po 23:30.
- */
+/** Oś czasu sprawy: przesunięcie i długość w minutach. */
 export interface TimeAxis {
   start: number;
   length: number;
@@ -203,10 +192,7 @@ export function onAxis(minutes: number, axis: TimeAxis): number {
   return [base - 1440, base, base + 1440].reduce((best, m) => (distance(m) < distance(best) ? m : best));
 }
 
-/**
- * Odcinek czasu na osi: [lo, hi]. `openLo`/`openHi` — ten koniec nie padł, tylko domknęła go granica osi albo
- * okna zgonu.
- */
+/** Odcinek czasu na osi: [lo, hi]. */
 export interface Span {
   lo: number;
   hi: number;
@@ -214,11 +200,12 @@ export interface Span {
   openHi?: boolean;
 }
 
-/**
- * Odcinek faktu na osi. Przedział otwarty domyka granica osi, a fakt umieszczony względem czynu dostaje odcinek
- * względem okna zgonu. `null`, gdy czasu nie ma wcale.
- */
-export function spanOf(fact: Pick<Fact, 'time' | 'relativeToAct'>, axis: TimeAxis, deathWindow?: Span | null): Span | null {
+/** Odcinek faktu na osi. */
+export function spanOf(
+  fact: Pick<Fact, 'time' | 'relativeToAct'>,
+  axis: TimeAxis,
+  deathWindow?: Span | null
+): Span | null {
   const t = fact.time;
   if (!t || (t.from === undefined && t.to === undefined)) {
     if (!deathWindow || !fact.relativeToAct) return null;
@@ -278,7 +265,9 @@ function containers(key: string, registry: CaseRegistry): string[] {
 
 /** Słowa nazwy swobodnej (`other:<nazwa>`) — od trzech liter albo z cyframi. */
 function freeWords(name: string): string[] {
-  return normKey(name.replace(/^other:/, '')).split(' ').filter((w) => w.length >= 3 || /\d/.test(w));
+  return normKey(name.replace(/^other:/, ''))
+    .split(' ')
+    .filter((w) => w.length >= 3 || /\d/.test(w));
 }
 
 /** Czy wszystkie słowa krótszej nazwy występują w dłuższej (w dowolnej odmianie). */
@@ -295,10 +284,7 @@ export function sameFreeName(a: string | undefined, b: string | undefined): bool
   return x.length <= y.length ? wordsWithin(x, y) : wordsWithin(y, x);
 }
 
-/**
- * Ten sam przedmiot w dwóch faktach: ten sam klucz, dwie nazwy tej samej rzeczy albo mniej dokładna nazwa
- * przedmiotu z rejestru. Nazwa z innym określeniem to inny przedmiot.
- */
+/** Ten sam przedmiot w dwóch faktach: ten sam klucz albo dwie nazwy tej samej rzeczy. */
 export function sameObject(a: string | undefined, b: string | undefined, registry: CaseRegistry): boolean {
   if (!a || !b) return false;
   if (a === b) return true;
@@ -340,18 +326,12 @@ function siteOf(key: string, registry: CaseRegistry): string | undefined {
   return undefined;
 }
 
-/**
- * Relacja dwóch miejsc: to samo (albo jedno zawiera drugie), różne albo nie wiadomo. Niepewne miejsce nigdy nie
- * daje sprzeczności. Dwa klucze rejestru bez zawierania nie są automatycznie rozłączne — liczy się teren.
- */
+/** Relacja dwóch miejsc: to samo (albo jedno zawiera drugie), różne albo nie wiadomo. */
 export function placeRelation(
   rawA: string | undefined,
   rawB: string | undefined,
   registry: CaseRegistry,
-  /**
-   * `unknown` — dom bez adresu wobec miejsca z adresem to „nie wiadomo”. Tylko przy porównaniu dwóch zeznań;
-   * wobec dowodu zostaje „różne”.
-   */
+  /** `unknown` — dom bez adresu wobec miejsca z adresem to „nie wiadomo”. */
   homeWithoutSite: 'different' | 'unknown' = 'different'
 ): PlaceRelation {
   const a = canonicalPlace(rawA, registry);
@@ -367,8 +347,7 @@ export function placeRelation(
     const sa = siteOf(a, registry);
     const sb = siteOf(b, registry);
     if (sa && sb) return sa === sb ? 'same' : 'different';
-    // Teren zna tylko jedna strona: część budynku bez adresu może leżeć pod adresem drugiej. Dom osoby nie jest
-    // częścią cudzego budynku, chyba że rejestr wprost go w nim umieścił.
+    // Teren zna tylko jedna strona: część budynku bez adresu może leżeć pod adresem drugiej.
     if (sa || sb) return isHome(a, registry) || isHome(b, registry) ? homeWithoutSite : 'unknown';
   }
   return 'different';
@@ -376,16 +355,15 @@ export function placeRelation(
 
 /** Ulica z numerem z adresu („ul. Długa 5, Kraków” → „długa 5”), bez skrótu i miasta. */
 export function streetPart(address: string): string {
-  const tokens = normKey((address ?? '').split(',')[0] ?? '').split(' ').filter(Boolean);
+  const tokens = normKey((address ?? '').split(',')[0] ?? '')
+    .split(' ')
+    .filter(Boolean);
   // Skrót rodzaju ulicy („ul.”, „al.”, „pl.”, „os.”).
   if (tokens.length > 2 && tokens[0].length <= 3 && !/\d/.test(tokens[0])) tokens.shift();
   return tokens.join(' ');
 }
 
-/**
- * Te same słowa w innej odmianie: wspólny początek obejmuje całe krótsze słowo poza najwyżej dwiema ostatnimi
- * literami. Liczby muszą się zgadzać dokładnie.
- */
+/** Te same słowa w innej odmianie (wspólny początek bez dwóch ostatnich liter). */
 export function sameWordForm(a: string, b: string): boolean {
   if (a === b) return true;
   if (/\d/.test(a) || /\d/.test(b)) return false;
@@ -409,10 +387,7 @@ function namesStreet(text: string, street: string): boolean {
   return !!street && mentionsStreet(text, street);
 }
 
-/**
- * Ten sam pobyt pod inną nazwą miejsca: ta sama osoba, miejsca o nieznanej relacji (żadne nie jest domem) i
- * czas, który w większości się pokrywa. Jedna osoba nie jest w dwóch miejscach naraz.
- */
+/** Ten sam pobyt pod inną nazwą miejsca: ta sama osoba i w większości ten sam czas. */
 export function sameStayOtherName(a: Fact, b: Fact, registry: CaseRegistry, axis: TimeAxis): boolean {
   if (a.subject !== b.subject || a.polarity !== 'affirmed' || b.polarity !== 'affirmed') return false;
   if (a.predicate !== 'presence' || b.predicate !== 'presence') return false;
@@ -426,10 +401,7 @@ export function sameStayOtherName(a: Fact, b: Fact, registry: CaseRegistry, axis
   return shorter > 0 && overlap >= 0.8 * shorter;
 }
 
-/**
- * Pobyt bez miejsca, który w co najmniej 80% leży w pobycie tej osoby w znanym miejscu, to ten sam pobyt.
- * Zwraca indeks takiego pobytu albo -1.
- */
+/** Pobyt bez miejsca, który w co najmniej 80% leży w pobycie tej osoby w znanym miejscu, to ten sam pobyt. */
 export function stayHostIndex(span: Span, hosts: Span[]): number {
   const length = span.hi - span.lo;
   if (length <= 0) return -1;
@@ -445,14 +417,17 @@ export function stayHostIndex(span: Span, hosts: Span[]): number {
   return best >= 0 && bestOverlap >= 0.8 * length ? best : -1;
 }
 
-/**
- * Teren (adres) każdego miejsca rejestru, ustalany z adresów w aktach. Głos daje adres wymieniony w nazwie
- * miejsca albo w cytacie faktu, a także adres samego dowodu — o ile opis nie wymienia innego adresu z akt.
- */
+/** Teren (adres) każdego miejsca rejestru, ustalany z adresów w aktach. */
 export function withPlaceSites(
   registry: CaseRegistry,
   evidenceFacts: Fact[],
-  evidence: Array<{ id: string; address?: string; location?: { address?: string }; label?: string; description?: string }>
+  evidence: Array<{
+    id: string;
+    address?: string;
+    location?: { address?: string };
+    label?: string;
+    description?: string;
+  }>
 ): CaseRegistry {
   const addresses = evidence
     .map((e) => {
@@ -460,7 +435,8 @@ export function withPlaceSites(
       return { id: e.id, site: normKey(raw), street: streetPart(raw), text: `${e.label ?? ''} ${e.description ?? ''}` };
     })
     .filter((a) => a.site.length > 0);
-  const named = (text: string) => Array.from(new Set(addresses.filter((a) => namesStreet(text, a.street)).map((a) => a.site)));
+  const named = (text: string) =>
+    Array.from(new Set(addresses.filter((a) => namesStreet(text, a.street)).map((a) => a.site)));
   const votes = new Map<string, Map<string, number>>();
   const vote = (place: string, site: string) => {
     const m = votes.get(place) ?? new Map<string, number>();

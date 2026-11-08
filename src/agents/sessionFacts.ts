@@ -1,7 +1,4 @@
-/**
- * Fakty i ustalenia bieżącej sesji. Korzystają z nich maszyna stanów, prokurator, graf, karty i werdykt.
- * Ustalenia liczymy od nowa z całej listy faktów.
- */
+/** Fakty i ustalenia bieżącej sesji. */
 
 import type { CaseData } from '../types';
 import { EMPTY_REGISTRY, type CaseRegistry, type Fact } from '../lib/facts';
@@ -56,5 +53,8 @@ export function recordClaims(newClaims: Fact[], caseData: CaseData, withEvidence
   const fresh = newClaims.filter((c) => !claims.some((x) => x.id === c.id));
   claims = [...claims, ...fresh];
   recomputeFindings(caseData, withEvidence);
-  return findingsInvolving(findings, fresh.map((c) => c.id));
+  return findingsInvolving(
+    findings,
+    fresh.map((c) => c.id)
+  );
 }

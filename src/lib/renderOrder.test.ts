@@ -1,7 +1,4 @@
-/**
- * Stała z hooka użyta przed deklaracją kompiluje się, ale w renderze rzuca `ReferenceError`. Test czyta pliki
- * komponentów jako tekst i sprawdza, że każda stała z hooka jest zadeklarowana przed pierwszym użyciem.
- */
+/** Stała z hooka użyta przed deklaracją kompiluje się, ale w renderze rzuca `ReferenceError`. */
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,8 +10,14 @@ const ROOT = join(__dirname, '..');
 const COMPONENTS: Array<{ file: string; startsWith: RegExp }> = [
   { file: 'App.tsx', startsWith: /^export default function App\(/ },
   { file: 'components/map/CaseMap.tsx', startsWith: /^export const CaseMap/ },
-  { file: 'components/timeline/CaseTimeline.tsx', startsWith: /^export const CaseTimeline|^export function CaseTimeline/ },
-  { file: 'components/report/PrintableProtocol.tsx', startsWith: /^export const PrintableProtocol|^export function PrintableProtocol/ },
+  {
+    file: 'components/timeline/CaseTimeline.tsx',
+    startsWith: /^export const CaseTimeline|^export function CaseTimeline/,
+  },
+  {
+    file: 'components/report/PrintableProtocol.tsx',
+    startsWith: /^export const PrintableProtocol|^export function PrintableProtocol/,
+  },
 ];
 
 const HOOK_CONST = /^\s{2}const (\w+) = (useMemo|useCallback|useRef|useState|useReducer)\(/;

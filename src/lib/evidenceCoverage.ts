@@ -28,10 +28,7 @@ function dedupe(ids: string[]): string[] {
   return out;
 }
 
-/**
- * Rozliczenie dowodów względem protokołu. `planned` bierzemy z `effectiveConfrontationSequence` (tej samej
- * kolejności co przesłuchanie). Pomijamy dowody `kind === 'scene'` i id bez dowodu w sprawie.
- */
+/** Rozliczenie dowodów względem protokołu. */
 export function computeEvidenceCoverage(caseData: CaseData, messages: Message[]): EvidenceCoverage {
   const evidence = caseData?.keyEvidence ?? [];
   const byId = new Map(evidence.map((e) => [e.id, e]));

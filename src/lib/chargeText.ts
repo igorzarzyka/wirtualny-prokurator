@@ -1,7 +1,4 @@
-/**
- * Kwalifikacja w zdaniu albo informacja o jej braku. Gdy analiza nie powstała, pole kwalifikacji zawiera
- * komunikat stanu, a nie przepis.
- */
+/** Kwalifikacja w zdaniu albo informacja o jej braku. */
 
 /** Czy tekst nazywa przepis (ma numer artykułu). */
 export function namesLegalArticle(charge: string | undefined): boolean {

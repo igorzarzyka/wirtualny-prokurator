@@ -88,7 +88,11 @@ describe('assignRangeRows — podpisy przedziałów nigdy się nie nakładają',
   });
 
   it('w jednym rzędzie nie ma dwóch nakładających się pasków — przy dowolnym zagęszczeniu', () => {
-    const bars = Array.from({ length: 12 }, (_, i) => ({ id: `r${i}`, startPx: i * 37, endPx: i * 37 + 90 + (i % 3) * 40 }));
+    const bars = Array.from({ length: 12 }, (_, i) => ({
+      id: `r${i}`,
+      startPx: i * 37,
+      endPx: i * 37 + 90 + (i % 3) * 40,
+    }));
     const rows = assignRangeRows(bars, 4);
     const byRow = new Map<number, typeof bars>();
     for (const bar of bars) {

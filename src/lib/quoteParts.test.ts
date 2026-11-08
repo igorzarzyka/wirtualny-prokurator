@@ -11,7 +11,11 @@ describe('splitQuotes — cytaty parami znaków, otwarcie wyznacza zamknięcie',
   });
 
   it('obsługuje „…”, «…» i "…"; niezamknięty cudzysłów zostaje zwykłym tekstem', () => {
-    expect(splitQuotes('a „b” c «d» e "f"').filter((p) => p.quoted).map((p) => p.text)).toEqual(['b', 'd', 'f']);
+    expect(
+      splitQuotes('a „b” c «d» e "f"')
+        .filter((p) => p.quoted)
+        .map((p) => p.text)
+    ).toEqual(['b', 'd', 'f']);
     expect(splitQuotes('bez zamknięcia „tutaj')).toEqual([{ text: 'bez zamknięcia „tutaj', quoted: false }]);
   });
 });
@@ -28,7 +32,13 @@ describe('inQuotes i zagnieżdżone cudzysłowy', () => {
   });
 });
 
-const said = (id: string, suspectId: string, text: string): Message => ({ id, sender: 'suspect', text, timestamp: new Date(0), suspectId });
+const said = (id: string, suspectId: string, text: string): Message => ({
+  id,
+  sender: 'suspect',
+  text,
+  timestamp: new Date(0),
+  suspectId,
+});
 
 describe('quoteSpeaker — czyje słowa przytacza pytanie', () => {
   const earlier = [

@@ -81,7 +81,14 @@ describe('geocodeDetailed — co naprawdę idzie do usługi i jak czytamy odpowi
   });
 
   const hit = [
-    { lat: '52.2238', lon: '21.0194', display_name: '12, Mokotowska, Warszawa', class: 'building', type: 'yes', importance: 0.3 },
+    {
+      lat: '52.2238',
+      lon: '21.0194',
+      display_name: '12, Mokotowska, Warszawa',
+      class: 'building',
+      type: 'yes',
+      importance: 0.3,
+    },
   ];
 
   it('wysyła adres bez „ul." i znajduje miejsce', async () => {
@@ -127,14 +134,22 @@ describe('resolveMention — wolne nazwy z zeznań tylko w obszarze sprawy', () 
   });
 
   it('pyta z bounded=1 i odrzuca wynik spoza obszaru (Kijów dla restauracji z Warszawy)', async () => {
-    const fetchMock = vi.fn(async (_url: string) => ({ ok: true, status: 200, json: async () => result('50.45', '30.52') }));
+    const fetchMock = vi.fn(async (_url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () => result('50.45', '30.52'),
+    }));
     vi.stubGlobal('fetch', fetchMock);
     expect(await resolveMention('Trattoria Testowa-Kijow', warszawa)).toEqual({ kind: 'absent' });
     expect(new URL(String(fetchMock.mock.calls[0][0])).searchParams.get('bounded')).toBe('1');
   });
 
   it('przyjmuje wynik w obszarze sprawy', async () => {
-    const fetchMock = vi.fn(async (_url: string) => ({ ok: true, status: 200, json: async () => result('52.21', '21.02') }));
+    const fetchMock = vi.fn(async (_url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () => result('52.21', '21.02'),
+    }));
     vi.stubGlobal('fetch', fetchMock);
     const out = await resolveMention('Trattoria Testowa-Warszawa', warszawa);
     expect(out.kind === 'located' ? out.location.lat : null).toBeCloseTo(52.21);
@@ -150,7 +165,8 @@ describe('resolveMention — wolne nazwy z zeznań tylko w obszarze sprawy', () 
 describe('formatAddress — czytelny adres zamiast surowego zapisu geokodera', () => {
   it('pomija nazwę lokalu, województwo, kod i kraj', () => {
     const result = formatAddress({
-      display_name: 'Sucré, 12, Mokotowska, Krucza, Śródmieście Południowe, Śródmieście, Warszawa, województwo mazowieckie, 00-561, Polska',
+      display_name:
+        'Sucré, 12, Mokotowska, Krucza, Śródmieście Południowe, Śródmieście, Warszawa, województwo mazowieckie, 00-561, Polska',
       address: {
         amenity: 'Sucré',
         house_number: '12',
@@ -167,9 +183,12 @@ describe('formatAddress — czytelny adres zamiast surowego zapisu geokodera', (
   });
 
   it('miejscowość bez ulicy zostaje samą miejscowością', () => {
-    expect(formatAddress({ display_name: 'Katowice, województwo śląskie, Polska', address: { city: 'Katowice', state: 'województwo śląskie' } })).toBe(
-      'Katowice'
-    );
+    expect(
+      formatAddress({
+        display_name: 'Katowice, województwo śląskie, Polska',
+        address: { city: 'Katowice', state: 'województwo śląskie' },
+      })
+    ).toBe('Katowice');
   });
 
   it('bez rozbitego adresu bierze pierwsze trzy człony pełnej nazwy', () => {
@@ -213,7 +232,14 @@ describe('pickBestResult', () => {
   });
 
   it('przy równym typie rozstrzyga bliskość do środka sprawy', () => {
-    const blisko = { lat: '52.2400', lon: '21.0200', display_name: 'Testowa, Warszawa', class: 'building', type: 'house', importance: 0.3 };
+    const blisko = {
+      lat: '52.2400',
+      lon: '21.0200',
+      display_name: 'Testowa, Warszawa',
+      class: 'building',
+      type: 'house',
+      importance: 0.3,
+    };
     const best = pickBestResult([konkretnyAdresWKatowicach, blisko], warszawa);
     expect(best?.display_name).toBe('Testowa, Warszawa');
   });
@@ -236,29 +262,48 @@ describe('resolveLocation / resolveMention — awaria usługi to nie brak miejsc
   });
 
   const hit = [
-    { lat: '52.2238', lon: '21.0194', display_name: '12, Mokotowska, Warszawa', class: 'building', type: 'yes', importance: 0.3 },
+    {
+      lat: '52.2238',
+      lon: '21.0194',
+      display_name: '12, Mokotowska, Warszawa',
+      class: 'building',
+      type: 'yes',
+      importance: 0.3,
+    },
   ];
 
   it('odmowa usługi prosi o ponowienie, zamiast trwale kasować pinezkę', async () => {
     // Chwilowy błąd usługi to nie „nie znaleziono”.
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 429, json: async () => [] })));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status: 429, json: async () => [] }))
+    );
     const out = await resolveLocation('Testowa-Odmowa 9, Warszawa');
     expect(out.kind).toBe('retry');
   });
 
   it('brak wyniku to brak miejsca — bez ponawiania w kółko', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => [] })));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, status: 200, json: async () => [] }))
+    );
     expect((await resolveLocation('Testowa-Pustka 9, Warszawa')).kind).toBe('absent');
   });
 
   it('znaleziony adres wraca jako miejsce', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => hit })));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, status: 200, json: async () => hit }))
+    );
     const out = await resolveLocation('Testowa-Trafiona 12, Warszawa');
     expect(out.kind).toBe('located');
   });
 
   it('ta sama zasada obowiązuje wolne nazwy z zeznań', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, json: async () => [] })));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status: 503, json: async () => [] }))
+    );
     const out = await resolveMention('Trattoria Testowa-Awaria', { lat: 52.23, lng: 21.01 });
     expect(out.kind).toBe('retry');
   });

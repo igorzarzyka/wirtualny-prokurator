@@ -4,7 +4,15 @@ import { describe, expect, it } from 'vitest';
 import type { CaseData } from '../types';
 import type { CaseRegistry } from '../lib/facts';
 import type { ElementKind } from './AdmissionCheck';
-import { clockOfOtherClause, confirmAdmissions, normalizeParseResult, ownSentenceClock, restatesAct, retractedSpan, withoutAttackEchoes } from './Parser';
+import {
+  clockOfOtherClause,
+  confirmAdmissions,
+  normalizeParseResult,
+  ownSentenceClock,
+  restatesAct,
+  retractedSpan,
+  withoutAttackEchoes,
+} from './Parser';
 import type { Fact } from '../lib/facts';
 
 const caseData = {
@@ -57,7 +65,13 @@ describe('normalizeParseResult — fakty odpowiedzi', () => {
         claims: [
           fact({ predicate: 'violence', object: 'victim', quote: 'Przyznaję się do zabójstwa z premedytacją' }),
           fact({ predicate: 'presence', place: 'gabinet', at: '22:00', quote: 'Uderzyłem go statuetką' }),
-          fact({ predicate: 'presence', place: 'gabinet', at: '22:00', polarity: 'denied', quote: 'to wymknęło się spod kontroli' }),
+          fact({
+            predicate: 'presence',
+            place: 'gabinet',
+            at: '22:00',
+            polarity: 'denied',
+            quote: 'to wymknęło się spod kontroli',
+          }),
         ],
       },
       withFacts(answer)
@@ -69,7 +83,15 @@ describe('normalizeParseResult — fakty odpowiedzi', () => {
   it('lekko przeformułowany cytat kotwiczy się w zdaniu odpowiedzi, które zawiera większość jego treści', () => {
     const text = 'Podniosłem głos, on też. Złapałem popiersie i uderzyłem go — raz, w głowę, z boku. On upadł.';
     const r = normalizeParseResult(
-      { claims: [fact({ predicate: 'violence', object: 'victim', quote: 'złapałem popiersie, uderzyłem go raz w głowę z boku' })] },
+      {
+        claims: [
+          fact({
+            predicate: 'violence',
+            object: 'victim',
+            quote: 'złapałem popiersie, uderzyłem go raz w głowę z boku',
+          }),
+        ],
+      },
       withFacts(text)
     );
     expect(r.claims?.[0].quote).toBe('Złapałem popiersie i uderzyłem go — raz, w głowę, z boku.');
@@ -85,7 +107,9 @@ describe('normalizeParseResult — fakty odpowiedzi', () => {
     } as unknown as CaseData;
     const text = 'Żona kładzie się wcześnie, koło dwudziestej pierwszej już zwykle śpi.';
     const r = normalizeParseResult(
-      { claims: [fact({ subject: 'S4', predicate: 'presence', place: 'dom:self', quote: 'Żona kładzie się wcześnie' })] },
+      {
+        claims: [fact({ subject: 'S4', predicate: 'presence', place: 'dom:self', quote: 'Żona kładzie się wcześnie' })],
+      },
       { ...withFacts(text), caseData: data }
     );
     expect(r.claims?.[0].subject).toBe('other:osoba nieustalona');
@@ -105,7 +129,10 @@ describe('normalizeParseResult — fakty odpowiedzi', () => {
   });
 
   it('bez rejestru i tożsamości odpowiedzi fakty nie powstają', () => {
-    const r = normalizeParseResult({ claims: [fact({ predicate: 'violence', object: 'victim', quote: 'Uderzyłem go' })] }, ctx(answer));
+    const r = normalizeParseResult(
+      { claims: [fact({ predicate: 'violence', object: 'victim', quote: 'Uderzyłem go' })] },
+      ctx(answer)
+    );
     expect(r.claims).toBeUndefined();
   });
 });
@@ -115,7 +142,14 @@ describe('normalizeParseResult — przyznania wyłącznie z faktów', () => {
     const r = normalizeParseResult(
       {
         extractedEntities: [entity({ label: 'Uderzenie ofiary statuetką' })],
-        claims: [fact({ predicate: 'violence', object: 'victim', quote: 'Uderzyłem go statuetką', label: 'Uderzenie statuetką' })],
+        claims: [
+          fact({
+            predicate: 'violence',
+            object: 'victim',
+            quote: 'Uderzyłem go statuetką',
+            label: 'Uderzenie statuetką',
+          }),
+        ],
       },
       withFacts(answer)
     );
@@ -129,7 +163,14 @@ describe('normalizeParseResult — przyznania wyłącznie z faktów', () => {
     const r = normalizeParseResult(
       {
         claims: [
-          fact({ predicate: 'action', actionType: 'take', verb: 'zabrać', object: 'laptop', crimeLink: 'element', quote: 'zabrałem laptopa' }),
+          fact({
+            predicate: 'action',
+            actionType: 'take',
+            verb: 'zabrać',
+            object: 'laptop',
+            crimeLink: 'element',
+            quote: 'zabrałem laptopa',
+          }),
           fact({ predicate: 'violence', object: 'victim', polarity: 'denied', quote: 'nie ja go zabiłem' }),
         ],
       },
@@ -153,7 +194,11 @@ describe('normalizeParseResult — przyznania wyłącznie z faktów', () => {
     expect(r.admissions).toBeUndefined();
 
     const confirming = async () => true;
-    const kept = await confirmAdmissions({ claims: [fact({ predicate: 'violence', object: 'victim', quote: 'Uderzyłem go statuetką' })] }, withFacts(answer), confirming);
+    const kept = await confirmAdmissions(
+      { claims: [fact({ predicate: 'violence', object: 'victim', quote: 'Uderzyłem go statuetką' })] },
+      withFacts(answer),
+      confirming
+    );
     expect(kept.admissions?.[0].scope).toBe('act');
   });
 
@@ -203,7 +248,17 @@ describe('normalizeParseResult — przyznania wyłącznie z faktów', () => {
   it('ukrycie zwykłej rzeczy bez osadzenia w czasie, u osoby bez przyznania do ataku, elementem nie jest', () => {
     const text = 'Zaniosłem teczkę do samochodu i schowałem ją w bagażniku.';
     const r = normalizeParseResult(
-      { claims: [fact({ predicate: 'action', actionType: 'conceal', object: 'teczka', crimeLink: 'element', quote: 'schowałem ją w bagażniku' })] },
+      {
+        claims: [
+          fact({
+            predicate: 'action',
+            actionType: 'conceal',
+            object: 'teczka',
+            crimeLink: 'element',
+            quote: 'schowałem ją w bagażniku',
+          }),
+        ],
+      },
       withFacts(text)
     );
     expect(r.admissions).toBeUndefined();
@@ -219,7 +274,10 @@ describe('normalizeParseResult — przyznania wyłącznie z faktów', () => {
   });
 
   it('przyznanie zgłoszone w starym formacie (pole admission) niczego już nie tworzy', () => {
-    const r = normalizeParseResult({ admission: { quote: 'Uderzyłem go statuetką', scope: 'czyn' } }, withFacts(answer));
+    const r = normalizeParseResult(
+      { admission: { quote: 'Uderzyłem go statuetką', scope: 'czyn' } },
+      withFacts(answer)
+    );
     expect(r.admissions).toBeUndefined();
   });
 });
@@ -229,24 +287,43 @@ describe('normalizeParseResult — motyw i odwołanie wersji', () => {
 
   it('motyw: cytat, który padł, i kategoria powodu — cel ukrycia czynu motywem nie jest', () => {
     expect(
-      normalizeParseResult({ motive: { quote: 'Wyśmiał mnie przy wszystkich, kiedy mówiłem o udziałach', kind: 'conflict' } }, ctx(rich)).motives?.[0]
+      normalizeParseResult(
+        { motive: { quote: 'Wyśmiał mnie przy wszystkich, kiedy mówiłem o udziałach', kind: 'conflict' } },
+        ctx(rich)
+      ).motives?.[0]
     ).toEqual({ quote: 'Wyśmiał mnie przy wszystkich, kiedy mówiłem o udziałach', kind: 'conflict' });
-    expect(normalizeParseResult({ motive: { quote: 'Chodziło o spadek po matce', kind: 'conflict' } }, ctx(rich)).motives?.[0]).toBeUndefined();
+    expect(
+      normalizeParseResult({ motive: { quote: 'Chodziło o spadek po matce', kind: 'conflict' } }, ctx(rich))
+        .motives?.[0]
+    ).toBeUndefined();
     // Kategoria spoza słownika albo jej brak — brak motywu.
-    expect(normalizeParseResult({ motive: { quote: 'Wyśmiał mnie przy wszystkich', kind: 'concealment' } }, ctx(rich)).motives?.[0]).toBeUndefined();
-    expect(normalizeParseResult({ motive: { quote: 'Wyśmiał mnie przy wszystkich' } }, ctx(rich)).motives?.[0]).toBeUndefined();
+    expect(
+      normalizeParseResult({ motive: { quote: 'Wyśmiał mnie przy wszystkich', kind: 'concealment' } }, ctx(rich))
+        .motives?.[0]
+    ).toBeUndefined();
+    expect(
+      normalizeParseResult({ motive: { quote: 'Wyśmiał mnie przy wszystkich' } }, ctx(rich)).motives?.[0]
+    ).toBeUndefined();
   });
 
   it('okoliczności czynu biorą się wyłącznie ze sposobu własnego ataku — kategoria ze słownika, cytat musi paść', () => {
     const text = 'Uderzyłem go, nie planowałem tego, to się stało nagle.';
     const violence = (overrides: Record<string, unknown>) =>
-      normalizeParseResult({ claims: [fact({ predicate: 'violence', object: 'victim', quote: 'Uderzyłem go', ...overrides })] }, withFacts(text))
-        .circumstances?.[0];
-    expect(violence({ manner: 'no_intent', mannerQuote: 'nie planowałem tego' })).toEqual({ quote: 'nie planowałem tego', kind: 'no_intent' });
+      normalizeParseResult(
+        { claims: [fact({ predicate: 'violence', object: 'victim', quote: 'Uderzyłem go', ...overrides })] },
+        withFacts(text)
+      ).circumstances?.[0];
+    expect(violence({ manner: 'no_intent', mannerQuote: 'nie planowałem tego' })).toEqual({
+      quote: 'nie planowałem tego',
+      kind: 'no_intent',
+    });
     expect(violence({ manner: 'afekt', mannerQuote: 'nie planowałem tego' })).toBeUndefined();
     expect(violence({ manner: 'no_intent', mannerQuote: 'działałem w szale' })).toBeUndefined();
     // Pole `circumstance` od modelu samo niczego nie tworzy.
-    expect(normalizeParseResult({ circumstance: { quote: 'nie planowałem tego', kind: 'no_intent' } }, withFacts(text)).circumstances).toBeUndefined();
+    expect(
+      normalizeParseResult({ circumstance: { quote: 'nie planowałem tego', kind: 'no_intent' } }, withFacts(text))
+        .circumstances
+    ).toBeUndefined();
   });
 
   it('odwołanie wersji zgłoszone przez model nie jest przyjmowane — ustala je silnik z faktów', () => {
@@ -256,7 +333,9 @@ describe('normalizeParseResult — motyw i odwołanie wersji', () => {
 
   it('jawne przyznanie do wcześniejszej nieprawdy — kategoria od modelu, cytat musi paść', () => {
     const text = 'Dobrze, wcześniej nie powiedziałam wszystkiego. Łączył nas romans.';
-    expect(normalizeParseResult({ admitsLying: { quote: 'wcześniej nie powiedziałam wszystkiego' } }, ctx(text)).retraction).toEqual({
+    expect(
+      normalizeParseResult({ admitsLying: { quote: 'wcześniej nie powiedziałam wszystkiego' } }, ctx(text)).retraction
+    ).toEqual({
       quote: 'wcześniej nie powiedziałam wszystkiego',
     });
     expect(normalizeParseResult({ admitsLying: { quote: 'skłamałam' } }, ctx(text)).retraction).toBeUndefined();
@@ -314,7 +393,8 @@ describe('przyznanie na końcu długiej odpowiedzi i okoliczności czynu', () =>
     'Przyjechałem o 20:00. Rozmawialiśmy w magazynie. Podniosłem głos, on też. Odepchnął mnie. Chwyciłem popiersie i uderzyłem. Raz. ' +
     'Około 21:50 już nie żył. Wtedy wpadłem w panikę. Wyłamałem zamek od środka i zabrałem obraz. ' +
     'Nie planowałem tego wcześniej, w tamtym momencie, w panice, napisałem do handlarza. Zabiłem go, panie prokuratorze.';
-  const filler = (i: number) => fact({ predicate: 'presence', place: 'gabinet', quote: 'Rozmawialiśmy w magazynie', label: `f${i}` });
+  const filler = (i: number) =>
+    fact({ predicate: 'presence', place: 'gabinet', quote: 'Rozmawialiśmy w magazynie', label: `f${i}` });
 
   it('fakt czynu podany jako ostatni nie wypada za limitem — o kolejności decyduje kategoria, nie pozycja', () => {
     const claims = [
@@ -330,7 +410,13 @@ describe('przyznanie na końcu długiej odpowiedzi i okoliczności czynu', () =>
     const r = normalizeParseResult(
       {
         claims: [
-          fact({ predicate: 'violence', object: 'victim', quote: 'Chwyciłem popiersie i uderzyłem', manner: 'sudden_emotion', mannerQuote: 'w panice, napisałem do handlarza' }),
+          fact({
+            predicate: 'violence',
+            object: 'victim',
+            quote: 'Chwyciłem popiersie i uderzyłem',
+            manner: 'sudden_emotion',
+            mannerQuote: 'w panice, napisałem do handlarza',
+          }),
           fact({ predicate: 'contact', object: 'handlarz', channel: 'message', quote: 'napisałem do handlarza' }),
         ],
       },
@@ -343,7 +429,13 @@ describe('przyznanie na końcu długiej odpowiedzi i okoliczności czynu', () =>
     const r = normalizeParseResult(
       {
         claims: [
-          fact({ predicate: 'violence', object: 'victim', quote: 'Chwyciłem popiersie i uderzyłem', manner: 'sudden_emotion', mannerQuote: 'Podniosłem głos, on też' }),
+          fact({
+            predicate: 'violence',
+            object: 'victim',
+            quote: 'Chwyciłem popiersie i uderzyłem',
+            manner: 'sudden_emotion',
+            mannerQuote: 'Podniosłem głos, on też',
+          }),
         ],
       },
       withFacts(confession)
@@ -359,7 +451,17 @@ describe('przyznanie na końcu długiej odpowiedzi i okoliczności czynu', () =>
     };
     const text = 'Podniosłem głos, on też. Odepchnął mnie. Zabiłem go, panie prokuratorze.';
     const r = await confirmAdmissions(
-      { claims: [fact({ predicate: 'violence', object: 'victim', quote: 'Zabiłem go', manner: 'sudden_emotion', mannerQuote: 'Podniosłem głos, on też' })] },
+      {
+        claims: [
+          fact({
+            predicate: 'violence',
+            object: 'victim',
+            quote: 'Zabiłem go',
+            manner: 'sudden_emotion',
+            mannerQuote: 'Podniosłem głos, on też',
+          }),
+        ],
+      },
       withFacts(text),
       reader
     );
@@ -375,7 +477,17 @@ describe('normalizeParseResult — pobyt do końca wieczoru', () => {
     // Pobyt rozpoczęty w trakcie okresu nie zaczyna się od początku osi.
     const text = 'Resztę wieczoru spędziłem u siebie.';
     const r = normalizeParseResult(
-      { claims: [fact({ predicate: 'presence', place: 'dom:self', from: 'start', to: 'end', quote: 'Resztę wieczoru spędziłem u siebie' })] },
+      {
+        claims: [
+          fact({
+            predicate: 'presence',
+            place: 'dom:self',
+            from: 'start',
+            to: 'end',
+            quote: 'Resztę wieczoru spędziłem u siebie',
+          }),
+        ],
+      },
       withFacts(text)
     );
     expect(r.claims?.[0].time).toEqual({ to: 1439 });
@@ -436,7 +548,11 @@ describe('okoliczności czynu — emocje i zamiar osobno', () => {
     const without = await confirmAdmissions(parsed, withFacts(followUp), reader);
     expect(without.circumstances).toBeUndefined();
     expect(scopes).toEqual([]);
-    const after = await confirmAdmissions(parsed, { ...withFacts(followUp), facts: { registry, messageId: 'm8', seq: 8, priorAct: true } }, reader);
+    const after = await confirmAdmissions(
+      parsed,
+      { ...withFacts(followUp), facts: { registry, messageId: 'm8', seq: 8, priorAct: true } },
+      reader
+    );
     expect(scopes).toEqual(['intent']);
     expect(after.circumstances).toEqual([{ quote: 'Chciałem tylko, żeby zszedł mi z drogi', kind: 'no_intent' }]);
   });
@@ -475,7 +591,13 @@ describe('motyw — powód samej osoby, nie przytoczone cudze słowa', () => {
 describe('element czynu — kategoria czynności rozstrzyga kod, drugie odczytanie tylko weto', () => {
   it('zwykła czynność (nie zabranie, nie ukrycie) zostaje jako fakt, nie jako przyznanie — bez pytania modelu', async () => {
     const text = 'Pomogłem mu przenieść skrzynię do piwnicy.';
-    const move = fact({ predicate: 'action', actionType: 'other', object: 'skrzynia', crimeLink: 'element', quote: 'Pomogłem mu przenieść skrzynię do piwnicy' });
+    const move = fact({
+      predicate: 'action',
+      actionType: 'other',
+      object: 'skrzynia',
+      crimeLink: 'element',
+      quote: 'Pomogłem mu przenieść skrzynię do piwnicy',
+    });
     let calls = 0;
     const r = await confirmAdmissions({ claims: [move] }, withFacts(text), async () => {
       calls++;
@@ -488,10 +610,20 @@ describe('element czynu — kategoria czynności rozstrzyga kod, drugie odczytan
 
   it('element, którego zdanie nie przypisuje mówiącemu (zaprzeczenie, cudzy czyn), odpada razem z faktem', async () => {
     const text = 'To nie ja przeniosłem ciało do piwnicy.';
-    const body = fact({ predicate: 'action', actionType: 'conceal', object: 'victim', crimeLink: 'element', quote: 'przeniosłem ciało do piwnicy' });
+    const body = fact({
+      predicate: 'action',
+      actionType: 'conceal',
+      object: 'victim',
+      crimeLink: 'element',
+      quote: 'przeniosłem ciało do piwnicy',
+    });
     const r = await confirmAdmissions({ claims: [body] }, withFacts(text), async () => false);
     expect(r.claims).toBeUndefined();
-    const kept = await confirmAdmissions({ claims: [body] }, withFacts('Potem przeniosłem ciało do piwnicy.'), async () => true);
+    const kept = await confirmAdmissions(
+      { claims: [body] },
+      withFacts('Potem przeniosłem ciało do piwnicy.'),
+      async () => true
+    );
     expect(kept.admissions?.map((a) => a.scope)).toEqual(['element']);
   });
 });
@@ -570,24 +702,52 @@ describe('zamiar i motyw — osobne pytania drugiego odczytania', () => {
 });
 
 describe('element czynu — rodzaj czynności z drugiego odczytania', () => {
-  const text = 'Upadł i nie wstawał. Próbowałem go podnieść i polewałem mu twarz wodą. Potem wyniosłem laptop do samochodu.';
-  const help = fact({ predicate: 'action', actionType: 'conceal', object: 'victim', crimeLink: 'element', quote: 'Próbowałem go podnieść i polewałem mu twarz wodą' });
-  const took = fact({ predicate: 'action', actionType: 'take', object: 'laptop', crimeLink: 'element', quote: 'wyniosłem laptop do samochodu' });
-  const reader = (kindOf: (sentence: string) => ElementKind | null) => async (input: { scope: string; sentence: string }) =>
-    input.scope === 'kind' ? { admits: null, kind: kindOf(input.sentence) } : true;
+  const text =
+    'Upadł i nie wstawał. Próbowałem go podnieść i polewałem mu twarz wodą. Potem wyniosłem laptop do samochodu.';
+  const help = fact({
+    predicate: 'action',
+    actionType: 'conceal',
+    object: 'victim',
+    crimeLink: 'element',
+    quote: 'Próbowałem go podnieść i polewałem mu twarz wodą',
+  });
+  const took = fact({
+    predicate: 'action',
+    actionType: 'take',
+    object: 'laptop',
+    crimeLink: 'element',
+    quote: 'wyniosłem laptop do samochodu',
+  });
+  const reader =
+    (kindOf: (sentence: string) => ElementKind | null) => async (input: { scope: string; sentence: string }) =>
+      input.scope === 'kind' ? { admits: null, kind: kindOf(input.sentence) } : true;
 
   it('czynność, którą drugie odczytanie uznaje za inną niż ukrycie czy zabranie, zostaje faktem, ale nie elementem', async () => {
-    const r = await confirmAdmissions({ claims: [help, took] }, withFacts(text), reader((s) => (s.includes('polewałem') ? 'other' : 'take')));
+    const r = await confirmAdmissions(
+      { claims: [help, took] },
+      withFacts(text),
+      reader((s) => (s.includes('polewałem') ? 'other' : 'take'))
+    );
     const kept = r.claims?.find((c) => c.quote.includes('polewałem'));
     expect(kept).toMatchObject({ predicate: 'action', actionType: 'other' });
     expect(kept?.crimeLink).toBeUndefined();
-    expect(r.admissions).toEqual([expect.objectContaining({ scope: 'element', quote: 'wyniosłem laptop do samochodu' })]);
+    expect(r.admissions).toEqual([
+      expect.objectContaining({ scope: 'element', quote: 'wyniosłem laptop do samochodu' }),
+    ]);
   });
 
   it('ukrycie potwierdzone albo brak odczytu rodzaju — element zostaje', async () => {
-    const hidden = await confirmAdmissions({ claims: [help] }, withFacts(text), reader(() => 'hide'));
+    const hidden = await confirmAdmissions(
+      { claims: [help] },
+      withFacts(text),
+      reader(() => 'hide')
+    );
     expect(hidden.admissions?.map((a) => a.scope)).toEqual(['element']);
-    const unread = await confirmAdmissions({ claims: [help] }, withFacts(text), reader(() => null));
+    const unread = await confirmAdmissions(
+      { claims: [help] },
+      withFacts(text),
+      reader(() => null)
+    );
     expect(unread.admissions?.map((a) => a.scope)).toEqual(['element']);
   });
 });
@@ -604,7 +764,9 @@ describe('zamiar obok zdania zapisanego jako wiedza z kategorią „act"', () =>
       },
       { ...withFacts(text), intentQuotes: ['Nie chciałem mu zrobić krzywdy'] }
     );
-    expect(r.circumstances).toEqual(expect.arrayContaining([{ quote: 'Nie chciałem mu zrobić krzywdy', kind: 'no_intent' }]));
+    expect(r.circumstances).toEqual(
+      expect.arrayContaining([{ quote: 'Nie chciałem mu zrobić krzywdy', kind: 'no_intent' }])
+    );
     expect(r.admissions).toEqual([expect.objectContaining({ scope: 'act', quote: 'Pchnąłem go na regał' })]);
   });
 });
@@ -616,7 +778,13 @@ describe('treść odwołana w przyznaniu się do kłamstwa', () => {
       {
         claims: [
           fact({ predicate: 'presence', place: 'gabinet', polarity: 'denied', quote: 'nie byłem w gabinecie' }),
-          fact({ predicate: 'presence', place: 'gabinet', to: '21:40', polarity: 'affirmed', quote: 'Byłem tam do 21:40' }),
+          fact({
+            predicate: 'presence',
+            place: 'gabinet',
+            to: '21:40',
+            polarity: 'affirmed',
+            quote: 'Byłem tam do 21:40',
+          }),
         ],
         admitsLying: { quote: 'Skłamałem w tym, że nie byłem w gabinecie' },
       },
@@ -634,7 +802,12 @@ describe('treść odwołana w przyznaniu się do kłamstwa', () => {
 describe('rodzaj czynności — także przy ukryciu, które elementem stanie się dopiero później', () => {
   it('„przetarłem sznurek" bez przyznania w tej odpowiedzi też jest czytane; „inna" czynność traci kategorię ukrycia', async () => {
     const text = 'Związał mi ręce. Przetarłem sznurek o kant stołu i uwolniłem się.';
-    const rubbed = fact({ predicate: 'action', actionType: 'conceal', object: 'sznurek', quote: 'Przetarłem sznurek o kant stołu' });
+    const rubbed = fact({
+      predicate: 'action',
+      actionType: 'conceal',
+      object: 'sznurek',
+      quote: 'Przetarłem sznurek o kant stołu',
+    });
     const scopes: string[] = [];
     const r = await confirmAdmissions({ claims: [rubbed] }, withFacts(text), async (input: { scope: string }) => {
       scopes.push(input.scope);
@@ -647,7 +820,16 @@ describe('rodzaj czynności — także przy ukryciu, które elementem stanie si�
 
 describe('ownSentenceClock — godzina należy do czasownika, przy którym stoi', () => {
   const mk = (id: string, quote: string, predicate: Fact['predicate'], extra: Partial<Fact> = {}): Fact =>
-    ({ id, origin: { kind: 'testimony', messageId: 'm', speakerId: 'S1', seq: 1 }, subject: 'S1', predicate, polarity: 'affirmed', quote, time: { from: 1325, to: 1325 }, ...extra }) as Fact;
+    ({
+      id,
+      origin: { kind: 'testimony', messageId: 'm', speakerId: 'S1', seq: 1 },
+      subject: 'S1',
+      predicate,
+      polarity: 'affirmed',
+      quote,
+      time: { from: 1325, to: 1325 },
+      ...extra,
+    }) as Fact;
 
   it('kilka czynności w jednym zdaniu: godzinę zachowuje tylko pierwsza po niej', () => {
     const answer = 'O 22:05 schowałem listy, spaliłem zdjęcia i zabrałem teczkę.';
@@ -679,7 +861,11 @@ describe('ownSentenceClock — godzina należy do czasownika, przy którym stoi'
     const out = ownSentenceClock(
       [
         mk('a', 'O 22:40 wyszedłem z biura', 'departure', { place: 'biuro', time: { from: 1360, to: 1360 } }),
-        mk('b', 'na przystanku wyrzuciłem kopertę', 'action', { object: 'koperta', actionType: 'conceal', time: { from: 1360, to: 1360 } }),
+        mk('b', 'na przystanku wyrzuciłem kopertę', 'action', {
+          object: 'koperta',
+          actionType: 'conceal',
+          time: { from: 1360, to: 1360 },
+        }),
       ],
       answer
     );
@@ -689,10 +875,22 @@ describe('ownSentenceClock — godzina należy do czasownika, przy którym stoi'
 
 describe('ten sam opis nie jest dwoma czynami; godzina innego członu', () => {
   const mk = (id: string, quote: string, extra: Partial<Fact>): Fact =>
-    ({ id, origin: { kind: 'testimony', messageId: 'm', speakerId: 'S1', seq: 1 }, subject: 'S1', predicate: 'action', polarity: 'affirmed', quote, ...extra }) as Fact;
+    ({
+      id,
+      origin: { kind: 'testimony', messageId: 'm', speakerId: 'S1', seq: 1 },
+      subject: 'S1',
+      predicate: 'action',
+      polarity: 'affirmed',
+      quote,
+      ...extra,
+    }) as Fact;
 
   it('czynność z cytatem zawartym w opisie ataku odpada', () => {
-    const attack = mk('a', 'uderzyłem go w kuchni łomem', { predicate: 'violence', object: 'victim', crimeLink: 'act' });
+    const attack = mk('a', 'uderzyłem go w kuchni łomem', {
+      predicate: 'violence',
+      object: 'victim',
+      crimeLink: 'act',
+    });
     const echo = mk('b', 'uderzyłem go', { actionType: 'conceal', object: 'victim', crimeLink: 'element' });
     const real = mk('c', 'wyrzuciłem łom', { actionType: 'conceal', object: 'other:łom', crimeLink: 'element' });
     expect(withoutAttackEchoes([attack, echo, real]).map((f) => f.id)).toEqual(['a', 'c']);
@@ -708,7 +906,11 @@ describe('ten sam opis nie jest dwoma czynami; godzina innego członu', () => {
 
   it('jeden fakt z godziną zdania, której nie dotyczy, traci godzinę', () => {
     const answer = 'O 22:40 wyszedłem z biura i na przystanku wyrzuciłem kopertę.';
-    const threw = mk('t', 'na przystanku wyrzuciłem kopertę', { actionType: 'conceal', object: 'other:koperta', time: { from: 1360, to: 1360 } });
+    const threw = mk('t', 'na przystanku wyrzuciłem kopertę', {
+      actionType: 'conceal',
+      object: 'other:koperta',
+      time: { from: 1360, to: 1360 },
+    });
     expect(ownSentenceClock([threw], answer)[0].time).toBeUndefined();
   });
 });
@@ -718,11 +920,26 @@ describe('pole „planned" — przygotowanie czynu to okoliczność, nie motyw',
     const answer = 'Przygotowałem to dzień wcześniej, kupiłem łom. Wieczorem go uderzyłem.';
     const r = normalizeParseResult(
       {
-        claims: [{ subject: 'self', predicate: 'violence', object: 'victim', polarity: 'affirmed', crimeLink: 'act', quote: 'Wieczorem go uderzyłem' }],
+        claims: [
+          {
+            subject: 'self',
+            predicate: 'violence',
+            object: 'victim',
+            polarity: 'affirmed',
+            crimeLink: 'act',
+            quote: 'Wieczorem go uderzyłem',
+          },
+        ],
         planned: { quote: 'Przygotowałem to dzień wcześniej' },
         motive: [{ quote: 'Przygotowałem to dzień wcześniej', kind: 'reason' }],
       },
-      { answerText: answer, suspectId: 'S1', caseData: plannedCase(), lastQuestion: 'Co się stało?', facts: { registry: EMPTY_REG, messageId: 'm1', seq: 1 } }
+      {
+        answerText: answer,
+        suspectId: 'S1',
+        caseData: plannedCase(),
+        lastQuestion: 'Co się stało?',
+        facts: { registry: EMPTY_REG, messageId: 'm1', seq: 1 },
+      }
     );
     expect(r.circumstances).toEqual([{ quote: 'Przygotowałem to dzień wcześniej', kind: 'planned' }]);
     expect(r.motives ?? []).toEqual([]);

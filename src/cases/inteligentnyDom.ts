@@ -1,9 +1,6 @@
 import { CaseData } from '../types';
 
-/**
- * Sprawa fikcyjna, inspirowana prawdziwą sprawą z USA (2015). Same dane, bez skryptu przesłuchania. Notatki
- * scenariusza czyta tylko tryb Auto.
- */
+/** Sprawa fikcyjna, inspirowana prawdziwą sprawą z USA (2015). */
 export const CASE_DATA_INTELIGENTNY_DOM: CaseData = {
   id: 'builtin-inteligentny-dom',
   caseTitle: 'Dom, który pamiętał',

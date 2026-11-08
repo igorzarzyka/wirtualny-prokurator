@@ -1,25 +1,14 @@
-/**
- * Pinezki mapy sprawy. Jedna reguła koloru dla legendy, listy i pinezki: ciemny romb — miejsce znalezienia
- * ciała (`kind: 'scene'`), kolor osoby — osoba, której przedstawiono dowód albo która wspomniała miejsce, szary
- * — wkłady kilku osób.
- */
+/** Pinezki mapy: romb to miejsce znalezienia ciała, kolor osoby albo szary dla kilku osób. */
 
 import type { CaseData, GeoLocation, LocationMention, Message } from '../types';
 import { addressKey, addressesCompatible } from './addressKey';
 import { crimeSceneEvidence } from './caseAccess';
 import { mentionsStreet, streetPart } from './facts';
+import { NEUTRAL_HEX, SUSPECT_HEX } from './palette';
 
-export const SUSPECT_HEX: Record<string, string> = {
-  amber: '#f59e0b',
-  cyan: '#06b6d4',
-  rose: '#f43f5e',
-  violet: '#8b5cf6',
-  emerald: '#10b981',
-};
-export const CRIME_HEX = '#dc2626';
-/** Wypełnienie znacznika miejsca zbrodni — ciemne, żeby różnił się od każdej osoby. */
-export const CRIME_FILL_HEX = '#111827';
-export const SHARED_HEX = '#94a3b8';
+export { SUSPECT_HEX };
+export const CRIME_HEX = '#ba524d';
+export const SHARED_HEX = NEUTRAL_HEX;
 export const CRIME_SCENE_LABEL = 'Miejsce znalezienia ciała';
 
 export type Prominence = 'mentioned' | 'cited' | 'crime';
@@ -73,11 +62,16 @@ export interface MarkerInputs {
 type Evidence = CaseData['keyEvidence'][number];
 
 function plain(s: string): string {
-  return (s ?? '').toLowerCase().replace(/[^a-ząćęłńóśźż0-9]+/g, ' ').trim();
+  return (s ?? '')
+    .toLowerCase()
+    .replace(/[^a-ząćęłńóśźż0-9]+/g, ' ')
+    .trim();
 }
 
 function words(s: string): string[] {
-  return plain(s).split(' ').filter((w) => w.length >= 4);
+  return plain(s)
+    .split(' ')
+    .filter((w) => w.length >= 4);
 }
 
 /** Czy tekst dowodu opisuje nazwę miejsca: zawiera ją albo każde znaczące słowo nazwy w innej odmianie. */
@@ -91,21 +85,20 @@ function textNamesPlace(text: string, name: string): boolean {
   return nameWords.every((w) => textStems.has(w.slice(0, 5)));
 }
 
-/**
- * Dowód z akt, który opisuje miejsce wymienione przez świadka i ma współrzędne albo adres. Szukamy po
- * etykiecie, adresie, potem opisie; przy kilku równych dopasowaniach — `null`.
- */
+/** Dowód z akt, który opisuje miejsce wymienione przez świadka i ma współrzędne albo adres. */
 export function matchMentionToEvidence(name: string, caseData: CaseData): Evidence | null {
   const candidates = (caseData.keyEvidence ?? []).filter((e) => e.location || (e.address ?? '').trim() !== '');
   // Przy kilku równych dopasowaniach wybieramy miejsce zdarzenia, jeśli jest wśród nich.
-  const pick = (hits: Evidence[]) => (hits.length === 1 ? hits[0] : hits.find((e) => e.kind === 'scene') ?? null);
+  const pick = (hits: Evidence[]) => (hits.length === 1 ? hits[0] : (hits.find((e) => e.kind === 'scene') ?? null));
   for (const field of ['label', 'address'] as const) {
     const hits = candidates.filter((e) => textNamesPlace(String(e[field] ?? ''), name));
     if (hits.length > 0) return pick(hits);
   }
   // Sama ulica w nazwie — najpierw dopasowanie po adresie dowodu, potem po opisie.
   const byStreet = candidates.filter((e) => {
-    const street = streetPart(e.address ?? e.location?.address ?? '').replace(/(?:\s+\d+[a-z]?)+$/, '').trim();
+    const street = streetPart(e.address ?? e.location?.address ?? '')
+      .replace(/(?:\s+\d+[a-z]?)+$/, '')
+      .trim();
     return street.length >= 4 && mentionsStreet(plain(name), street);
   });
   if (byStreet.length > 0) return pick(byStreet);
@@ -120,7 +113,7 @@ export function caseCentre(
 ): { lat: number; lng: number } | null {
   if (caseData.mapConfig?.center) return caseData.mapConfig.center;
   const scene = crimeSceneEvidence(caseData);
-  const loc = scene ? scene.location ?? evidenceGeo[scene.id] ?? undefined : undefined;
+  const loc = scene ? (scene.location ?? evidenceGeo[scene.id] ?? undefined) : undefined;
   return loc ? { lat: loc.lat, lng: loc.lng } : null;
 }
 
@@ -142,7 +135,7 @@ export function buildMapMarkers(input: MarkerInputs): MapMarker[] {
   const suspectById = new Map(caseData.suspects.map((s) => [s.id as string, s]));
   const colorOf = (id: string): string => {
     const s = suspectById.get(id);
-    return s ? SUSPECT_HEX[s.color] ?? SHARED_HEX : SHARED_HEX;
+    return s ? (SUSPECT_HEX[s.color] ?? SHARED_HEX) : SHARED_HEX;
   };
   const locationOf = (e: Evidence): GeoLocation | undefined => e.location ?? evidenceGeo[e.id] ?? undefined;
 
@@ -194,7 +187,13 @@ export function buildMapMarkers(input: MarkerInputs): MapMarker[] {
   if (crimeEv && crimeLoc) {
     const m = ensure(crimeLoc, crimeEv.id, crimeEv.address);
     promote(m, 'crime', CRIME_SCENE_LABEL, crimeEv.time);
-    m.contributions.push({ evidenceId: crimeEv.id, label: crimeEv.label, description: crimeEv.description, time: crimeEv.time, kind: 'crime' });
+    m.contributions.push({
+      evidenceId: crimeEv.id,
+      label: crimeEv.label,
+      description: crimeEv.description,
+      time: crimeEv.time,
+      kind: 'crime',
+    });
     if (!m.displayAddress && crimeEv.address?.trim()) m.displayAddress = crimeEv.address.trim();
   }
 
@@ -206,7 +205,14 @@ export function buildMapMarkers(input: MarkerInputs): MapMarker[] {
     const personId = citedTargets[e.id] || (e.suspectIds.length === 1 ? e.suspectIds[0] : undefined);
     const m = ensure(loc, e.id, e.address);
     promote(m, 'cited', e.label, e.time);
-    m.contributions.push({ evidenceId: e.id, label: e.label, description: e.description, time: e.time, kind: 'cited', personId });
+    m.contributions.push({
+      evidenceId: e.id,
+      label: e.label,
+      description: e.description,
+      time: e.time,
+      kind: 'cited',
+      personId,
+    });
     if (!m.displayAddress && e.address?.trim()) m.displayAddress = e.address.trim();
   }
 
@@ -239,7 +245,10 @@ export function buildMapMarkers(input: MarkerInputs): MapMarker[] {
   const markers = Array.from(byCoord.values());
   for (const m of markers) {
     m.people = Array.from(
-      new Set([...m.contributions.map((c) => c.personId).filter((p): p is string => !!p), ...m.mentions.map((mn) => mn.suspectId)])
+      new Set([
+        ...m.contributions.map((c) => c.personId).filter((p): p is string => !!p),
+        ...m.mentions.map((mn) => mn.suspectId),
+      ])
     );
     m.color = m.prominence === 'crime' ? CRIME_HEX : m.people.length === 1 ? colorOf(m.people[0]) : SHARED_HEX;
     if (!m.displayAddress) m.displayAddress = m.location.address;
@@ -272,15 +281,10 @@ const SPREAD_DIRECTIONS: Array<[number, number]> = [
   [-1, -1],
 ];
 
-/**
- * Przesunięcia dla ikon, które zachodzą na siebie na ekranie (różne adresy przy oddaleniu). Kolejność stała
- * (ważność, potem id). Znacznik miejsca zbrodni zostaje, odsuwają się pozostałe.
- */
+/** Przesunięcia dla ikon, które zachodzą na siebie na ekranie (różne adresy przy oddaleniu). */
 export function spreadOverlapping(icons: ScreenIcon[]): Map<string, { dx: number; dy: number }> {
   const rank: Record<Prominence, number> = { crime: 2, cited: 1, mentioned: 0 };
-  const order = [...(icons ?? [])].sort(
-    (a, b) => rank[b.prominence] - rank[a.prominence] || a.id.localeCompare(b.id)
-  );
+  const order = [...(icons ?? [])].sort((a, b) => rank[b.prominence] - rank[a.prominence] || a.id.localeCompare(b.id));
   const placed: Array<{ x: number; y: number; radius: number }> = [];
   const hits = (x: number, y: number, r: number): boolean =>
     placed.some((p) => Math.hypot(p.x - x, p.y - y) < p.radius + r + SPREAD_GAP_PX);

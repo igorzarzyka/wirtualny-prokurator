@@ -49,13 +49,17 @@ describe('nodeRole', () => {
 
   it('dowód okazany bez rozstrzygnięcia ma własną rolę; obalający — czerwony; potwierdzający — zielony', () => {
     expect(nodeRole(node({ type: 'evidence' }), caseData)).toBe('evidence');
-    expect(nodeRole(node({ type: 'evidence', status: 'contradiction', refutesClaimOf: ['S1'] }), caseData)).toBe('contradiction');
+    expect(nodeRole(node({ type: 'evidence', status: 'contradiction', refutesClaimOf: ['S1'] }), caseData)).toBe(
+      'contradiction'
+    );
     expect(nodeRole(node({ type: 'evidence', status: 'confirmed' }), caseData)).toBe('supporting');
   });
 
   it('PRZYZNANIE SIĘ ma własną rolę — nie ginie jako zwykła encja ani jako sprzeczność', () => {
     expect(nodeRole(node({ admission: true }), caseData)).toBe('admission');
-    expect(nodeRole(node({ admission: true, status: 'contradiction', polarity: 'incriminating' }), caseData)).toBe('admission');
+    expect(nodeRole(node({ admission: true, status: 'contradiction', polarity: 'incriminating' }), caseData)).toBe(
+      'admission'
+    );
   });
 
   it('nie wywraca się na sprawie bez listy podejrzanych', () => {

@@ -21,10 +21,7 @@ const placed = (result: LaneAssignment[]) => result.filter((a) => a.clusterAncho
 const folded = (result: LaneAssignment[]) => result.filter((a) => a.clusterAnchorId !== undefined);
 const lanesOf = (result: LaneAssignment[]) => result.map((a) => a.lane);
 
-/**
- * Reguła zapisana niezależnie od implementacji: dwie etykiety szerokości W nie nachodzą na siebie przy
- * odległości środków ≥ W (plus margines).
- */
+/** Etykiety szerokości W nie nachodzą na siebie przy odległości środków ≥ W. */
 const MARGIN = 8;
 const minGap = (labelWidthPx = 200) => labelWidthPx + MARGIN;
 

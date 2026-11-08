@@ -16,8 +16,11 @@ const caseData = {
 
 describe('humanizeRefs — w prozie nie zostaje żaden identyfikator', () => {
   it('usuwa nawias z identyfikatorem, gdy nazwa dowodu padła tuż przed nim', () => {
-    const text = 'Na statuetce ujawniono odcisk palca na statuetce (ev-odcisk-palca-na-statuetc-3), co przeczy wyjaśnieniom.';
-    expect(humanizeRefs(text, caseData)).toBe('Na statuetce ujawniono odcisk palca na statuetce, co przeczy wyjaśnieniom.');
+    const text =
+      'Na statuetce ujawniono odcisk palca na statuetce (ev-odcisk-palca-na-statuetc-3), co przeczy wyjaśnieniom.';
+    expect(humanizeRefs(text, caseData)).toBe(
+      'Na statuetce ujawniono odcisk palca na statuetce, co przeczy wyjaśnieniom.'
+    );
   });
 
   it('zamienia nawias na nazwę, gdy nazwy przed nim nie było', () => {
@@ -44,24 +47,34 @@ describe('humanizeRefs — w prozie nie zostaje żaden identyfikator', () => {
   });
 
   it('dopełniacz po rzeczowniku, biernik po czasowniku', () => {
-    expect(humanizeRefs('Alibi S2 nie jest potwierdzone.', caseData)).toBe('Alibi Kamila Grabowskiego nie jest potwierdzone.');
+    expect(humanizeRefs('Alibi S2 nie jest potwierdzone.', caseData)).toBe(
+      'Alibi Kamila Grabowskiego nie jest potwierdzone.'
+    );
     expect(humanizeRefs('Odcisk palca S2 znajduje się na statuetce.', caseData)).toBe(
       'Odcisk palca Kamila Grabowskiego znajduje się na statuetce.'
     );
-    expect(humanizeRefs('S1 widziała S2, gdy wychodził.', caseData)).toBe('Alicja Sońska widziała Kamila Grabowskiego, gdy wychodził.');
+    expect(humanizeRefs('S1 widziała S2, gdy wychodził.', caseData)).toBe(
+      'Alicja Sońska widziała Kamila Grabowskiego, gdy wychodził.'
+    );
   });
 
   it('wyliczenie dziedziczy przypadek, a podmiot zostaje w mianowniku', () => {
-    expect(humanizeRefs('Zeznania S1 i S2 są sprzeczne.', caseData)).toBe('Zeznania Alicji Sońskiej i Kamila Grabowskiego są sprzeczne.');
+    expect(humanizeRefs('Zeznania S1 i S2 są sprzeczne.', caseData)).toBe(
+      'Zeznania Alicji Sońskiej i Kamila Grabowskiego są sprzeczne.'
+    );
     expect(humanizeRefs('Wieczorem S2 wrócił do biura.', caseData)).toBe('Wieczorem Kamil Grabowski wrócił do biura.');
-    expect(humanizeRefs('Jak twierdzi S1, nic nie widziała.', caseData)).toBe('Jak twierdzi Alicja Sońska, nic nie widziała.');
+    expect(humanizeRefs('Jak twierdzi S1, nic nie widziała.', caseData)).toBe(
+      'Jak twierdzi Alicja Sońska, nic nie widziała.'
+    );
   });
 
   it('nazwisko wpisane przez model w mianowniku zostaje odmienione po jednoznacznym wyzwalaczu', () => {
     expect(humanizeRefs('Ewa Nowicka widziała Kamil Grabowski, a alibi Kamil Grabowski upadło.', caseData)).toBe(
       'Ewa Nowicka widziała Kamila Grabowskiego, a alibi Kamila Grabowskiego upadło.'
     );
-    expect(humanizeRefs('Kamil Grabowski skłamał wobec Alicja Sońska.', caseData)).toBe('Kamil Grabowski skłamał wobec Alicji Sońskiej.');
+    expect(humanizeRefs('Kamil Grabowski skłamał wobec Alicja Sońska.', caseData)).toBe(
+      'Kamil Grabowski skłamał wobec Alicji Sońskiej.'
+    );
   });
 
   it('nie rusza tekstu bez identyfikatorów', () => {

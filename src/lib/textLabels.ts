@@ -49,10 +49,7 @@ export function quoteAppearsInText(quote: string, text: string): boolean {
   return words.filter((w) => t.includes(w)).length / words.length >= 0.7;
 }
 
-/**
- * Odrzuca słabe etykiety węzłów: za krótkie lub za długie, będące id, z godziną, urwane wielokropkiem albo
- * dosłownie przepisane z odpowiedzi (ponad cztery słowa).
- */
+/** Odrzuca słabe etykiety węzłów (za krótkie, za długie, z godziną albo przepisane z odpowiedzi). */
 export function isWeakLabel(label: string, source = ''): boolean {
   const trimmed = (label ?? '').trim();
   if (trimmed.length < 4 || trimmed.length > 50) return true;
@@ -65,10 +62,50 @@ export function isWeakLabel(label: string, source = ''): boolean {
 
 /** Słowa obecne w prawie każdym zeznaniu. */
 const CONTENT_STOP = new Set([
-  'byłem', 'byłam', 'było', 'była', 'były', 'jestem', 'wtedy', 'potem', 'później', 'wcześniej', 'tego',
-  'który', 'która', 'które', 'gdzie', 'kiedy', 'około', 'godzinie', 'godziny', 'godzina', 'wieczorem',
-  'wieczór', 'rano', 'tylko', 'może', 'bardzo', 'jakieś', 'nigdy', 'cały', 'całą', 'całym', 'dnia', 'dzień',
-  'mnie', 'sobie', 'jego', 'oraz', 'przez', 'pana', 'pani', 'panie', 'żeby', 'tamtego', 'tutaj',
+  'byłem',
+  'byłam',
+  'było',
+  'była',
+  'były',
+  'jestem',
+  'wtedy',
+  'potem',
+  'później',
+  'wcześniej',
+  'tego',
+  'który',
+  'która',
+  'które',
+  'gdzie',
+  'kiedy',
+  'około',
+  'godzinie',
+  'godziny',
+  'godzina',
+  'wieczorem',
+  'wieczór',
+  'rano',
+  'tylko',
+  'może',
+  'bardzo',
+  'jakieś',
+  'nigdy',
+  'cały',
+  'całą',
+  'całym',
+  'dnia',
+  'dzień',
+  'mnie',
+  'sobie',
+  'jego',
+  'oraz',
+  'przez',
+  'pana',
+  'pani',
+  'panie',
+  'żeby',
+  'tamtego',
+  'tutaj',
 ]);
 
 /** Znaczące elementy tekstu: rdzenie słów (5 liter) i godziny. */

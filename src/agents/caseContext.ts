@@ -26,23 +26,17 @@ export function buildCaseContextBlock(caseData: CaseData, target?: CharacterBrie
 
   if (target) {
     const profile = trim(target.publicProfile, PROFILE_LIMIT);
-    lines.push(
-      `Przesłuchiwany: ${target.fullName} — ${target.role}.${profile ? ` Co o nim wiadomo: ${profile}` : ''}`
-    );
+    lines.push(`Przesłuchiwany: ${target.fullName} — ${target.role}.${profile ? ` Co o nim wiadomo: ${profile}` : ''}`);
   }
 
   const others = caseData.suspects.filter((s) => !target || s.id !== target.id);
   if (others.length > 0) {
-    lines.push(
-      `Pozostali przesłuchiwani: ${others.map((s) => `${s.fullName} (${s.role})`).join(', ')}.`
-    );
+    lines.push(`Pozostali przesłuchiwani: ${others.map((s) => `${s.fullName} (${s.role})`).join(', ')}.`);
   }
 
   const timeline = (caseData.historicalTimeline ?? []).slice(0, TIMELINE_ROWS);
   if (timeline.length > 0) {
-    lines.push(
-      `Chronologia sprawy:\n${timeline.map((t) => `  ${t.date} — ${t.event}`).join('\n')}`
-    );
+    lines.push(`Chronologia sprawy:\n${timeline.map((t) => `  ${t.date} — ${t.event}`).join('\n')}`);
   }
 
   lines.push(

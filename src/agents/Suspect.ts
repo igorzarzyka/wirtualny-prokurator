@@ -33,10 +33,7 @@ function lastProsecutorQuestions(messages: Message[], suspectId: string): string
   return qs.map((m, i) => `  (${i + 1}) "${m.text}"`).join('\n');
 }
 
-/**
- * Odpowiedzi podejrzanego w trybie Auto (do testów). Czyta opcjonalny scenariusz testowy
- * (scenarioTruthful/scenarioNotes), którego prokurator i werdykt nie widzą.
- */
+/** Odpowiedzi podejrzanego w trybie Auto (do testów). */
 export async function generateSuspectAnswer(
   suspect: CharacterBrief,
   question: string,
@@ -110,7 +107,11 @@ Prokurator zadał Ci teraz następujące pytanie:
   // Jedno ponowienie przy uszkodzonym tekście albo odpowiedzi, która nie jest głosem tego świadka.
   const issue = looksBroken(raw) ? null : answerIntegrityIssue(raw, suspect, messages);
   if (looksBroken(raw) || issue) {
-    console.warn('[Suspect] odpowiedź odrzucona, retry:', issue?.kind ?? 'uszkodzona', JSON.stringify(raw).slice(0, 80));
+    console.warn(
+      '[Suspect] odpowiedź odrzucona, retry:',
+      issue?.kind ?? 'uszkodzona',
+      JSON.stringify(raw).slice(0, 80)
+    );
     raw = clean(await ask(issue ? system + integrityWarning(issue, suspect, caseData) : system));
   }
   if (looksBroken(raw)) {

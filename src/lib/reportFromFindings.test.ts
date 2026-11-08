@@ -21,6 +21,8 @@ describe('establishedFactsFrom', () => {
 
   it('fakt z akt bez godziny w cytacie dostaje godzinę z dowodu', () => {
     const f = evid('ev-a', { time: at('21:35'), quote: 'osoba wchodzi przez drzwi zaplecza' });
-    expect(establishedFactsFrom(undefined, [f], 10, 18)[0].fact).toBe('Godz. 21:35: Osoba wchodzi przez drzwi zaplecza.');
+    expect(establishedFactsFrom(undefined, [f], 10, 18)[0].fact).toBe(
+      'Godz. 21:35: Osoba wchodzi przez drzwi zaplecza.'
+    );
   });
 });

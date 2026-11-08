@@ -1,7 +1,4 @@
-/**
- * Słownik sprawy — słowa, które padły w aktach i w protokole. Zdanie zbudowane ze słów spoza tego zbioru
- * uznajemy za wymyślone. Używany przez werdykt i graf.
- */
+/** Słownik sprawy — słowa, które padły w aktach i w protokole. */
 
 import type { CaseData, Message } from '../types';
 import { contentTokens } from './textLabels';
@@ -27,28 +24,136 @@ export function caseVocabulary(caseData: CaseData, messages: Message[]): Set<str
   return contentTokens(parts.filter(Boolean).join('\n'), 4);
 }
 
-/**
- * Rdzenie słów funkcyjnych i urzędowych, które nie niosą treści sprawy. Pomijamy rdzenie dwuznaczne („prze”,
- * „spra”, „świa”, „dowo”).
- */
+/** Rdzenie słów funkcyjnych i urzędowych, które nie niosą treści sprawy. */
 const REPORT_WORDS = new Set([
-  'nale', 'nieg', 'niej', 'nich', 'nimi', 'jemu', 'temu', 'tych', 'tymi', 'któr', 'ktor', 'taki', 'taka',
-  'sieb', 'możn', 'mozn', 'powi', 'musi', 'będz', 'bedz', 'zost', 'miał', 'mial', 'wyni', 'wska', 'potw',
-  'stwi', 'usta', 'doty', 'opie', 'poni', 'dlat', 'jedn', 'nato', 'równ', 'rown', 'takż', 'takz', 'zate',
-  'wobe', 'mimo', 'pomi', 'międ', 'mied', 'późn', 'pozn', 'nast', 'tera', 'mate', 'okol', 'pods', 'kwes',
-  'spos', 'osob', 'wers', 'twie', 'zezn', 'godz', 'mome', 'czas', 'miej', 'wsze', 'wcho', 'wysz',
+  'nale',
+  'nieg',
+  'niej',
+  'nich',
+  'nimi',
+  'jemu',
+  'temu',
+  'tych',
+  'tymi',
+  'któr',
+  'ktor',
+  'taki',
+  'taka',
+  'sieb',
+  'możn',
+  'mozn',
+  'powi',
+  'musi',
+  'będz',
+  'bedz',
+  'zost',
+  'miał',
+  'mial',
+  'wyni',
+  'wska',
+  'potw',
+  'stwi',
+  'usta',
+  'doty',
+  'opie',
+  'poni',
+  'dlat',
+  'jedn',
+  'nato',
+  'równ',
+  'rown',
+  'takż',
+  'takz',
+  'zate',
+  'wobe',
+  'mimo',
+  'pomi',
+  'międ',
+  'mied',
+  'późn',
+  'pozn',
+  'nast',
+  'tera',
+  'mate',
+  'okol',
+  'pods',
+  'kwes',
+  'spos',
+  'osob',
+  'wers',
+  'twie',
+  'zezn',
+  'godz',
+  'mome',
+  'czas',
+  'miej',
+  'wsze',
+  'wcho',
+  'wysz',
   // Język prawa karnego i protokołu — opisuje ocenę, a nie fakty sprawy.
-  'spra', 'zami', 'wzbu', 'afek', 'prem', 'kwal', 'wina', 'winy', 'umyś', 'umys', 'nieu', 'oska',
-  'zarz', 'prok', 'prot', 'wyja', 'wiar', 'posz', 'anal', 'ocen', 'stan', 'utra', 'nagł', 'nagl',
-  'opis', 'przy', 'prze', 'dowo', 'świa', 'swia', 'inny', 'inne', 'obec', 'zbro', 'ofia', 'czyn',
-  'wyka', 'skła', 'skla', 'treś', 'tres', 'pyta', 'odpo', 'kons', 'wnio', 'uzas', 'rozs', 'ustn',
-  'wyma', 'rozw', 'poka', 'wyjś', 'wyjs', 'wejś', 'wejs', 'zach', 'wzgl', 'doty', 'brak', 'całe',
+  'spra',
+  'zami',
+  'wzbu',
+  'afek',
+  'prem',
+  'kwal',
+  'wina',
+  'winy',
+  'umyś',
+  'umys',
+  'nieu',
+  'oska',
+  'zarz',
+  'prok',
+  'prot',
+  'wyja',
+  'wiar',
+  'posz',
+  'anal',
+  'ocen',
+  'stan',
+  'utra',
+  'nagł',
+  'nagl',
+  'opis',
+  'przy',
+  'prze',
+  'dowo',
+  'świa',
+  'swia',
+  'inny',
+  'inne',
+  'obec',
+  'zbro',
+  'ofia',
+  'czyn',
+  'wyka',
+  'skła',
+  'skla',
+  'treś',
+  'tres',
+  'pyta',
+  'odpo',
+  'kons',
+  'wnio',
+  'uzas',
+  'rozs',
+  'ustn',
+  'wyma',
+  'rozw',
+  'poka',
+  'wyjś',
+  'wyjs',
+  'wejś',
+  'wejs',
+  'zach',
+  'wzgl',
+  'doty',
+  'brak',
+  'całe',
 ]);
 
-/**
- * Słowa tekstu, których w sprawie nie ma. Porównujemy rdzenie (4 litery); słowa krótsze niż 5 liter i funkcyjne
- * pomijamy.
- */
+/** Słowa tekstu, których w sprawie nie ma. */
 export function foreignWords(text: string, vocabulary: Set<string>): string[] {
   const out: string[] = [];
   for (const word of (text ?? '').toLowerCase().split(/[^a-ząćęłńóśźż]+/)) {
@@ -103,28 +208,41 @@ export function foreignSpelledTimes(text: string, caseData: CaseData, messages: 
   });
 }
 
-/**
- * Rodzaje materiału dowodowego (słownik kryminalistyki). Rodzaj dowodu wymieniony w werdykcie musi występować w
- * aktach albo w protokole.
- */
+/** Rodzaje materiału dowodowego (słownik kryminalistyki). */
 const EVIDENCE_KINDS: Array<{ re: RegExp; stems: string[]; name: string }> = [
   { re: /(?<![a-ząćęłńóśźż])odcisk[a-ząćęłńóśźż]*(?![a-ząćęłńóśźż])/i, stems: ['odci'], name: 'odcisk' },
   { re: /(?<![a-ząćęłńóśźż])ślad(?:y|ów|ami|em|u)?(?![a-ząćęłńóśźż])/i, stems: ['ślad'], name: 'ślad' },
-  { re: /(?<![a-ząćęłńóśźż])(?:krew|krwi|krwawy|krwawe)(?![a-ząćęłńóśźż])/i, stems: ['krew', 'krwi', 'krwa'], name: 'krew' },
+  {
+    re: /(?<![a-ząćęłńóśźż])(?:krew|krwi|krwawy|krwawe)(?![a-ząćęłńóśźż])/i,
+    stems: ['krew', 'krwi', 'krwa'],
+    name: 'krew',
+  },
   { re: /(?<![a-ząćęłńóśźż])włos(?:y|ów|em|ach)?(?![a-ząćęłńóśźż])/i, stems: ['włos'], name: 'włos' },
   { re: /(?<![a-ząćęłńóśźż])włókn[a-ząćęłńóśźż]*(?![a-ząćęłńóśźż])/i, stems: ['włók'], name: 'włókno' },
   { re: /(?<![a-ząćęłńóśźż])nagra(?:nie|nia|niu|niem|ń)(?![a-ząćęłńóśźż])/i, stems: ['nagr'], name: 'nagranie' },
   { re: /(?<![a-ząćęłńóśźż])monitoring[a-ząćęłńóśźż]*(?![a-ząćęłńóśźż])/i, stems: ['moni'], name: 'monitoring' },
   { re: /(?<![a-ząćęłńóśźż])billing[a-ząćęłńóśźż]*(?![a-ząćęłńóśźż])/i, stems: ['bill'], name: 'billing' },
   { re: /(?<![a-ząćęłńóśźż])rejestr[a-ząćęłńóśźż]*(?![a-ząćęłńóśźż])/i, stems: ['reje'], name: 'rejestr' },
-  { re: /(?<![a-ząćęłńóśźż])log(?:i|u|ów|owania|owań)?(?![a-ząćęłńóśźż])/i, stems: ['logi', 'logo', 'log'], name: 'log' },
+  {
+    re: /(?<![a-ząćęłńóśźż])log(?:i|u|ów|owania|owań)?(?![a-ząćęłńóśźż])/i,
+    stems: ['logi', 'logo', 'log'],
+    name: 'log',
+  },
   { re: /(?<![a-ząćęłńóśźż])ekspertyz[a-ząćęłńóśźż]*(?![a-ząćęłńóśźż])/i, stems: ['eksp'], name: 'ekspertyza' },
   { re: /(?<![a-ząćęłńóśźż])biegł[a-ząćęłńóśźż]*(?![a-ząćęłńóśźż])/i, stems: ['bieg'], name: 'opinia biegłego' },
   { re: /(?<![a-ząćęłńóśźż])sekcj[a-ząćęłńóśźż]*(?![a-ząćęłńóśźż])/i, stems: ['sekc'], name: 'sekcja zwłok' },
   { re: /(?<![A-Za-ząćęłńóśźż])DNA(?![A-Za-ząćęłńóśźż])/, stems: ['dna'], name: 'DNA' },
-  { re: /(?<![a-ząćęłńóśźż])daktyloskop[a-ząćęłńóśźż]*(?![a-ząćęłńóśźż])/i, stems: ['dakt'], name: 'badanie daktyloskopijne' },
+  {
+    re: /(?<![a-ząćęłńóśźż])daktyloskop[a-ząćęłńóśźż]*(?![a-ząćęłńóśźż])/i,
+    stems: ['dakt'],
+    name: 'badanie daktyloskopijne',
+  },
   { re: /(?<![a-ząćęłńóśźż])balistyc[a-ząćęłńóśźż]*(?![a-ząćęłńóśźż])/i, stems: ['bali'], name: 'badanie balistyczne' },
-  { re: /(?<![a-ząćęłńóśźż])toksykolog[a-ząćęłńóśźż]*(?![a-ząćęłńóśźż])/i, stems: ['toks'], name: 'badanie toksykologiczne' },
+  {
+    re: /(?<![a-ząćęłńóśźż])toksykolog[a-ząćęłńóśźż]*(?![a-ząćęłńóśźż])/i,
+    stems: ['toks'],
+    name: 'badanie toksykologiczne',
+  },
 ];
 
 /** Rodzaje dowodów z tekstu, których nie ma w materiale sprawy. */

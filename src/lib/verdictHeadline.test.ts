@@ -34,7 +34,9 @@ describe('verdictHeadline', () => {
 
   it('awaria analizy nie udaje decyzji merytorycznej', () => {
     expect(verdictHeadline(null)).toContain('przyczyn technicznych');
-    expect(verdictHeadline(reasoning({ accusedId: null, decisionSource: 'technical' }))).toContain('przyczyn technicznych');
+    expect(verdictHeadline(reasoning({ accusedId: null, decisionSource: 'technical' }))).toContain(
+      'przyczyn technicznych'
+    );
   });
 
   it('wskazanie z reguły przyznania mówi o swojej podstawie', () => {
@@ -52,7 +54,11 @@ describe('kwalifikacja zastępcza nie łamie zdania', () => {
   it('komunikat stanu nie trafia do nawiasu po nazwisku', () => {
     // Komunikat stanu nie trafia do nawiasu.
     const text = verdictHeadline(
-      reasoning({ accusedId: 'S1', accusedName: 'Wiktor Sowa', charge: 'Brak rozstrzygnięcia — odpowiedź modelu była niekompletna.' })
+      reasoning({
+        accusedId: 'S1',
+        accusedName: 'Wiktor Sowa',
+        charge: 'Brak rozstrzygnięcia — odpowiedź modelu była niekompletna.',
+      })
     );
     expect(text).not.toContain('Brak rozstrzygnięcia');
     expect(text).toContain('Kwalifikacja czynu pozostaje do ustalenia.');

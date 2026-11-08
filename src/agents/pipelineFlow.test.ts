@@ -1,7 +1,4 @@
-/**
- * Dane Parsera muszą dotrzeć do odpowiedzi `runInterrogationPipeline` (przedziały na oś, miejsca do
- * geokodowania). Modele są zamockowane.
- */
+/** Dane Parsera muszą dotrzeć do odpowiedzi `runInterrogationPipeline`. */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CaseData, CharacterBrief, Message, ParseResult, SuspectId } from '../types';
@@ -38,7 +35,7 @@ const kameraFacts = {
   ],
 };
 // Domyślne fakty z akt: S1 wchodzi do galerii o 21:35.
-const evidenceFactsNow = vi.fn(() => kameraFacts as any);
+const evidenceFactsNow = vi.fn((): unknown => kameraFacts);
 vi.mock('./EvidenceFacts', () => ({ evidenceFactsNow: (...args: unknown[]) => evidenceFactsNow(...(args as [])) }));
 vi.mock('./Prosecutor', () => ({
   generateProsecutorQuestion: vi.fn(async () => null),
@@ -78,7 +75,11 @@ describe('runInterrogationPipeline — przelot wyniku Parsera', () => {
 
   it('przekazuje miejsca; sprzeczności NIE bierze od Parsera', async () => {
     const messages = [prosecutorMsg('S1', 1)];
-    const res = await runInterrogationPipeline(messages, { suspectId: 'S1', text: 'Byłem w barze od 19:30 do 23:30.' }, caseData());
+    const res = await runInterrogationPipeline(
+      messages,
+      { suspectId: 'S1', text: 'Byłem w barze od 19:30 do 23:30.' },
+      caseData()
+    );
 
     expect(res.extractedLocations).toEqual(parseResult.extractedLocations);
     expect(res.detectedContradiction).toBeNull();
@@ -86,8 +87,16 @@ describe('runInterrogationPipeline — przelot wyniku Parsera', () => {
 
   it('tura NIE czeka na ekstrakcję faktów z akt — gdy ich jeszcze nie ma, pytanie pada bez nich', async () => {
     // Odczyt akt nie blokuje pierwszej odpowiedzi.
-    evidenceFactsNow.mockReturnValueOnce({ registry: { places: [], objects: [], scenePlaces: [] }, facts: [], status: 'unavailable' });
-    const res = await runInterrogationPipeline([prosecutorMsg('S1', 1)], { suspectId: 'S1', text: 'Rozumiem.' }, caseData());
+    evidenceFactsNow.mockReturnValueOnce({
+      registry: { places: [], objects: [], scenePlaces: [] },
+      facts: [],
+      status: 'unavailable',
+    });
+    const res = await runInterrogationPipeline(
+      [prosecutorMsg('S1', 1)],
+      { suspectId: 'S1', text: 'Rozumiem.' },
+      caseData()
+    );
     expect(res.nextQuestion.length).toBeGreaterThan(0);
   });
 
@@ -105,11 +114,13 @@ describe('runInterrogationPipeline — przelot wyniku Parsera', () => {
       quote: 'Od 20:30 byłem w domu',
     } as const;
     const { runParser } = await import('./Parser');
-    vi.mocked(runParser).mockResolvedValueOnce({ ...parseResult, claims: [claim as any] });
+    vi.mocked(runParser).mockResolvedValueOnce({ ...parseResult, claims: [claim] as unknown as ParseResult['claims'] });
 
     const res = await runInterrogationPipeline([prosecutorMsg('S1', 1), answer], { suspectId: 'S1', text }, caseData());
 
-    expect(res.turnFindings?.lies).toEqual([expect.objectContaining({ statement: 'Od 20:30 byłem w domu', evidenceId: 'ev-kamera' })]);
+    expect(res.turnFindings?.lies).toEqual([
+      expect.objectContaining({ statement: 'Od 20:30 byłem w domu', evidenceId: 'ev-kamera' }),
+    ]);
     expect(res.detectedContradiction).toContain('Od 20:30 byłem w domu');
     expect(res.contradictionPolarity).toBe('incriminating');
   });

@@ -57,18 +57,27 @@ const STREET_PREFIX_FALLBACK = /(^|[\s,(])(?:al\.\s*|aleja\s+|aleje\s+|pl\.\s*|p
 
 /** Adres w postaci dla Nominatim: bez „ul.”, z pojedynczymi spacjami. */
 export function normalizeAddress(q: string): string {
-  return q.replace(STREET_PREFIX_ALWAYS, '$1').replace(/\s{2,}/g, ' ').trim();
+  return q
+    .replace(STREET_PREFIX_ALWAYS, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 /** Typy obiektów OSM dla konkretnego adresu — mają pierwszeństwo przed jednostkami administracyjnymi. */
 const SPECIFIC_CLASSES = new Set(['place', 'building', 'amenity', 'shop', 'tourism', 'office', 'leisure']);
-const SPECIFIC_TYPES = new Set(['house', 'building', 'residential', 'apartments', 'hotel', 'restaurant', 'bar', 'cafe']);
+const SPECIFIC_TYPES = new Set([
+  'house',
+  'building',
+  'residential',
+  'apartments',
+  'hotel',
+  'restaurant',
+  'bar',
+  'cafe',
+]);
 const ADMIN_TYPES = new Set(['administrative', 'state', 'region', 'county', 'province', 'country']);
 
-/**
- * Ranking kandydatów z Nominatim. Bliskość do środka mapy tylko rozstrzyga remis, nie filtruje. Eksportowane do
- * testów.
- */
+/** Ranking kandydatów z Nominatim. */
 export function pickBestResult(
   results: NominatimResult[],
   biasCenter?: { lat: number; lng: number }
@@ -80,7 +89,7 @@ export function pickBestResult(
     if (r.type && ADMIN_TYPES.has(r.type)) s -= 40;
     if (r.type && SPECIFIC_TYPES.has(r.type)) s += 30;
     if (r.class && SPECIFIC_CLASSES.has(r.class)) s += 20;
-    if (r.class === 'highway') s += 15;  // ulica z numerem
+    if (r.class === 'highway') s += 15; // ulica z numerem
     s += (typeof r.importance === 'number' ? r.importance : 0) * 10;
     if (biasCenter) {
       const d = distanceKm({ lat: parseFloat(r.lat), lng: parseFloat(r.lon) }, biasCenter);
@@ -110,7 +119,9 @@ export function formatAddress(r: Pick<NominatimResult, 'display_name' | 'address
     .join(' ');
   const locality = a.city ?? a.town ?? a.village ?? a.municipality ?? a.hamlet;
   const district = a.suburb ?? a.city_district ?? a.quarter ?? a.neighbourhood;
-  const parts = [street, district && district !== locality ? district : '', locality ?? ''].filter((p) => p && p.trim());
+  const parts = [street, district && district !== locality ? district : '', locality ?? ''].filter(
+    (p) => p && p.trim()
+  );
   if (parts.length > 0) return parts.join(', ');
   // Bez szczegółów adresu: trzy pierwsze człony pełnej nazwy.
   return (r.display_name ?? '')
@@ -157,10 +168,7 @@ async function nominatimSearch(
   return top ? { lat: parseFloat(top.lat), lng: parseFloat(top.lon), address: formatAddress(top) } : null;
 }
 
-/**
- * Geokoduje adres przez Nominatim (OpenStreetMap), bez klucza API. Pamięć podręczna i ograniczenie do ~1
- * zapytania/s. Zwraca pełny wynik, żeby odróżnić „nie znaleziono” od „daleko”.
- */
+/** Geokoduje adres przez Nominatim (OpenStreetMap), bez klucza API. */
 export async function geocodeDetailed(
   query: string,
   biasCenter?: { lat: number; lng: number },
@@ -228,33 +236,19 @@ async function resolveOutcome(
 export const MENTION_RADIUS_KM = 40;
 export const MENTION_MAX_KM = 60;
 
-/**
- * Wynik dla wołającego, który musi odróżnić brak wyniku od awarii. `retry` znaczy: spróbuj ponownie, nie
- * zapisuj braku.
- */
+/** Wynik dla wołającego, który musi odróżnić brak wyniku od awarii. */
 export type Resolution =
-  | { kind: 'located'; location: GeoLocation }
-  | { kind: 'absent' }
-  | { kind: 'retry'; message: string };
+  { kind: 'located'; location: GeoLocation } | { kind: 'absent' } | { kind: 'retry'; message: string };
 
 /** Adres z akt — wynik odległy jest przyjmowany. */
-export async function resolveLocation(
-  query: string,
-  biasCenter?: { lat: number; lng: number }
-): Promise<Resolution> {
+export async function resolveLocation(query: string, biasCenter?: { lat: number; lng: number }): Promise<Resolution> {
   const outcome = await geocodeDetailed(query, biasCenter);
   if (outcome.status === 'ok' || outcome.status === 'far') return { kind: 'located', location: outcome.location };
   return outcome.status === 'error' ? { kind: 'retry', message: outcome.message } : { kind: 'absent' };
 }
 
-/**
- * Nazwa miejsca z zeznania — tylko w obszarze sprawy i nie dalej niż MENTION_MAX_KM. Bez środka sprawy nie
- * geokodujemy.
- */
-export async function resolveMention(
-  name: string,
-  centre: { lat: number; lng: number } | null
-): Promise<Resolution> {
+/** Nazwa miejsca z zeznania — tylko w obszarze sprawy i nie dalej niż MENTION_MAX_KM. */
+export async function resolveMention(name: string, centre: { lat: number; lng: number } | null): Promise<Resolution> {
   if (!centre) return { kind: 'absent' };
   const outcome = await geocodeDetailed(name, centre, { bounded: true, radiusKm: MENTION_RADIUS_KM });
   if (outcome.status === 'error') return { kind: 'retry', message: outcome.message };

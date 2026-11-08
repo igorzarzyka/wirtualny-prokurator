@@ -1,10 +1,6 @@
-/**
- * Sprawdzanie faktów zwróconych przez model. Fakt jest przyjmowany tylko wtedy, gdy cytat i godziny naprawdę
- * padły w źródle, osoby są osobami sprawy, a miejsca i przedmioty pochodzą z rejestru (albo padły w tekście).
- * Niepoprawny fakt odpada w całości.
- */
+/** Sprawdzanie faktów zwróconych przez model. */
 
-import type { CaseData, SuspectId } from '../types';
+import type { CaseData, SuspectId, UntrustedJson } from '../types';
 import { anchorQuote } from './quoteAnchor';
 import { contentTokens } from './textLabels';
 import { sentencesOf, sourceSentenceOf } from './sentences';
@@ -32,7 +28,10 @@ import {
   type RegistryPlace,
   type Fact,
   type FactOrigin,
-  type Predicate, placeRelation, timeAxis } from './facts';
+  type Predicate,
+  placeRelation,
+  timeAxis,
+} from './facts';
 
 export interface RawFactContext {
   origin: FactOrigin;
@@ -119,7 +118,9 @@ function registryKey(raw: string, list: Array<{ key: string; name: string }>): s
 /** Miejsce nazwane ulicą z adresu w aktach, jeśli tę ulicę ma dokładnie jedno miejsce rejestru. */
 function placeByStreet(raw: string, registry: CaseRegistry): string | null {
   const hits = registry.places.filter((p) => {
-    const street = streetPart(p.site ?? '').replace(/(?:\s+\d+[a-z]?)+(?:\s+.*)?$/, '').trim();
+    const street = streetPart(p.site ?? '')
+      .replace(/(?:\s+\d+[a-z]?)+(?:\s+.*)?$/, '')
+      .trim();
     return street.length >= 4 && mentionsStreet(raw, street);
   });
   return hits.length === 1 ? hits[0].key : null;
@@ -127,7 +128,9 @@ function placeByStreet(raw: string, registry: CaseRegistry): string | null {
 
 /** Czy nazwa miejsca spoza rejestru padła w źródle. */
 function nameAppears(name: string, source: string): boolean {
-  const words = normKey(name).split(' ').filter((w) => w.length >= 4);
+  const words = normKey(name)
+    .split(' ')
+    .filter((w) => w.length >= 4);
   if (words.length === 0) return false;
   const text = normKey(source);
   return words.some((w) => text.includes(w.slice(0, Math.min(w.length, 5))));
@@ -161,21 +164,31 @@ function resolveThing(raw: string, ctx: RawFactContext): string | undefined {
 /** Zamienia nazwy `other:` na klucze rejestru, gdy fakt powstał przed wczytaniem rejestru. */
 export function canonicalizeFact(f: Fact, registry: CaseRegistry): Fact {
   const toKey = (value: string | undefined, list: Array<{ key: string; name: string }>) =>
-    value?.startsWith('other:') ? registryKey(value.slice(6), list) ?? value : value;
+    value?.startsWith('other:') ? (registryKey(value.slice(6), list) ?? value) : value;
   const placeKey = toKey(f.place, registry.places);
-  const place = placeKey?.startsWith('other:') ? placeByStreet(placeKey.slice(6), registry) ?? placeKey : placeKey;
+  const place = placeKey?.startsWith('other:') ? (placeByStreet(placeKey.slice(6), registry) ?? placeKey) : placeKey;
   const object = PERSON_OBJECT.has(f.predicate) ? f.object : toKey(f.object, registry.objects);
-  return place === f.place && object === f.object ? f : { ...f, ...(place ? { place } : {}), ...(object ? { object } : {}) };
+  return place === f.place && object === f.object
+    ? f
+    : { ...f, ...(place ? { place } : {}), ...(object ? { object } : {}) };
 }
 
 /** Sprawdza jeden fakt. `reason` mówi, dlaczego fakt odpadł. */
-export function normalizeRawFact(raw: any, index: number, ctx: RawFactContext): { fact: Fact } | { reason: string } {
+export function normalizeRawFact(
+  raw: UntrustedJson,
+  index: number,
+  ctx: RawFactContext
+): { fact: Fact } | { reason: string } {
   if (!raw || typeof raw !== 'object') return { reason: 'nie obiekt' };
   const rawPredicate = str(raw.predicate) as Predicate;
   if (!PREDICATES.includes(rawPredicate)) return { reason: `nieznany predykat ${str(raw.predicate)}` };
   // „Nie było mnie tam” to zaprzeczony pobyt, a nie zaprzeczony ruch.
   const predicate: Predicate =
-    (rawPredicate === 'departure' || rawPredicate === 'arrival') && str(raw.polarity) === 'denied' && ABSENCE.test(str(raw.quote)) ? 'presence' : rawPredicate;
+    (rawPredicate === 'departure' || rawPredicate === 'arrival') &&
+    str(raw.polarity) === 'denied' &&
+    ABSENCE.test(str(raw.quote))
+      ? 'presence'
+      : rawPredicate;
   // Brak polaryzacji: cytat bez przeczenia to twierdzenie, z przeczeniem — fakt odpada.
   const polarityRaw = str(raw.polarity);
   // Ruch, którego każdy czasownik stoi po „nie”, jest zaprzeczeniem, nawet jeśli model wpisał „affirmed”.
@@ -190,13 +203,21 @@ export function normalizeRawFact(raw: any, index: number, ctx: RawFactContext): 
 
   // Cytat musi paść w źródle; przy lekkim przeformułowaniu kotwicą jest najbardziej podobne zdanie.
   const anchored =
-    anchorQuote(str(raw.quote), ctx.source) ?? fragmentAnchor(str(raw.quote), ctx) ?? closestSentence(str(raw.quote), ctx.source);
+    anchorQuote(str(raw.quote), ctx.source) ??
+    fragmentAnchor(str(raw.quote), ctx) ??
+    closestSentence(str(raw.quote), ctx.source);
   if (!anchored) return { reason: 'cytat nie padł w źródle' };
   const quote = anchored.text.slice(0, QUOTE_LIMIT);
   // Zaprzeczenie musi mieć przeczenie w cytacie.
-  if (ctx.origin.kind === 'testimony' && polarity === 'denied' && !NEGATION.test(quote)) return { reason: 'zaprzeczenie bez przeczenia w cytacie' };
+  if (ctx.origin.kind === 'testimony' && polarity === 'denied' && !NEGATION.test(quote))
+    return { reason: 'zaprzeczenie bez przeczenia w cytacie' };
   // „Nie wiem, czy…”, „nie pamiętam, kiedy…” to niepewność, a nie zaprzeczenie.
-  if (ctx.origin.kind === 'testimony' && polarity === 'denied' && UNCERTAINTY.test(sourceSentenceOf(quote, ctx.source) ?? quote) && !negatedOutsideUncertainty(quote)) {
+  if (
+    ctx.origin.kind === 'testimony' &&
+    polarity === 'denied' &&
+    UNCERTAINTY.test(sourceSentenceOf(quote, ctx.source) ?? quote) &&
+    !negatedOutsideUncertainty(quote)
+  ) {
     return { reason: 'niepewność („nie wiem, czy…"), nie zaprzeczenie' };
   }
   // „Nie byłam cały czas w pracy” znaczy „nie zawsze”, a nie „nigdy”.
@@ -204,7 +225,11 @@ export function normalizeRawFact(raw: any, index: number, ctx: RawFactContext): 
     return { reason: 'przeczenie częściowe („nie cały czas"), nie zaprzeczenie' };
   }
   // Zaprzeczenie w przytoczeniu własnych słów („wtedy powiedziałam, że…”) nie jest obecnym twierdzeniem.
-  if (ctx.origin.kind === 'testimony' && polarity === 'denied' && insideOwnReportedClause(quote, sourceSentenceOf(quote, ctx.source) ?? quote)) {
+  if (
+    ctx.origin.kind === 'testimony' &&
+    polarity === 'denied' &&
+    insideOwnReportedClause(quote, sourceSentenceOf(quote, ctx.source) ?? quote)
+  ) {
     return { reason: 'przytoczone własne słowa albo przekonanie' };
   }
   const quoteAt = ctx.origin.kind === 'testimony' ? ctx.source.indexOf(anchored.text) : -1;
@@ -226,44 +251,68 @@ export function normalizeRawFact(raw: any, index: number, ctx: RawFactContext): 
     object = PERSON_OBJECT.has(predicate)
       ? rawObject === ANYONE
         ? ANYONE
-        : resolvePerson(rawObject, ctx) ?? undefined
+        : (resolvePerson(rawObject, ctx) ?? undefined)
       : resolveThing(rawObject, ctx);
   }
   // Osoba w dopełnieniu też musi być wymieniona.
   if (object && (ctx.personSource || ctx.groundingText) && PERSON_OBJECT.has(predicate) && object !== ANYONE) {
     object = groundedPerson(object, ctx);
   }
-  if ((PERSON_OBJECT.has(predicate) || predicate === 'possession' || predicate === 'action' || predicate === 'knowledge') && !object) {
+  if (
+    (PERSON_OBJECT.has(predicate) ||
+      predicate === 'possession' ||
+      predicate === 'action' ||
+      predicate === 'knowledge') &&
+    !object
+  ) {
     return { reason: 'brak dopełnienia' };
   }
   // Przemoc wobec samego siebie to zamienione strony zdania.
-  if (predicate === 'violence' && object === subject) return { reason: 'przemoc wobec samego siebie — zamienione strony' };
-  // Przedmiot z rejestru musi paść w źródle faktu. Gdy zdanie nazywa rzecz z innym określeniem niż w aktach, to
-  // inny przedmiot — fakt zostaje z nazwą, jak padła.
-  const differentThing = object && !PERSON_OBJECT.has(predicate) ? qualifierConflict(object, sourceSentenceOf(anchored.text, ctx.source) ?? anchored.text, ctx.registry) : null;
+  if (predicate === 'violence' && object === subject)
+    return { reason: 'przemoc wobec samego siebie — zamienione strony' };
+  // Przedmiot z rejestru musi paść w źródle faktu.
+  const differentThing =
+    object && !PERSON_OBJECT.has(predicate)
+      ? qualifierConflict(object, sourceSentenceOf(anchored.text, ctx.source) ?? anchored.text, ctx.registry)
+      : null;
   if (differentThing) object = `other:${normKey(differentThing).slice(0, 40)}`;
   // W fakcie z akt przedmiot musi paść w zdaniu cytatu.
   const objectSource =
-    ctx.origin.kind === 'evidence' ? sourceSentenceOf(anchored.text, ctx.source) ?? anchored.text : ctx.personSource ?? ctx.groundingText ?? ctx.source;
+    ctx.origin.kind === 'evidence'
+      ? (sourceSentenceOf(anchored.text, ctx.source) ?? anchored.text)
+      : (ctx.personSource ?? ctx.groundingText ?? ctx.source);
   if (object && !PERSON_OBJECT.has(predicate) && !objectNamedIn(object, objectSource, ctx)) {
     return { reason: 'przedmiot z rejestru nie padł w źródle' };
   }
 
-  const verb = str(raw.verb).toLowerCase().replace(/[^a-ząćęłńóśźż ]+/g, '').trim().slice(0, 30) || undefined;
+  const verb =
+    str(raw.verb)
+      .toLowerCase()
+      .replace(/[^a-ząćęłńóśźż ]+/g, '')
+      .trim()
+      .slice(0, 30) || undefined;
   // Nieznane kategorie zamieniamy na najmniej zobowiązujące.
   const actionType: ActionType | undefined =
-    predicate === 'action' ? (ACTION_TYPES.includes(str(raw.actionType) as ActionType) ? (str(raw.actionType) as ActionType) : 'other') : undefined;
+    predicate === 'action'
+      ? ACTION_TYPES.includes(str(raw.actionType) as ActionType)
+        ? (str(raw.actionType) as ActionType)
+        : 'other'
+      : undefined;
   const channel: Channel | undefined =
-    predicate === 'contact' ? (CHANNELS.includes(str(raw.channel) as Channel) ? (str(raw.channel) as Channel) : 'any') : undefined;
+    predicate === 'contact'
+      ? CHANNELS.includes(str(raw.channel) as Channel)
+        ? (str(raw.channel) as Channel)
+        : 'any'
+      : undefined;
   const ownerRaw = str(raw.owner);
-  const ownerResolved = ownerRaw && (predicate === 'action' || predicate === 'possession') ? resolvePerson(ownerRaw, ctx) : null;
+  const ownerResolved =
+    ownerRaw && (predicate === 'action' || predicate === 'possession') ? resolvePerson(ownerRaw, ctx) : null;
   const ownerGrounded = ownerResolved ? groundedPerson(ownerResolved, ctx) : null;
   const owner = ownerGrounded && !ownerGrounded.startsWith('other:') ? ownerGrounded : undefined;
 
   const placeText = str(raw.place) || (locationFact && str(raw.object) !== ANYONE ? str(raw.object) : '');
   const resolvedPlace = placeText ? resolvePlace(placeText, ctx) : undefined;
-  // Miejsce musi wynikać z odpowiedzi: nazwa w zdaniu, „tam” albo dom mówiącego. Przy zaprzeczeniu miejsce musi
-  // paść w jego własnym zdaniu.
+  // Miejsce musi wynikać z odpowiedzi: nazwa w zdaniu, „tam” albo dom mówiącego.
   const factSentence = sourceSentenceOf(anchored.text, ctx.source) ?? anchored.text;
   const placeCheck = { question: ctx.question, strict: polarity === 'denied' };
   const named = (key: string) => placeNamedIn(key, factSentence, ctx.source, ctx.registry, ctx.speakerId, placeCheck);
@@ -279,14 +328,21 @@ export function normalizeRawFact(raw: any, index: number, ctx: RawFactContext): 
         : undefined;
 
   const relationKind: RelationKind | undefined =
-    predicate === 'relation' ? (RELATION_KINDS.includes(str(raw.relationKind) as RelationKind) ? (str(raw.relationKind) as RelationKind) : 'other') : undefined;
-  const crimeLink: CrimeLink = CRIME_LINKS.includes(str(raw.crimeLink) as CrimeLink) ? (str(raw.crimeLink) as CrimeLink) : 'none';
+    predicate === 'relation'
+      ? RELATION_KINDS.includes(str(raw.relationKind) as RelationKind)
+        ? (str(raw.relationKind) as RelationKind)
+        : 'other'
+      : undefined;
+  const crimeLink: CrimeLink = CRIME_LINKS.includes(str(raw.crimeLink) as CrimeLink)
+    ? (str(raw.crimeLink) as CrimeLink)
+    : 'none';
   const mannerRaw = str(raw.manner) as Manner;
   const manner = predicate === 'violence' && MANNERS.includes(mannerRaw) ? mannerRaw : undefined;
   // Sposób działania przyjmujemy tylko z dosłownym cytatem.
   const mannerQuote = manner ? anchorQuote(str(raw.mannerQuote), ctx.source)?.text.slice(0, QUOTE_LIMIT) : undefined;
   const relativeRaw = str(raw.relativeToAct);
-  const relativeToAct = relativeRaw === 'before' || relativeRaw === 'during' || relativeRaw === 'after' ? relativeRaw : undefined;
+  const relativeToAct =
+    relativeRaw === 'before' || relativeRaw === 'during' || relativeRaw === 'after' ? relativeRaw : undefined;
 
   // „end” oznacza pobyt do końca badanego okresu.
   const axis = timeAxis(ctx.caseData);
@@ -301,8 +357,8 @@ export function normalizeRawFact(raw: any, index: number, ctx: RawFactContext): 
   const fromRaw = str(raw.from) === FROM_START ? undefined : parseClock(raw.from);
   const toRaw = toBound ?? parseClock(toField);
   const wrongFormat = at === null || fromRaw === null || toRaw === null;
-  let from = at !== undefined && at !== null ? at : fromRaw ?? undefined;
-  let to = at !== undefined && at !== null ? at : toRaw ?? undefined;
+  let from = at !== undefined && at !== null ? at : (fromRaw ?? undefined);
+  let to = at !== undefined && at !== null ? at : (toRaw ?? undefined);
   // Godzinę z pytania bierzemy tylko wtedy, gdy zdanie odpowiedzi nie podaje własnej.
   const sentenceClocks = mentionedClockMinutes(sourceSentenceOf(quote, ctx.source) ?? quote);
   const fromSentence = (m: number | undefined, isBound: boolean) =>
@@ -327,10 +383,12 @@ export function normalizeRawFact(raw: any, index: number, ctx: RawFactContext): 
       to = undefined;
     }
   }
-  const unverified = (m: number | undefined, isBound: boolean) => m !== undefined && !isBound && !clockMentioned(m, ctx.timeSource);
+  const unverified = (m: number | undefined, isBound: boolean) =>
+    m !== undefined && !isBound && !clockMentioned(m, ctx.timeSource);
   if (wrongFormat || unverified(from, false) || unverified(to, toBound !== undefined && at === undefined)) {
     // Zaprzeczenie z niesprawdzalną godziną odpada; twierdzenie zostaje bez godziny.
-    if (polarity === 'denied') return { reason: wrongFormat ? 'godzina w złym formacie' : 'godzina nie padła w źródle' };
+    if (polarity === 'denied')
+      return { reason: wrongFormat ? 'godzina w złym formacie' : 'godzina nie padła w źródle' };
     from = undefined;
     to = undefined;
   }
@@ -346,7 +404,13 @@ export function normalizeRawFact(raw: any, index: number, ctx: RawFactContext): 
     }
   }
   // Twierdzący ruch z przedziałem godzin zostaje bez godziny.
-  if (polarity === 'affirmed' && (predicate === 'arrival' || predicate === 'departure') && from !== undefined && to !== undefined && from !== to) {
+  if (
+    polarity === 'affirmed' &&
+    (predicate === 'arrival' || predicate === 'departure') &&
+    from !== undefined &&
+    to !== undefined &&
+    from !== to
+  ) {
     from = undefined;
     to = undefined;
   }
@@ -358,17 +422,22 @@ export function normalizeRawFact(raw: any, index: number, ctx: RawFactContext): 
       to = range.to;
     }
   }
-  const time = from !== undefined || to !== undefined ? { ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) } : undefined;
+  const time =
+    from !== undefined || to !== undefined
+      ? { ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) }
+      : undefined;
   const untilEnd = toBound !== undefined && at === undefined && to === toBound;
   // Zdarzenie z innej pory albo innego dnia traktujemy jak zwyczaj.
-  const habitual = raw.habitual === true || (ctx.origin.kind === 'testimony' && outsidePeriod(quote, factSentence, ctx.caseData));
+  const habitual =
+    raw.habitual === true || (ctx.origin.kind === 'testimony' && outsidePeriod(quote, factSentence, ctx.caseData));
   // Godzina, której zdanie faktu nie podaje.
   const timeBorrowed =
-    ctx.origin.kind === 'testimony' && sentenceClocks.length === 0 && (from !== undefined || (to !== undefined && !untilEnd));
+    ctx.origin.kind === 'testimony' &&
+    sentenceClocks.length === 0 &&
+    (from !== undefined || (to !== undefined && !untilEnd));
   // Godzina z pytania należy do faktu, z innego zdania odpowiedzi — nie.
   const timeFromQuestion =
-    timeBorrowed &&
-    [from, untilEnd ? undefined : to].every((m) => m === undefined || !clockMentioned(m, ctx.source));
+    timeBorrowed && [from, untilEnd ? undefined : to].every((m) => m === undefined || !clockMentioned(m, ctx.source));
 
   const label = str(raw.label).slice(0, 60) || undefined;
   return {
@@ -424,7 +493,9 @@ const MODIFIER_ENDING = /(?:y|i|a|e|ą|ej|ego|emu|ym|im|ymi|imi|ych|ich|ie|ia|ie
 function qualifierConflict(object: string, sentence: string, registry: CaseRegistry): string | null {
   const entry = registry.objects.find((o) => o.key === object);
   if (!entry) return null;
-  const nameWords = normKey(entry.name).split(' ').filter((w) => w.length >= 3);
+  const nameWords = normKey(entry.name)
+    .split(' ')
+    .filter((w) => w.length >= 3);
   const said = (sentence ?? '').split(/\s+/);
   const plain = said.map((w) => normKey(w));
   const missing = nameWords.filter((w) => !plain.some((x) => sameWordForm(w, x)));
@@ -469,7 +540,8 @@ function negatedOutsideUncertainty(quote: string): boolean {
   return NEGATION.test(quote.replace(new RegExp(UNCERTAINTY.source, 'gi'), ' '));
 }
 /** Przeczenie przed „cały czas”, „zawsze”, „ciągle”. */
-const PARTIAL_NEGATION = /(?<![a-ząćęłńóśźż])nie\s+(?:[a-ząćęłńóśźż]+\s+)?(?:cały\s+czas|całego\s+czasu|przez\s+cał[a-ząćęłńóśźż]*|zawsze|ciągle|stale|bez\s+przerwy)(?![a-ząćęłńóśźż])/i;
+const PARTIAL_NEGATION =
+  /(?<![a-ząćęłńóśźż])nie\s+(?:[a-ząćęłńóśźż]+\s+)?(?:cały\s+czas|całego\s+czasu|przez\s+cał[a-ząćęłńóśźż]*|zawsze|ciągle|stale|bez\s+przerwy)(?![a-ząćęłńóśźż])/i;
 /** Nieobecność: „nie było mnie”, „nie byłem”. */
 const ABSENCE = /(?<![a-ząćęłńóśźż])nie\s+(?:był[oa]?|byłem|byłam|byliśmy|byłyśmy)(?![a-ząćęłńóśźż])/i;
 /** Czasownik w 1. osobie czasu przeszłego albo imiesłów „-ąc”. */
@@ -525,14 +597,44 @@ function sentenceRange(sentence: string, caseData: CaseData): { from: number; to
 const BOUND_PREPOSITION = /(?:^|[^a-ząćęłńóśźż])(?:po|przed)\s+$/i;
 const BEFORE_PREPOSITION = /(?:^|[^a-ząćęłńóśźż])przed\s+$/i;
 /** Przeczenie. */
-const NEGATION = /(?<![a-ząćęłńóśźż])(?:nie|ani|nigdy|nigdzie|nikt|nikogo|nikomu|nikim|nic|niczego|niczym)(?![a-ząćęłńóśźż])/i;
+const NEGATION =
+  /(?<![a-ząćęłńóśźż])(?:nie|ani|nigdy|nigdzie|nikt|nikogo|nikomu|nikim|nic|niczego|niczym)(?![a-ząćęłńóśźż])/i;
 
 /** Przysłówki odsyłające do miejsca („tam”, „stamtąd”). */
 const DEICTIC_PLACE = /(?<![a-ząćęłńóśźż])(?:tam|tu|tutaj|stamtąd|stąd|tamtędy|tędy|tamże)(?![a-ząćęłńóśźż])/i;
 /** Przyimki i krótkie słowa funkcyjne, które nie są nazwą miejsca. */
 const PLACE_PREPOSITIONS = new Set([
-  'przy', 'obok', 'koło', 'około', 'przed', 'przez', 'poza', 'wśród', 'między', 'wobec', 'naprzeciw', 'dookoła', 'wokół',
-  'pod', 'nad', 'dla', 'bez', 'ale', 'nie', 'się', 'jak', 'tak', 'już', 'był', 'ten', 'też', 'czy', 'pan', 'ich', 'jej', 'nim',
+  'przy',
+  'obok',
+  'koło',
+  'około',
+  'przed',
+  'przez',
+  'poza',
+  'wśród',
+  'między',
+  'wobec',
+  'naprzeciw',
+  'dookoła',
+  'wokół',
+  'pod',
+  'nad',
+  'dla',
+  'bez',
+  'ale',
+  'nie',
+  'się',
+  'jak',
+  'tak',
+  'już',
+  'był',
+  'ten',
+  'też',
+  'czy',
+  'pan',
+  'ich',
+  'jej',
+  'nim',
 ]);
 
 /** Słowa bez przyimków — do porównania nazwy miejsca ze zdaniem. */
@@ -554,14 +656,17 @@ function placeNamedIn(
 ): boolean {
   if (/^dom:/.test(key)) return true;
   if (speakerId && (registry.places.find((p) => p.key === key)?.homeOf ?? []).includes(speakerId)) return true;
-  const named = (text: string) => placeNames(key, registry).some((n) => placeWords(n).some((w) => placeWords(text).some((x) => sameWordForm(w, x))));
+  const named = (text: string) =>
+    placeNames(key, registry).some((n) => placeWords(n).some((w) => placeWords(text).some((x) => sameWordForm(w, x))));
   if (named(sentence)) return true;
   // Gdy zdanie nazywa inne miejsce sprawy, „tam” odnosi się do niego.
   const otherHere = registry.places.some(
     (p) =>
       p.key !== key &&
       placeRelation(p.key, key, registry) !== 'same' &&
-      [p.name, ...(p.site ? [streetPart(p.site)] : [])].some((n) => placeWords(n).some((w) => placeWords(sentence).some((x) => sameWordForm(w, x))))
+      [p.name, ...(p.site ? [streetPart(p.site)] : [])].some((n) =>
+        placeWords(n).some((w) => placeWords(sentence).some((x) => sameWordForm(w, x)))
+      )
   );
   if (otherHere) return false;
   // „Tam” odsyła do pytania albo wcześniejszego zdania, nigdy do późniejszego.
@@ -578,7 +683,12 @@ function earlierSentences(sentence: string, answer: string): string {
 }
 
 /** Miejsce, do którego odsyła „tam”: nazwane w pytaniu albo w najbliższym wcześniejszym zdaniu. */
-function deicticReferent(sentence: string, answer: string, question: string | undefined, registry: CaseRegistry): string | undefined {
+function deicticReferent(
+  sentence: string,
+  answer: string,
+  question: string | undefined,
+  registry: CaseRegistry
+): string | undefined {
   if (!DEICTIC_PLACE.test(sentence)) return undefined;
   const fullyNamed = (p: RegistryPlace, text: string) => {
     const said = placeWords(text);
@@ -637,7 +747,8 @@ function closestSentence(quote: string, source: string): { text: string } | null
     const other = contentTokens(s, 5);
     let shared = 0;
     for (const t of own) if (other.has(t)) shared++;
-    if (shared >= 3 && shared >= Math.ceil(own.size * 0.6) && (!best || shared > best.shared)) best = { text: s, shared };
+    if (shared >= 3 && shared >= Math.ceil(own.size * 0.6) && (!best || shared > best.shared))
+      best = { text: s, shared };
   }
   return best ? { text: best.text } : null;
 }
@@ -662,7 +773,9 @@ const UNKNOWN_PERSON = 'other:osoba nieustalona';
 
 /** Sprawdza osoby w faktach z akt odczytanych z pamięci. */
 export function groundEvidencePersons(facts: Fact[], caseData: CaseData): Fact[] {
-  const evidence = new Map((caseData?.keyEvidence ?? []).map((e) => [e.id, `${e.label ?? ''}. ${e.description ?? ''}`] as const));
+  const evidence = new Map(
+    (caseData?.keyEvidence ?? []).map((e) => [e.id, `${e.label ?? ''}. ${e.description ?? ''}`] as const)
+  );
   return facts.map((f) => {
     if (f.origin.kind !== 'evidence') return f;
     const personSource = evidence.get(f.origin.evidenceId);
@@ -694,25 +807,46 @@ export function withEvidenceMeetings(facts: Fact[], registry: CaseRegistry, case
   const people = [...(caseData?.suspects ?? []), ...(caseData?.victim ? [{ ...caseData.victim, id: 'victim' }] : [])];
   const namedIn = (id: string, text: string) => {
     const person = people.find((p) => p.id === id);
-    return !!person && mentionsPerson(text, person as any, people as any);
+    return !!person && mentionsPerson(text, person, people);
   };
   const isPerson = (id: string) => id === 'victim' || /^S[1-4]$/.test(id);
   const out = [...facts];
   const byEvidence = new Map<string, Fact[]>();
   for (const f of facts) {
-    if (f.origin.kind !== 'evidence' || f.polarity !== 'affirmed' || !LOCATION_PREDICATES.has(f.predicate) || !isPerson(f.subject)) continue;
+    if (
+      f.origin.kind !== 'evidence' ||
+      f.polarity !== 'affirmed' ||
+      !LOCATION_PREDICATES.has(f.predicate) ||
+      !isPerson(f.subject)
+    )
+      continue;
     if (!f.place || f.time?.from === undefined) continue;
     byEvidence.set(f.origin.evidenceId, [...(byEvidence.get(f.origin.evidenceId) ?? []), f]);
   }
   const has = (subject: string, predicate: Fact['predicate'], object: string, evidenceId: string) =>
-    out.some((g) => g.origin.kind === 'evidence' && g.origin.evidenceId === evidenceId && g.subject === subject && g.predicate === predicate && g.object === object && g.polarity === 'affirmed');
+    out.some(
+      (g) =>
+        g.origin.kind === 'evidence' &&
+        g.origin.evidenceId === evidenceId &&
+        g.subject === subject &&
+        g.predicate === predicate &&
+        g.object === object &&
+        g.polarity === 'affirmed'
+    );
   // Wizyta w domu osoby wymienionej w nagraniu też jest spotkaniem.
   for (const f of facts) {
-    if (f.origin.kind !== 'evidence' || f.polarity !== 'affirmed' || !LOCATION_PREDICATES.has(f.predicate) || !isPerson(f.subject)) continue;
+    if (
+      f.origin.kind !== 'evidence' ||
+      f.polarity !== 'affirmed' ||
+      !LOCATION_PREDICATES.has(f.predicate) ||
+      !isPerson(f.subject)
+    )
+      continue;
     if (!f.place || f.time?.from === undefined) continue;
-    const hosts = (registry.places.find((p) => placeRelation(p.key, f.place, registry) === 'same' && (p.homeOf ?? []).length > 0)?.homeOf ?? []).filter(
-      (h) => h !== f.subject && namedIn(h, f.quote)
-    );
+    const hosts = (
+      registry.places.find((p) => placeRelation(p.key, f.place, registry) === 'same' && (p.homeOf ?? []).length > 0)
+        ?.homeOf ?? []
+    ).filter((h) => h !== f.subject && namedIn(h, f.quote));
     for (const host of hosts) {
       const others = byEvidence.get(f.origin.evidenceId) ?? [];
       if (others.some((g) => g.subject === host)) continue;
@@ -727,12 +861,42 @@ export function withEvidenceMeetings(facts: Fact[], registry: CaseRegistry, case
         if (a.subject === b.subject || placeRelation(a.place, b.place, registry) !== 'same') continue;
         if (Math.abs(a.time!.from! - b.time!.from!) > 10) continue;
         const time = { from: Math.min(a.time!.from!, b.time!.from!), to: Math.min(a.time!.from!, b.time!.from!) };
-        const base = { origin: a.origin, place: a.place, time, polarity: 'affirmed' as const, quote: a.quote.length >= b.quote.length ? a.quote : b.quote };
+        const base = {
+          origin: a.origin,
+          place: a.place,
+          time,
+          polarity: 'affirmed' as const,
+          quote: a.quote.length >= b.quote.length ? a.quote : b.quote,
+        };
         if (!has(a.subject, 'contact', b.subject, evidenceId) && !has(b.subject, 'contact', a.subject, evidenceId)) {
-          out.push({ ...base, id: `${a.id}~meet~${b.subject}`, subject: a.subject, predicate: 'contact', object: b.subject, channel: 'meet', label: 'spotkanie' });
+          out.push({
+            ...base,
+            id: `${a.id}~meet~${b.subject}`,
+            subject: a.subject,
+            predicate: 'contact',
+            object: b.subject,
+            channel: 'meet',
+            label: 'spotkanie',
+          });
         }
-        if (!has(a.subject, 'sighting', b.subject, evidenceId)) out.push({ ...base, id: `${a.id}~saw~${b.subject}`, subject: a.subject, predicate: 'sighting', object: b.subject, label: 'spotkanie' });
-        if (!has(b.subject, 'sighting', a.subject, evidenceId)) out.push({ ...base, id: `${b.id}~saw~${a.subject}`, subject: b.subject, predicate: 'sighting', object: a.subject, label: 'spotkanie' });
+        if (!has(a.subject, 'sighting', b.subject, evidenceId))
+          out.push({
+            ...base,
+            id: `${a.id}~saw~${b.subject}`,
+            subject: a.subject,
+            predicate: 'sighting',
+            object: b.subject,
+            label: 'spotkanie',
+          });
+        if (!has(b.subject, 'sighting', a.subject, evidenceId))
+          out.push({
+            ...base,
+            id: `${b.id}~saw~${a.subject}`,
+            subject: b.subject,
+            predicate: 'sighting',
+            object: a.subject,
+            label: 'spotkanie',
+          });
       }
     }
   }
@@ -753,7 +917,11 @@ export function uncoveredEvidenceClocks(
       .filter((m): m is number => m !== undefined)
       .map((m) => m % 720);
     const missing = Array.from(new Set(said.filter((m) => !covered.includes(m % 720))));
-    if (missing.length > 0) out.set(e.id, missing.sort((x, y) => x - y));
+    if (missing.length > 0)
+      out.set(
+        e.id,
+        missing.sort((x, y) => x - y)
+      );
   }
   return out;
 }

@@ -1,4 +1,3 @@
-
 import { callLLMJson, MODEL_REASONING } from './llmClient';
 
 export interface AdmissionReadingInput {
@@ -49,7 +48,9 @@ const ANSWER_LIMIT = 1800;
 const SYSTEM = `Czytasz fragment protokołu przesłuchania i odpowiadasz na pytania. Odpowiadasz WYŁĄCZNIE surowym JSON.`;
 
 function text(value: unknown): string | null {
-  return typeof value === 'string' && value.trim().length > 0 && value.trim().toLowerCase() !== 'null' ? value.trim() : null;
+  return typeof value === 'string' && value.trim().length > 0 && value.trim().toLowerCase() !== 'null'
+    ? value.trim()
+    : null;
 }
 
 async function ask<T>(user: string, maxTokens: number): Promise<T | null> {
@@ -66,7 +67,17 @@ const NO_INTENT = (victimName: string) =>
 skrzywdzenie (np. tylko ją przestraszyć albo zatrzymać). Same emocje (złość, strach, panika) to nie jest zamiar;
 to, czego nie chciał PO zdarzeniu (np. żeby ktoś się dowiedział), też nie.`;
 
-export const readsAsOwnAct: AdmissionReader = async ({ sentence, context, question, speakerName, victimName, claim, scope, mannerQuote, answer }) => {
+export const readsAsOwnAct: AdmissionReader = async ({
+  sentence,
+  context,
+  question,
+  speakerName,
+  victimName,
+  claim,
+  scope,
+  mannerQuote,
+  answer,
+}) => {
   const fullAnswer = answer ? answer.slice(0, ANSWER_LIMIT) : '';
 
   if (scope === 'intent') {
@@ -96,7 +107,10 @@ wiadomości) albo coś upozorował, żeby zatrzeć ślady lub ukryć przebieg zd
 {"kind": "hide"} albo {"kind": "take"} albo {"kind": "other"}`,
       20
     );
-    const kind = typeof parsed?.kind === 'string' && ELEMENT_KINDS.includes(parsed.kind as ElementKind) ? (parsed.kind as ElementKind) : null;
+    const kind =
+      typeof parsed?.kind === 'string' && ELEMENT_KINDS.includes(parsed.kind as ElementKind)
+        ? (parsed.kind as ElementKind)
+        : null;
     return { admits: null, kind };
   }
 
@@ -122,8 +136,7 @@ Pytanie 2: czy fragment „${mannerQuote}" mówi o STANIE lub ZAMIARZE przesłuc
 gdy użył siły wobec osoby: ${victimName}? "false", gdy opisuje coś innego — to, co robił przed albo po zdarzeniu (wysłanie
 wiadomości, ucieczkę, zacieranie śladów) — albo gdy tylko opisuje sam ruch lub cios, bez stanu i zamiaru.`
     : '';
-  // Przy ataku pytamy tylko o weto: zaprzeczenie, hipotezę albo cudzy czyn. Pytamy o samo użycie siły i sprawcę
-  // — obrona czy brak zamiaru to okoliczności czynu, a nie zaprzeczenie.
+  // Przy ataku pytamy tylko o weto: zaprzeczenie, hipotezę albo cudzy czyn.
   const parsed = await ask<{ veto?: unknown; mannerAtAct?: unknown }>(
     `Pytanie prokuratora: "${question}"
 ${context ? `Wcześniej w tej samej odpowiedzi: "${context}"\n` : ''}Zdanie przesłuchiwanego (${speakerName}): "${sentence}"

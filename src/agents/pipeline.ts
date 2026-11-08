@@ -1,4 +1,17 @@
-import { Message, LLMResponse, CaseData, InterrogationPhase, CharacterBrief, FactSpec, CrossWitnessContradiction, FocusKind, ParseResult, SuspectId, AdmissionScope, InsultCheckResult } from '../types';
+import {
+  Message,
+  LLMResponse,
+  CaseData,
+  InterrogationPhase,
+  CharacterBrief,
+  FactSpec,
+  CrossWitnessContradiction,
+  FocusKind,
+  ParseResult,
+  SuspectId,
+  AdmissionScope,
+  InsultCheckResult,
+} from '../types';
 import { inQuotes } from '../lib/quoteParts';
 import { LOCATION_PREDICATES, placeRelation } from '../lib/facts';
 import { mentionsPerson } from '../lib/personMentions';
@@ -12,6 +25,7 @@ import { EMPTY_FINDINGS, describeLie, quotedWithClock, type Findings } from '../
 import { confrontableEvidence } from '../lib/caseAccess';
 import { hasRelationshipContext } from './caseContext';
 import { suspectLink } from '../lib/suspectLinks';
+import { formalAddress } from '../lib/personNames';
 import { contentTokens, sharedTokenCount } from '../lib/textLabels';
 
 export { suspectLink };
@@ -34,21 +48,25 @@ export type AgentStep = 'analyst' | 'strategist' | 'questioner' | 'parser';
 
 // ─── Zwroty do świadka ───
 
-function extractLastName(fullName: string): string {
-  const parts = fullName.trim().split(/\s+/);
-  return parts[parts.length - 1];
-}
-
-function buildAddressing(suspect: CharacterBrief): string {
-  const lastName = extractLastName(suspect.fullName);
-  return suspect.gender === 'F' ? `Pani ${lastName}` : `Panie ${lastName}`;
-}
-
 /** Formy zależne od płci świadka (Pan/Pani, Pana/Pani, zeznał/zeznała). */
 function genderedForms(suspect: CharacterBrief) {
   return suspect.gender === 'F'
-    ? { panPani: 'Pani', panuPani: 'Pani', panaPani: 'Pani', robil: 'robiła', zeznal: 'zeznała', kontaktowal: 'kontaktowała' }
-    : { panPani: 'Pan', panuPani: 'Panu', panaPani: 'Pana', robil: 'robił', zeznal: 'zeznał', kontaktowal: 'kontaktował' };
+    ? {
+        panPani: 'Pani',
+        panuPani: 'Pani',
+        panaPani: 'Pani',
+        robil: 'robiła',
+        zeznal: 'zeznała',
+        kontaktowal: 'kontaktowała',
+      }
+    : {
+        panPani: 'Pan',
+        panuPani: 'Panu',
+        panaPani: 'Pana',
+        robil: 'robił',
+        zeznal: 'zeznał',
+        kontaktowal: 'kontaktował',
+      };
 }
 
 function composeQuestion(addressing: string, body: string): string {
@@ -90,7 +108,8 @@ function establishedFor(targetId: string, caseData: CaseData): string {
   const { facts: evidenceFacts, registry } = sessionEvidence();
   const unidentified = new Map<string, string>();
   for (const f of evidenceFacts) {
-    if (f.origin.kind !== 'evidence' || !f.subject.startsWith('other:') || !LOCATION_PREDICATES.has(f.predicate)) continue;
+    if (f.origin.kind !== 'evidence' || !f.subject.startsWith('other:') || !LOCATION_PREDICATES.has(f.predicate))
+      continue;
     if (!registry.scenePlaces.some((p) => placeRelation(f.place, p, registry) === 'same')) continue;
     if (!unidentified.has(f.origin.evidenceId)) unidentified.set(f.origin.evidenceId, f.subject.slice(6));
   }
@@ -161,10 +180,7 @@ export function needsAdmonition(category: InsultCheckResult['category']): boolea
   return category === 'insult' || category === 'gibberish' || category === 'irrelevant';
 }
 
-/**
- * Kolejność konfrontacji: ze skryptu, a gdy go brak — zbudowana z dowodów. Dowód sceny nie jest konfrontowany,
- * a każdy pozostały dowód trafia do kolejki.
- */
+/** Kolejność konfrontacji: ze skryptu, a gdy go brak — zbudowana z dowodów. */
 export function effectiveConfrontationSequence(caseData: CaseData): string[] {
   const candidates = confrontableEvidence(caseData);
   // Najpierw dowody dotyczące kilku osób, potem dotyczące jednej, na końcu nieprzypisane.
@@ -239,10 +255,7 @@ function defaultConfrontation(
   };
 }
 
-/**
- * Wątek do wyjaśnienia po konfrontacjach: nieprzedstawiony dowód, rozbieżność między świadkami, odpowiedź
- * wymijająca, motyw albo niepełne przyznanie.
- */
+/** Wątek do wyjaśnienia po konfrontacjach. */
 export interface OpenThread {
   suspectId: string;
   kind: 'unconfronted_evidence' | 'cross_witness' | 'evasive' | 'motive' | 'admission_gap';
@@ -353,7 +366,9 @@ export function evasiveFallback(messages: Message[], answerId: string): string {
       break;
     }
   }
-  const core = question.replace(/^\s*(?:Panie|Pani|Panowie|Państwo)(?:\s+[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż-]+){1,2}\s*,\s*/, '').trim();
+  const core = question
+    .replace(/^\s*(?:Panie|Pani|Panowie|Państwo)(?:\s+[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż-]+){1,2}\s*,\s*/, '')
+    .trim();
   if (!core) {
     return 'proszę odpowiedzieć konkretnie na wcześniejsze pytanie — podać nazwiska, godziny i treść, o które padło pytanie, bo dotychczasowa odpowiedź ich nie zawierała.';
   }
@@ -363,9 +378,7 @@ export function evasiveFallback(messages: Message[], answerId: string): string {
 
 /** Ile ostatnich pytań z rzędu poszło do tej samej osoby. */
 export function consecutiveQuestionRun(messages: Message[]): { suspectId: string | null; length: number } {
-  const targets = (messages ?? [])
-    .filter((m) => m.sender === 'prosecutor' && !m.isAdmonition)
-    .map((m) => m.suspectId);
+  const targets = (messages ?? []).filter((m) => m.sender === 'prosecutor' && !m.isAdmonition).map((m) => m.suspectId);
   const who = targets[targets.length - 1];
   if (!who) return { suspectId: null, length: 0 };
   let length = 0;
@@ -389,15 +402,19 @@ const MAX_PRESS_RUN = 3;
 /** Ile razy można docisnąć osobę o zmianę wersji bez dowodu. */
 const MAX_VERSION_PRESSES = 2;
 
-/**
- * Dociśnięcie po ostatniej odpowiedzi: sprzeczność (kłamstwo albo zmiana wersji) albo przyznanie, o którego
- * przebieg trzeba zapytać.
- */
-export function freshCrack(messages: Message[], caseData: CaseData, findings: Findings = sessionFindings()): ProsecutorAction | null {
+/** Dociśnięcie po ostatniej odpowiedzi: sprzeczność albo przyznanie do dopytania. */
+export function freshCrack(
+  messages: Message[],
+  caseData: CaseData,
+  findings: Findings = sessionFindings()
+): ProsecutorAction | null {
   const last = (messages ?? [])[(messages ?? []).length - 1];
   if (!last || last.sender !== 'suspect') return null;
   const pressed = messages.some(
-    (m) => m.sender === 'prosecutor' && (m.focusKind === 'contradiction' || m.focusKind === 'admission_gap') && m.focusRef === last.id
+    (m) =>
+      m.sender === 'prosecutor' &&
+      (m.focusKind === 'contradiction' || m.focusKind === 'admission_gap') &&
+      m.focusRef === last.id
   );
   if (pressed) return null;
   const run = consecutiveQuestionRun(messages);
@@ -406,14 +423,20 @@ export function freshCrack(messages: Message[], caseData: CaseData, findings: Fi
   if (!target) return null;
   const g = genderedForms(target);
   const versionPresses = messages.filter(
-    (m) => m.sender === 'prosecutor' && m.suspectId === target.id && m.focusKind === 'contradiction' && !m.citedEvidenceId
+    (m) =>
+      m.sender === 'prosecutor' && m.suspectId === target.id && m.focusKind === 'contradiction' && !m.citedEvidenceId
   ).length;
 
   // O tę samą sprzeczność nie pytamy drugi raz.
   const bare = (q: string) => quotedWithClock(q).slice(1, -1);
   const askedTo = messages.filter((m) => m.sender === 'prosecutor' && !m.isAdmonition && m.suspectId === target.id);
   const alreadyPressed = (l: Findings['lies'][number]) =>
-    askedTo.some((m) => m.focusKind === 'contradiction' && m.text.includes(bare(l.statement)) && (!!l.evidenceId || m.text.includes(bare(l.basis))));
+    askedTo.some(
+      (m) =>
+        m.focusKind === 'contradiction' &&
+        m.text.includes(bare(l.statement)) &&
+        (!!l.evidenceId || m.text.includes(bare(l.basis)))
+    );
   const lie = findings.lies.find(
     (l) =>
       l.suspectId === last.suspectId &&
@@ -427,7 +450,7 @@ export function freshCrack(messages: Message[], caseData: CaseData, findings: Fi
       phase: 'konfrontacja',
       targetSuspectId: target.id,
       questionText: composeQuestion(
-        buildAddressing(target),
+        formalAddress(target),
         evidence
           ? `proszę wyjaśnić sprzeczność — ${g.panPani} powiedział${g.panPani === 'Pani' ? 'a' : ''}: ${said}, a dowód ${inQuotes(evidence.label)} wskazuje co innego.`
           : `proszę wyjaśnić rozbieżność w ${g.panaPani} zeznaniach: ${said} oraz ${quotedWithClock(lie.basis, lie.basisClock)}.`
@@ -450,7 +473,7 @@ export function freshCrack(messages: Message[], caseData: CaseData, findings: Fi
       phase: 'konfrontacja',
       targetSuspectId: target.id,
       questionText: composeQuestion(
-        buildAddressing(target),
+        formalAddress(target),
         `powiedział${g.panPani === 'Pani' ? 'a' : ''} ${g.panPani}: „${admission.quote}". Proszę dokładnie opisać, kiedy i jak do tego doszło oraz co działo się bezpośrednio przedtem i potem.`
       ),
       focusKind: 'admission_gap',
@@ -484,7 +507,7 @@ export function pickProsecutorAction(
     return {
       phase: 'pouczenie',
       targetSuspectId: needsPouczenie,
-      questionText: composeQuestion(buildAddressing(target), body),
+      questionText: composeQuestion(formalAddress(target), body),
     };
   }
 
@@ -497,7 +520,7 @@ export function pickProsecutorAction(
     return {
       phase: 'swobodna_wypowiedz',
       targetSuspectId: needsOpening,
-      questionText: composeQuestion(buildAddressing(target), body),
+      questionText: composeQuestion(formalAddress(target), body),
     };
   }
 
@@ -516,7 +539,7 @@ export function pickProsecutorAction(
     return {
       phase: 'pytania_szczegolowe',
       targetSuspectId: needsSzczegolowe,
-      questionText: composeQuestion(buildAddressing(target), entry.text),
+      questionText: composeQuestion(formalAddress(target), entry.text),
       expectedFacts: entry.expectedFacts,
       deepeningTemplates: entry.deepeningTemplates,
       availableTopics: entry.availableTopics,
@@ -544,9 +567,7 @@ export function pickProsecutorAction(
 
   // Po dwóch konfrontacjach z tą samą osobą pytanie weryfikacyjne do kogoś innego.
   if (consecutiveAccusedConfrontations) {
-    const nextVerification = caseData.verificationQuestions.findIndex(
-      (_, idx) => !usedVerificationIdx.has(idx)
-    );
+    const nextVerification = caseData.verificationQuestions.findIndex((_, idx) => !usedVerificationIdx.has(idx));
     if (nextVerification >= 0) {
       const vq = caseData.verificationQuestions[nextVerification];
       const target = caseData.suspects.find((s) => s.id === vq.targetSuspectId);
@@ -554,7 +575,7 @@ export function pickProsecutorAction(
         return {
           phase: 'konfrontacja',
           targetSuspectId: vq.targetSuspectId,
-          questionText: composeQuestion(buildAddressing(target), vq.text),
+          questionText: composeQuestion(formalAddress(target), vq.text),
           expectedFacts: vq.expectedFacts,
           deepeningTemplates: vq.deepeningTemplates,
           availableTopics: vq.availableTopics,
@@ -578,7 +599,7 @@ export function pickProsecutorAction(
         phase: 'konfrontacja',
         targetSuspectId: target.id,
         questionText: composeQuestion(
-          buildAddressing(target),
+          formalAddress(target),
           `czy może się ${g.panPani} odnieść do wersji wydarzeń przedstawianej przez pozostałych przesłuchiwanych — czy coś z ${g.panaPani} wiedzy ją potwierdza lub podważa?`
         ),
         verificationIdx: 1000 + dynamicUsed,
@@ -595,7 +616,11 @@ export function pickProsecutorAction(
       // Konfrontacja ze skryptu albo domyślna z opisu dowodu.
       const conf = evidence.confrontation ?? defaultConfrontation(evidence, caseData, messages);
       // Nieznany adresat — dowód dostaje osoba z najmniejszą liczbą konfrontacji.
-      const fallbackId = leastConfrontedSuspectId(caseData.suspects.map((s) => s.id), messages, caseData);
+      const fallbackId = leastConfrontedSuspectId(
+        caseData.suspects.map((s) => s.id),
+        messages,
+        caseData
+      );
       const target =
         caseData.suspects.find((s) => s.id === conf.targetSuspectId) ??
         caseData.suspects.find((s) => s.id === fallbackId);
@@ -603,7 +628,7 @@ export function pickProsecutorAction(
         return {
           phase: 'konfrontacja',
           targetSuspectId: target.id,
-          questionText: composeQuestion(buildAddressing(target), conf.text),
+          questionText: composeQuestion(formalAddress(target), conf.text),
           citedEvidenceId: nextEvidenceId,
           expectedFacts: evidence.confrontation?.expectedFacts ?? [],
           deepeningTemplates: evidence.confrontation?.deepeningTemplates,
@@ -674,7 +699,7 @@ export function pickProsecutorAction(
         return {
           phase: 'doprecyzowanie',
           targetSuspectId: target.id,
-          questionText: composeQuestion(buildAddressing(target), fallback),
+          questionText: composeQuestion(formalAddress(target), fallback),
           // Dowód omówiony w doprecyzowaniu liczy się jako przedstawiony.
           ...(evidence ? { citedEvidenceId: evidence.id } : {}),
           focusKind: thread.kind === 'unconfronted_evidence' ? 'evidence' : thread.kind,
@@ -733,17 +758,25 @@ function sameAction(a: ProsecutorAction, b: ProsecutorAction): boolean {
 
 /** Czy pytanie wymienia nazwę dowodu (albo większość jej słów). */
 function presentsEvidence(question: string, evidence: CaseData['keyEvidence'][number]): boolean {
-  const norm = (t: string) => (t ?? '').toLowerCase().replace(/[^a-ząćęłńóśźż0-9]+/g, ' ').trim();
+  const norm = (t: string) =>
+    (t ?? '')
+      .toLowerCase()
+      .replace(/[^a-ząćęłńóśźż0-9]+/g, ' ')
+      .trim();
   if (norm(question).includes(norm(evidence.label))) return true;
   const words = contentTokens(evidence.label, 5).size;
   return words > 0 && sharedTokenCount(evidence.label, question, 5) >= Math.min(2, words);
 }
 
 /** Okazanie dowodu szablonem: nazwa, godzina i zdania opisu dotyczące przesłuchiwanego. */
-function presentationTemplate(evidence: CaseData['keyEvidence'][number], target: CharacterBrief, caseData: CaseData): string {
+function presentationTemplate(
+  evidence: CaseData['keyEvidence'][number],
+  target: CharacterBrief,
+  caseData: CaseData
+): string {
   const about = evidenceAboutTarget(evidence.description, target.id, caseData);
   return composeQuestion(
-    buildAddressing(target),
+    formalAddress(target),
     `w aktach sprawy znajduje się dowód: ${evidence.label}${evidence.time ? ` (godz. ${evidence.time})` : ''}.${about ? ` ${about}` : ''} Proszę się do tego odnieść.`
   );
 }
@@ -790,7 +823,9 @@ async function generateQuestionFor(
     questionText = presentationTemplate(cited, target, caseData);
   } else if (isReactivePhase) {
     const target = caseData.suspects.find((s) => s.id === action.targetSuspectId)!;
-    const cited = action.citedEvidenceId ? caseData.keyEvidence.find((e) => e.id === action.citedEvidenceId) : undefined;
+    const cited = action.citedEvidenceId
+      ? caseData.keyEvidence.find((e) => e.id === action.citedEvidenceId)
+      : undefined;
     const generated = await generateProsecutorQuestion({
       phase: action.phase,
       target,
@@ -812,7 +847,9 @@ async function generateQuestionFor(
       established: establishedFor(target.id, caseData),
       // Wątek wskazany przez maszynę stanów.
       forcedFocus:
-        (action.phase === 'doprecyzowanie' || action.focusKind === 'contradiction' || action.focusKind === 'admission_gap') &&
+        (action.phase === 'doprecyzowanie' ||
+          action.focusKind === 'contradiction' ||
+          action.focusKind === 'admission_gap') &&
         action.focusKind &&
         action.focusRef
           ? { kind: action.focusKind, ref: action.focusRef }
@@ -855,8 +892,7 @@ export async function runInterrogationPipeline(
   const lastProsecutorMsg = [...messages].reverse().find((m) => m.sender === 'prosecutor');
   const lastQ = lastProsecutorMsg?.text ?? '';
 
-  // Klasyfikacja, Parser i pytanie prokuratora startują równolegle. Gdy fakty z odpowiedzi zmienią decyzję,
-  // pytanie generujemy jeszcze raz.
+  // Klasyfikacja, Parser i pytanie prokuratora startują równolegle.
   const cacheBefore = getCrossWitnessCache();
   onStep?.('strategist');
   const preAction = pickProsecutorAction(messages, caseData, cacheBefore, admissions);
@@ -887,7 +923,9 @@ export async function runInterrogationPipeline(
             messageId: messages[answerIndex].id,
             seq: answerIndex,
             // Czy osoba przyznała się do ataku we wcześniejszej odpowiedzi.
-            priorAct: sessionFindings().admissions.some((a) => a.suspectId === newAnswer.suspectId && a.scope === 'act'),
+            priorAct: sessionFindings().admissions.some(
+              (a) => a.suspectId === newAnswer.suspectId && a.scope === 'act'
+            ),
           }
         : undefined
     ).catch((e): ParseResult => {
@@ -900,7 +938,10 @@ export async function runInterrogationPipeline(
     const relevance = await relevanceP;
     if (needsAdmonition(relevance.category)) {
       const target = caseData.suspects.find((s) => s.id === newAnswer.suspectId)!;
-      const addr = target.gender === 'F' ? `Pani ${target.fullName.split(' ').slice(-1)[0]}` : `Panie ${target.fullName.split(' ').slice(-1)[0]}`;
+      const addr =
+        target.gender === 'F'
+          ? `Pani ${target.fullName.split(' ').slice(-1)[0]}`
+          : `Panie ${target.fullName.split(' ').slice(-1)[0]}`;
       const lead =
         relevance.category === 'insult'
           ? `${addr}, świadek zachowuje się nieadekwatnie i obraża sąd.`
@@ -922,7 +963,10 @@ export async function runInterrogationPipeline(
     parseResult = await parseP;
     turnFindings = recordClaims(parseResult.claims ?? [], caseData, evidence);
     // Decyzja na stanie po tej odpowiedzi.
-    const turnAdmissions = (parseResult.admissions ?? []).map((a) => ({ suspectId: newAnswer.suspectId, scope: a.scope }));
+    const turnAdmissions = (parseResult.admissions ?? []).map((a) => ({
+      suspectId: newAnswer.suspectId,
+      scope: a.scope,
+    }));
     action = pickProsecutorAction(messages, caseData, getCrossWitnessCache(), [...admissions, ...turnAdmissions]);
   }
 

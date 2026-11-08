@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { LLM_MAX_TIMEOUT_MS, LLM_TIMEOUT_MS, degenerateOutput, repairTruncatedJSON, resolveTimeoutMs, tryParseJSON } from './llmClient';
+import {
+  LLM_MAX_TIMEOUT_MS,
+  LLM_TIMEOUT_MS,
+  degenerateOutput,
+  repairTruncatedJSON,
+  resolveTimeoutMs,
+  tryParseJSON,
+} from './llmClient';
 
 describe('resolveTimeoutMs — czas per wywołanie', () => {
   it('bez opcji — domyślny limit', () => {
@@ -14,8 +21,7 @@ describe('resolveTimeoutMs — czas per wywołanie', () => {
   });
 });
 
-// Testy offline — tylko parser odpowiedzi. Przypadki to kształty uszkodzeń obserwowane przy odpowiedzi uciętej
-// limitem tokenów.
+// Testy offline — tylko parser odpowiedzi.
 
 /** Wyciszenie logu tryParseJSON w testach. */
 function parseQuietly<T>(raw: string): T | undefined {
@@ -69,14 +75,12 @@ describe('repairTruncatedJSON — domykanie odpowiedzi uciętej limitem tokenów
 
   it('NIE traktuje nawiasów wewnątrz stringa jako struktury', () => {
     expect(repairTruncatedJSON('{"a":"}{"')).toBe('{"a":"}{"}');
-    expect(repairTruncatedJSON('{"a":"tekst z [nawiasem" ,"b":2')).toBe(
-      '{"a":"tekst z [nawiasem" ,"b":2}'
-    );
+    expect(repairTruncatedJSON('{"a":"tekst z [nawiasem" ,"b":2')).toBe('{"a":"tekst z [nawiasem" ,"b":2}');
     // Urwanie w środku stringa z nawiasami.
     expect(repairTruncatedJSON('{"a":"{{{ [[[')).toBe('{"a":"{{{ [[["}');
   });
 
-  it('nie tnie w środku escape\'u — inaczej domknięcie dałoby niepoprawny string', () => {
+  it("nie tnie w środku escape'u — inaczej domknięcie dałoby niepoprawny string", () => {
     expect(repairTruncatedJSON('{"a":"on rzekł \\"stop')).toBe('{"a":"on rzekł \\"stop"}');
     expect(repairTruncatedJSON('{"a":"tekst\\')).toBe('{"a":"tekst"}');
     expect(repairTruncatedJSON('{"a":"tekst\\u00')).toBe('{"a":"tekst"}');
@@ -108,17 +112,18 @@ describe('tryParseJSON — kolejność prób i odporność na obcięcie', () => 
 
   it('nie gubi oskarżenia, gdy uzasadnienie zostało ucięte w pół zdania', () => {
     // Taka odpowiedź nie może dać undefined.
-    const raw =
-      '{"accusedId":"S2","confidence":0.78,"reasoning":"Podejrzany S2 nie potrafił wyjaśnić, skąd';
-    expect(tryParseJSON<any>(raw).accusedId).toBe('S2');
-    expect(tryParseJSON<any>(raw).confidence).toBe(0.78);
-    expect(tryParseJSON<any>(raw).reasoning).toContain('nie potrafił wyjaśnić');
+    const raw = '{"accusedId":"S2","confidence":0.78,"reasoning":"Podejrzany S2 nie potrafił wyjaśnić, skąd';
+    const parsed = tryParseJSON<{ accusedId: string; confidence: number; reasoning: string }>(raw);
+    expect(parsed?.accusedId).toBe('S2');
+    expect(parsed?.confidence).toBe(0.78);
+    expect(parsed?.reasoning).toContain('nie potrafił wyjaśnić');
   });
 
   it('ratuje uciętą tablicę obiektów, zachowując elementy kompletne', () => {
     const raw = '[{"id":"S1","ocena":"spójne"},{"id":"S2","ocena":"sprzecz';
-    expect(tryParseJSON<any[]>(raw)).toHaveLength(2);
-    expect(tryParseJSON<any[]>(raw)[1].id).toBe('S2');
+    const parsed = tryParseJSON<Array<{ id: string }>>(raw);
+    expect(parsed).toHaveLength(2);
+    expect(parsed?.[1].id).toBe('S2');
   });
 
   it('naprawia przecinek wiszący przed nawiasem zamykającym', () => {

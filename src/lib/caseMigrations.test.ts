@@ -52,9 +52,9 @@ describe('migrateCase — płeć sprzeczna z imieniem i nazwiskiem', () => {
 describe('migrateCase — pola scenariusza podejrzanego', () => {
   it('przenosi truthful/privateNotes na scenarioTruthful/scenarioNotes', () => {
     const result = migrateCase(
-      saved({ suspects: [{ id: 'S1', fullName: 'Jan Kowalski', truthful: false, privateNotes: 'kłamie o alibi' }] }),
+      saved({ suspects: [{ id: 'S1', fullName: 'Jan Kowalski', truthful: false, privateNotes: 'kłamie o alibi' }] })
     );
-    const s = result!.case.suspects[0] as any;
+    const s = result!.case.suspects[0] as unknown as Record<string, unknown>;
     expect(s.scenarioTruthful).toBe(false);
     expect(s.scenarioNotes).toBe('kłamie o alibi');
     expect(s.truthful).toBeUndefined();
@@ -63,9 +63,11 @@ describe('migrateCase — pola scenariusza podejrzanego', () => {
 
   it('nie rusza podejrzanego, który ma już nowe pola', () => {
     const result = migrateCase(
-      saved({ suspects: [{ id: 'S1', fullName: 'Jan Kowalski', scenarioTruthful: true, scenarioNotes: 'mówi prawdę' }] }),
+      saved({
+        suspects: [{ id: 'S1', fullName: 'Jan Kowalski', scenarioTruthful: true, scenarioNotes: 'mówi prawdę' }],
+      })
     );
-    const s = result!.case.suspects[0] as any;
+    const s = result!.case.suspects[0] as unknown as Record<string, unknown>;
     expect(s.scenarioTruthful).toBe(true);
     expect(s.scenarioNotes).toBe('mówi prawdę');
   });
@@ -73,7 +75,7 @@ describe('migrateCase — pola scenariusza podejrzanego', () => {
   it('zachowuje scenarioTruthful === false przy powtórnej migracji', () => {
     const once = migrateCase(saved({ suspects: [{ id: 'S1', fullName: 'Jan', truthful: false }] }))!.case;
     const twice = migrateCase(once)!.case;
-    expect((twice.suspects[0] as any).scenarioTruthful).toBe(false);
+    expect((twice.suspects[0] as unknown as Record<string, unknown>).scenarioTruthful).toBe(false);
   });
 });
 
@@ -117,7 +119,7 @@ describe('migrateCase — uzupełnianie pola kind', () => {
 
   it('każdy inny dowód dostaje kind "exhibit"', () => {
     const result = migrateCase(
-      saved({ keyEvidence: [ev({ id: 'ev-noz', label: 'Nóż' }), ev({ id: 'ev-dowod-1-4821', label: 'Paragon' })] }),
+      saved({ keyEvidence: [ev({ id: 'ev-noz', label: 'Nóż' }), ev({ id: 'ev-dowod-1-4821', label: 'Paragon' })] })
     );
     expect(result!.case.keyEvidence.map((e) => e.kind)).toEqual(['exhibit', 'exhibit']);
   });
@@ -130,14 +132,19 @@ describe('migrateCase — uzupełnianie pola kind', () => {
           ev({ id: 'ev-2', label: 'Miejsce ujawnienia ofiary — ul. Piękna 12' }),
           ev({ id: 'ev-3', label: 'Akt ofiarowania darowizny' }),
         ],
-      }),
+      })
     );
     expect(result!.case.keyEvidence.map((e) => e.kind)).toEqual(['exhibit', 'exhibit', 'exhibit']);
   });
 
   it('nie nadpisuje kind zadeklarowanego przez autora sprawy', () => {
     const result = migrateCase(
-      saved({ keyEvidence: [ev({ id: 'ev-ofiara', label: 'Zwykły dowód', kind: 'exhibit' }), ev({ id: 'ev-x', label: 'Biuro', kind: 'scene' })] }),
+      saved({
+        keyEvidence: [
+          ev({ id: 'ev-ofiara', label: 'Zwykły dowód', kind: 'exhibit' }),
+          ev({ id: 'ev-x', label: 'Biuro', kind: 'scene' }),
+        ],
+      })
     );
     expect(result!.case.keyEvidence.map((e) => e.kind)).toEqual(['exhibit', 'scene']);
   });
@@ -155,8 +162,10 @@ describe('migrateCase — zmyślone współrzędne ze środka mapy', () => {
     const result = migrateCase(
       saved({
         mapConfig,
-        keyEvidence: [ev({ id: 'ev-1', label: 'Notatka', location: { lat: 52.2297, lng: 21.0122, address: 'ul. Piękna 12' } })],
-      }),
+        keyEvidence: [
+          ev({ id: 'ev-1', label: 'Notatka', location: { lat: 52.2297, lng: 21.0122, address: 'ul. Piękna 12' } }),
+        ],
+      })
     );
     const e = result!.case.keyEvidence[0];
     expect(e.location).toBeUndefined();
@@ -167,8 +176,14 @@ describe('migrateCase — zmyślone współrzędne ze środka mapy', () => {
     const result = migrateCase(
       saved({
         mapConfig,
-        keyEvidence: [ev({ id: 'ev-1', label: 'Notatka', location: { lat: 52.22970001, lng: 21.01220001, address: 'ul. Piękna 12' } })],
-      }),
+        keyEvidence: [
+          ev({
+            id: 'ev-1',
+            label: 'Notatka',
+            location: { lat: 52.22970001, lng: 21.01220001, address: 'ul. Piękna 12' },
+          }),
+        ],
+      })
     );
     expect(result!.case.keyEvidence[0].location).toBeUndefined();
   });
@@ -177,8 +192,10 @@ describe('migrateCase — zmyślone współrzędne ze środka mapy', () => {
     const result = migrateCase(
       saved({
         mapConfig,
-        keyEvidence: [ev({ id: 'ev-1', label: 'Bar', location: { lat: 52.4064, lng: 16.9252, address: 'ul. Święty Marcin 5' } })],
-      }),
+        keyEvidence: [
+          ev({ id: 'ev-1', label: 'Bar', location: { lat: 52.4064, lng: 16.9252, address: 'ul. Święty Marcin 5' } }),
+        ],
+      })
     );
     const e = result!.case.keyEvidence[0];
     expect(e.location).toEqual({ lat: 52.4064, lng: 16.9252, address: 'ul. Święty Marcin 5' });
@@ -195,7 +212,7 @@ describe('migrateCase — zmyślone współrzędne ze środka mapy', () => {
           ev({ id: 'ev-2', label: 'B', location: { ...centre } }),
           ev({ id: 'ev-3', label: 'C', location: { ...centre } }),
         ],
-      }),
+      })
     );
     expect(result!.notes.join(' ')).toContain('3 dowody: adres bez potwierdzonych współrzędnych');
   });
@@ -204,8 +221,10 @@ describe('migrateCase — zmyślone współrzędne ze środka mapy', () => {
     const first = migrateCase(
       saved({
         mapConfig,
-        keyEvidence: [ev({ id: 'ev-1', label: 'Notatka', location: { lat: 52.2297, lng: 21.0122, address: 'ul. Piękna 12' } })],
-      }),
+        keyEvidence: [
+          ev({ id: 'ev-1', label: 'Notatka', location: { lat: 52.2297, lng: 21.0122, address: 'ul. Piękna 12' } }),
+        ],
+      })
     )!;
     const second = migrateCase(first.case)!;
     expect(second.notes).toEqual([]);
@@ -215,7 +234,11 @@ describe('migrateCase — zmyślone współrzędne ze środka mapy', () => {
 
   it('bez mapConfig nie rusza żadnych współrzędnych (nie ma z czym porównać)', () => {
     const result = migrateCase(
-      saved({ keyEvidence: [ev({ id: 'ev-1', label: 'Bar', location: { lat: 52.2297, lng: 21.0122, address: 'ul. Piękna 12' } })] }),
+      saved({
+        keyEvidence: [
+          ev({ id: 'ev-1', label: 'Bar', location: { lat: 52.2297, lng: 21.0122, address: 'ul. Piękna 12' } }),
+        ],
+      })
     );
     expect(result!.case.keyEvidence[0].location).toEqual({ lat: 52.2297, lng: 21.0122, address: 'ul. Piękna 12' });
     expect(result!.notes).toEqual([]);
@@ -223,7 +246,10 @@ describe('migrateCase — zmyślone współrzędne ze środka mapy', () => {
 
   it('kasuje lokalizację, której współrzędnych w ogóle nie da się odczytać', () => {
     const result = migrateCase(
-      saved({ mapConfig, keyEvidence: [ev({ id: 'ev-1', label: 'X', location: { lat: null, lng: 'brak', address: 'ul. Długa 1' } })] }),
+      saved({
+        mapConfig,
+        keyEvidence: [ev({ id: 'ev-1', label: 'X', location: { lat: null, lng: 'brak', address: 'ul. Długa 1' } })],
+      })
     );
     const e = result!.case.keyEvidence[0];
     expect(e.location).toBeUndefined();
@@ -234,15 +260,22 @@ describe('migrateCase — zmyślone współrzędne ze środka mapy', () => {
     const result = migrateCase(
       saved({
         mapConfig,
-        keyEvidence: [ev({ id: 'ev-1', label: 'X', address: 'ul. Autorska 7', location: { lat: 52.2297, lng: 21.0122, address: 'ul. Zmyślona 1' } })],
-      }),
+        keyEvidence: [
+          ev({
+            id: 'ev-1',
+            label: 'X',
+            address: 'ul. Autorska 7',
+            location: { lat: 52.2297, lng: 21.0122, address: 'ul. Zmyślona 1' },
+          }),
+        ],
+      })
     );
     expect(result!.case.keyEvidence[0].address).toBe('ul. Autorska 7');
   });
 
   it('dowód bez lokalizacji i bez adresu nie dostaje pustego pola address', () => {
     const result = migrateCase(saved({ mapConfig, keyEvidence: [ev({ id: 'ev-1', label: 'Nóż' })] }));
-    expect('address' in (result!.case.keyEvidence[0] as any)).toBe(false);
+    expect('address' in (result!.case.keyEvidence[0] as object)).toBe(false);
     expect(result!.notes).toEqual([]);
   });
 });
@@ -274,7 +307,7 @@ describe('migrateCase — odrzucanie śmieci', () => {
   it('nie modyfikuje obiektu wejściowego', () => {
     const input = saved({ suspects: [{ id: 'S1', fullName: 'Jan', truthful: true }] });
     migrateCase(input);
-    expect((input.suspects as any[])[0].truthful).toBe(true);
-    expect((input as any).id).toBeUndefined();
+    expect((input.suspects as Array<Record<string, unknown>>)[0].truthful).toBe(true);
+    expect((input as Record<string, unknown>).id).toBeUndefined();
   });
 });

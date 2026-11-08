@@ -6,7 +6,10 @@ describe('assignLanes — etykiety przy krawędziach panelu', () => {
   const opts = { startHour: 18, endHour: 24, widthPx: 600, laneCount: 4 };
 
   it('etykieta przy lewej krawędzi zaczyna się na 0 px, a nie wystaje poza panel', () => {
-    const [a] = assignLanes([{ id: 'a', time: '18:10', label: 'Materiały z Kongresu Architektów', widthPx: 200 }], opts);
+    const [a] = assignLanes(
+      [{ id: 'a', time: '18:10', label: 'Materiały z Kongresu Architektów', widthPx: 200 }],
+      opts
+    );
     expect(a.labelLeftPx).toBe(0);
   });
 

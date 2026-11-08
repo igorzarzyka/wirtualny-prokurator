@@ -1,5 +1,4 @@
-// Klucze API i dostawca są tylko na serwerze (server/app.py). Klient zna wyłącznie poziom modelu
-// ('reasoning'/'fast').
+// Klucze API i dostawca są tylko na serwerze (server/config.py).
 export const MODEL_REASONING = 'reasoning' as const;
 export const MODEL_FAST = 'fast' as const;
 // Prokurator, ocena faktów, werdykt i podejrzany działają na Llama 3.3 70B.
@@ -19,7 +18,38 @@ export const resetSessionUsage = (): void => {
   sessionUsage = { calls: 0, promptTokens: 0, completionTokens: 0, byModel: {} };
 };
 
-function trackUsage(model: string, usage: any): void {
+interface ProviderUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+}
+
+/** Błąd HTTP z serwera razem ze statusem i nagłówkami (`retry-after`). */
+export class LLMHttpError extends Error {
+  status: number;
+  error?: { message?: string };
+  headers: Record<string, string>;
+  constructor(message: string, status: number, error?: { message?: string }, headers: Record<string, string> = {}) {
+    super(message);
+    this.status = status;
+    this.error = error;
+    this.headers = headers;
+  }
+}
+
+interface ErrorLike {
+  name?: string;
+  message?: string;
+  status?: number;
+  headers?: Record<string, string>;
+  error?: { message?: string };
+}
+
+/** Pola błędu bez założeń o jego typie (fetch rzuca też DOMException). */
+export function asErrorLike(err: unknown): ErrorLike {
+  return typeof err === 'object' && err !== null ? (err as ErrorLike) : {};
+}
+
+function trackUsage(model: string, usage: ProviderUsage): void {
   const promptTok = usage?.prompt_tokens ?? 0;
   const completionTok = usage?.completion_tokens ?? 0;
   sessionUsage.calls++;
@@ -93,35 +123,32 @@ export async function callLLM(
       });
 
       if (!res.ok) {
-        const errBody = await res.json().catch(() => ({} as any));
-        const err: any = new Error(errBody?.error?.message ?? `HTTP ${res.status}`);
-        err.status = res.status;
-        err.error = errBody?.error;
-        err.headers = Object.fromEntries(res.headers.entries());
-        throw err;
+        const errBody: { error?: { message?: string } } = await res.json().catch(() => ({}));
+        throw new LLMHttpError(
+          errBody?.error?.message ?? `HTTP ${res.status}`,
+          res.status,
+          errBody?.error,
+          Object.fromEntries(res.headers.entries())
+        );
       }
 
       const data = await res.json();
       if (data?.usage) trackUsage(data?.model ?? tier, data.usage);
       return stripTemplateArtifacts(data?.choices?.[0]?.message?.content ?? '');
-    } catch (err: any) {
-      if (err?.name === 'AbortError') {
-        const timeoutErr: any = new Error(
-          `Serwer nie odpowiedział w ciągu ${timeoutMs / 1000}s. Spróbuj ponownie.`
-        );
-        // 504, a nie 429 — żeby nie wejść w ponowienia limitu zapytań.
-        timeoutErr.status = 504;
-        timeoutErr.error = { message: timeoutErr.message };
-        timeoutErr.headers = {};
+    } catch (err: unknown) {
+      const e = asErrorLike(err);
+      if (e.name === 'AbortError') {
+        const message = `Serwer nie odpowiedział w ciągu ${timeoutMs / 1000}s. Spróbuj ponownie.`;
         console.error(`[LLM] (${tier}) timeout po ${timeoutMs}ms`);
-        throw timeoutErr;
+        // 504, a nie 429 — żeby nie wejść w ponowienia limitu zapytań.
+        throw new LLMHttpError(message, 504, { message });
       }
-      const isRateLimit = err?.status === 429;
+      const isRateLimit = e.status === 429;
       if (!isRateLimit || attempt >= 2) {
-        console.error(`[LLM] (${tier}) błąd:`, err?.message ?? err);
+        console.error(`[LLM] (${tier}) błąd:`, e.message ?? err);
         throw err;
       }
-      const retryAfter = err?.headers?.['retry-after'];
+      const retryAfter = e.headers?.['retry-after'];
       const retryMs = retryAfter ? parseFloat(retryAfter) * 1000 : 2000 * Math.pow(2, attempt);
       await new Promise((r) => setTimeout(r, Math.min(retryMs, 30000)));
       attempt++;
@@ -136,10 +163,7 @@ const BRACKET_PAIRS = [
   { open: '[', close: ']' },
 ] as const;
 
-/**
- * Pary nawiasów w kolejności znaku otwierającego. Wartość najwyższego poziomu to ta, której nawias otwiera się
- * pierwszy.
- */
+/** Pary nawiasów w kolejności znaku otwierającego. */
 function orderedBracketStarts(cleaned: string) {
   return BRACKET_PAIRS.map((pair) => ({ ...pair, start: cleaned.indexOf(pair.open) }))
     .filter((pair) => pair.start !== -1)
@@ -167,11 +191,7 @@ function firstBracketIndex(text: string): number {
   return starts.length === 0 ? -1 : Math.min(...starts);
 }
 
-/**
- * Domyka JSON urwany limitem tokenów. Jedno przejście ze stosem nawiasów, z obsługą stringów i escape'ów. Na
- * końcu domyka urwany string, wycina wiszący klucz albo przecinek i zamyka nawiasy ze stosu. Dla pełnego JSON-a
- * zwraca zbalansowany wycinek (bez tekstu po nim). `undefined`, gdy nie ma nawiasu.
- */
+/** Domyka JSON urwany limitem tokenów. */
 export function repairTruncatedJSON(cleaned: string): string | undefined {
   const text = typeof cleaned === 'string' ? cleaned : '';
   const start = firstBracketIndex(text);
@@ -324,13 +344,13 @@ function parseOrUndefined<T>(candidate: string): T | undefined {
   }
 }
 
-/**
- * Parsuje obiekt albo tablicę JSON z odpowiedzi modelu; `undefined`, gdy się nie da. Zdejmuje markdown, usuwa
- * wiszące przecinki i w ostateczności domyka uciętą odpowiedź. Eksportowane do testów.
- */
+/** Parsuje obiekt albo tablicę JSON z odpowiedzi modelu; `undefined`, gdy się nie da. */
 export function tryParseJSON<T>(raw: string): T | undefined {
   const rawText = typeof raw === 'string' ? raw : String(raw ?? '');
-  const cleaned = rawText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+  const cleaned = rawText
+    .replace(/```json\n?/g, '')
+    .replace(/```\n?/g, '')
+    .trim();
 
   for (const { close, start } of orderedBracketStarts(cleaned)) {
     const end = cleaned.lastIndexOf(close);
@@ -376,15 +396,12 @@ export class LLMJsonError extends Error {
 }
 
 /** Czy warto ponowić: przekroczony czas i błędy serwera tak, odmowa uwierzytelnienia nie. */
-function worthRetrying(err: any): boolean {
-  const status = err?.status;
+function worthRetrying(err: unknown): boolean {
+  const status = asErrorLike(err).status;
   return status === 504 || status === 502 || status === 503 || status === 500 || status === 429;
 }
 
-/**
- * Wywołanie modelu z odpowiedzią JSON. Każdy rodzaj błędu ma jedno ponowienie: błąd formatu — z poprawką i
- * niższą temperaturą, transport — z dłuższym limitem. Po drugim błędzie rzuca wyjątek z przyczyną.
- */
+/** Wywołanie modelu z odpowiedzią JSON. */
 export async function callLLMJson<T>(
   systemPrompt: string,
   userContent: string,
@@ -394,21 +411,24 @@ export async function callLLMJson<T>(
   fallback: T,
   options: LLMCallOptions = {}
 ): Promise<T> {
-  let transportError: any = null;
+  let transportError: unknown = null;
   let looped = false;
   try {
     const raw1 = await callLLM(systemPrompt, userContent, temperature, maxTokens, model, options);
     looped = degenerateOutput(raw1);
     const parsed1 = looped ? undefined : tryParseJSON<T>(raw1);
     if (parsed1 !== undefined) return parsed1;
-    console.warn(`[LLM] ${model}: ${looped ? 'odpowiedź zapętlona (powtarzany znak)' : 'niepoprawny JSON'}, retry z korektą`);
-  } catch (err: any) {
+    console.warn(
+      `[LLM] ${model}: ${looped ? 'odpowiedź zapętlona (powtarzany znak)' : 'niepoprawny JSON'}, retry z korektą`
+    );
+  } catch (err: unknown) {
+    const e = asErrorLike(err);
     if (!worthRetrying(err)) {
-      console.error(`[LLM] ${model}: awaria bez szans na ponowienie:`, err?.message ?? err);
-      throw new LLMJsonError(err?.status === 504 ? 'timeout' : 'error', String(err?.message ?? err));
+      console.error(`[LLM] ${model}: awaria bez szans na ponowienie:`, e.message ?? err);
+      throw new LLMJsonError(e.status === 504 ? 'timeout' : 'error', String(e.message ?? err));
     }
     transportError = err;
-    console.warn(`[LLM] ${model}: ${err?.status === 504 ? 'przekroczony czas' : 'błąd usługi'}, ponawiam`);
+    console.warn(`[LLM] ${model}: ${e.status === 504 ? 'przekroczony czas' : 'błąd usługi'}, ponawiam`);
   }
 
   try {
@@ -427,9 +447,10 @@ export async function callLLMJson<T>(
     console.warn(`[LLM] ${model}: JSON nadal niepoprawny po retry — używam fallbacku`);
     if (transportError) throw new LLMJsonError('format', 'odpowiedź po ponowieniu nie była poprawnym JSON');
     return fallback;
-  } catch (err: any) {
+  } catch (err: unknown) {
     if (err instanceof LLMJsonError) throw err;
-    console.error(`[LLM] ${model}: awaria także przy ponowieniu:`, err?.message ?? err);
-    throw new LLMJsonError(err?.status === 504 ? 'timeout' : 'error', String(err?.message ?? err));
+    const e = asErrorLike(err);
+    console.error(`[LLM] ${model}: awaria także przy ponowieniu:`, e.message ?? err);
+    throw new LLMJsonError(e.status === 504 ? 'timeout' : 'error', String(e.message ?? err));
   }
 }

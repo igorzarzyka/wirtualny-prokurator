@@ -1,4 +1,14 @@
-import { Message, CaseData, CrossWitnessContradiction, VerdictReasoning, SuspectId, AdmissionScope, ActCircumstance, MotiveKind } from '../types';
+import {
+  Message,
+  CaseData,
+  CrossWitnessContradiction,
+  VerdictReasoning,
+  SuspectId,
+  AdmissionScope,
+  ActCircumstance,
+  MotiveKind,
+  UntrustedJson,
+} from '../types';
 import { inQuotes } from '../lib/quoteParts';
 import { restatesAct } from './Parser';
 import { speaksOfSelf } from '../lib/reportedSpeech';
@@ -42,7 +52,18 @@ const LEGAL_LIMIT = 100;
 const ADMISSION_LIMIT = 220;
 
 /** Słowa, którymi model wpisuje brak motywu zamiast null. */
-const MOTIVE_NULLS = new Set(['', 'null', 'none', 'brak', 'brak danych', 'nieustalony', 'nieustalone', 'nieznany', 'nie ustalono', '-']);
+const MOTIVE_NULLS = new Set([
+  '',
+  'null',
+  'none',
+  'brak',
+  'brak danych',
+  'nieustalony',
+  'nieustalone',
+  'nieznany',
+  'nie ustalono',
+  '-',
+]);
 
 const NO_ACCUSED_NAME = '(brak jednoznacznego wskazania)';
 
@@ -93,14 +114,17 @@ export interface VerdictExtras {
 /** Najwięcej odpowiedzi czytanych przy kontroli zamiaru. */
 const INTENT_ANSWERS = 2;
 
-/**
- * Kontrola zamiaru przy werdykcie: dla osoby z przyznaniem do czynu pytamy osobno o każdą odpowiedź z opisem
- * ataku, czy mówi o braku zamiaru.
- */
-export async function withIntentCheck(messages: Message[], caseData: CaseData, extras: VerdictExtras): Promise<VerdictExtras> {
+/** Kontrola zamiaru: przy przyznaniu do czynu sprawdzamy, czy opis ataku mówi o braku zamiaru. */
+export async function withIntentCheck(
+  messages: Message[],
+  caseData: CaseData,
+  extras: VerdictExtras
+): Promise<VerdictExtras> {
   const reader = extras.intentReader ?? readsAsOwnAct;
   const circumstances = extras.circumstances ?? [];
-  const admitted = Array.from(new Set((extras.admissions ?? []).filter((a) => a.scope === 'act').map((a) => a.suspectId)));
+  const admitted = Array.from(
+    new Set((extras.admissions ?? []).filter((a) => a.scope === 'act').map((a) => a.suspectId))
+  );
   const found: Array<ActCircumstance & { suspectId: string }> = [];
   for (const suspectId of admitted) {
     if (circumstances.some((c) => c.suspectId === suspectId && c.kind === 'no_intent')) continue;
@@ -115,12 +139,22 @@ export async function withIntentCheck(messages: Message[], caseData: CaseData, e
         )
         .map((f) => (f.origin.kind === 'testimony' ? f.origin.messageId : ''))
     );
-    const answers = messages.filter((m) => m.sender === 'suspect' && m.suspectId === suspectId && actAnswers.has(m.id)).slice(-INTENT_ANSWERS);
+    const answers = messages
+      .filter((m) => m.sender === 'suspect' && m.suspectId === suspectId && actAnswers.has(m.id))
+      .slice(-INTENT_ANSWERS);
     const speakerName = caseData.suspects.find((s) => s.id === suspectId)?.fullName ?? suspectId;
     for (const m of answers) {
       try {
         const reading = asReading(
-          await reader({ sentence: '', question: '', speakerName, victimName: caseData.victim?.fullName ?? 'ofiara', claim: '', scope: 'intent', answer: m.text })
+          await reader({
+            sentence: '',
+            question: '',
+            speakerName,
+            victimName: caseData.victim?.fullName ?? 'ofiara',
+            claim: '',
+            scope: 'intent',
+            answer: m.text,
+          })
         );
         const quote = reading.noIntent ? anchorQuote(reading.noIntent, m.text)?.text.slice(0, 220) : undefined;
         if (quote && !found.some((c) => c.quote === quote)) found.push({ suspectId, kind: 'no_intent', quote });
@@ -201,10 +235,15 @@ function buildCrossWitnessBlock(contradictions: CrossWitnessContradiction[], cas
 }
 
 function buildAdmissionsBlock(admissions: VerdictExtras['admissions'], caseData: CaseData): string {
-  const list = [...(admissions ?? [])].sort((a, b) => (a.scope === 'element' ? 1 : 0) - (b.scope === 'element' ? 1 : 0));
+  const list = [...(admissions ?? [])].sort(
+    (a, b) => (a.scope === 'element' ? 1 : 0) - (b.scope === 'element' ? 1 : 0)
+  );
   if (list.length === 0) return '  (nikt się nie przyznał)';
   return list
-    .map((a) => `  • ${nameOf(caseData, a.suspectId)} [${a.suspectId}] — ${a.scope === 'element' ? 'element czynu' : 'DO CZYNU'}: „${a.quote}"`)
+    .map(
+      (a) =>
+        `  • ${nameOf(caseData, a.suspectId)} [${a.suspectId}] — ${a.scope === 'element' ? 'element czynu' : 'DO CZYNU'}: „${a.quote}"`
+    )
     .join('\n');
 }
 
@@ -259,7 +298,9 @@ const CIRCUMSTANCE_LABEL: Record<ActCircumstance['kind'], string> = {
 function buildCircumstancesBlock(circumstances: VerdictExtras['circumstances'], caseData: CaseData): string {
   const list = circumstances ?? [];
   if (list.length === 0) return '  (brak)';
-  return list.map((c) => `  • ${nameOf(caseData, c.suspectId)} — ${CIRCUMSTANCE_LABEL[c.kind]}: „${c.quote}"`).join('\n');
+  return list
+    .map((c) => `  • ${nameOf(caseData, c.suspectId)} — ${CIRCUMSTANCE_LABEL[c.kind]}: „${c.quote}"`)
+    .join('\n');
 }
 
 /** Odpowiedzi wymijające razem z pytaniami. */
@@ -369,7 +410,9 @@ export async function generateVerdictReasoning(
       const g = s.gender === 'F' ? 'F' : 'M';
       const gen = genitiveOf(s.fullName, g);
       const acc = accusativeOf(s.fullName, g);
-      const forms = [gen ? `dopełniacz: ${gen}` : '', acc && acc !== gen ? `biernik: ${acc}` : ''].filter(Boolean).join(', ');
+      const forms = [gen ? `dopełniacz: ${gen}` : '', acc && acc !== gen ? `biernik: ${acc}` : '']
+        .filter(Boolean)
+        .join(', ');
       return `  ${s.id}: ${s.fullName} (${s.role})${forms ? ` — ${forms}` : ''}`;
     })
     .join('\n');
@@ -551,11 +594,12 @@ ZASADY:
 
   // Kontrola zamiaru biegnie równolegle z werdyktem.
   const extrasReady = withIntentCheck(messages, caseData, extras).catch(() => extras);
-  let failure: LLMFailure = 'error';
+  let failure: LLMFailure;
   try {
     const parsed = await ask(system, VERDICT_TIMEOUT_MS);
     const parseFailed = parsed === fallback;
-    if (!parseFailed) return normalizeVerdictReasoning(parsed, caseData, { parseFailed: false, messages, ...(await extrasReady) });
+    if (!parseFailed)
+      return normalizeVerdictReasoning(parsed, caseData, { parseFailed: false, messages, ...(await extrasReady) });
     console.warn('[VerdictReasoner] model nie zwrócił poprawnego JSON — druga próba na krótszym promptcie');
     failure = 'format';
   } catch (e) {
@@ -576,7 +620,12 @@ ZASADY:
     console.warn(`[VerdictReasoner] druga próba nieudana (${failure}):`, e);
   }
 
-  return normalizeVerdictReasoning(fallback, caseData, { parseFailed: true, failure, messages, ...(await extrasReady) });
+  return normalizeVerdictReasoning(fallback, caseData, {
+    parseFailed: true,
+    failure,
+    messages,
+    ...(await extrasReady),
+  });
 }
 
 export interface NormalizeOptions {
@@ -598,7 +647,11 @@ export interface NormalizeOptions {
 }
 
 /** Doprowadza odpowiedź modelu do bezpiecznej postaci: usuwa identyfikatory z tekstu, sprawdza cytaty i godziny. */
-export function normalizeVerdictReasoning(parsed: any, caseData: CaseData, options: NormalizeOptions = {}): VerdictReasoning {
+export function normalizeVerdictReasoning(
+  parsed: UntrustedJson,
+  caseData: CaseData,
+  options: NormalizeOptions = {}
+): VerdictReasoning {
   const p = parsed && typeof parsed === 'object' ? parsed : {};
   const human = (text: string) => humanizeRefs(text, caseData);
   // Postaci z przykładów w prompcie, których nie ma w tej sprawie.
@@ -611,7 +664,7 @@ export function normalizeVerdictReasoning(parsed: any, caseData: CaseData, optio
   const accusedId = decision.accusedId;
   const byRule = decision.source === 'admission_rule';
   const accusedName = accusedId
-    ? caseData.suspects.find((s) => s.id === accusedId)?.fullName ?? String(p.accusedName ?? '').slice(0, 80)
+    ? (caseData.suspects.find((s) => s.id === accusedId)?.fullName ?? String(p.accusedName ?? '').slice(0, 80))
     : NO_ACCUSED_NAME;
   // Słowa i godziny, które naprawdę padły w aktach i w protokole.
   const grounding: Grounding = {
@@ -626,7 +679,13 @@ export function normalizeVerdictReasoning(parsed: any, caseData: CaseData, optio
   const detectedLies = mergeRetractions(toDetectedLies(options.findings, caseData), options.retractions, caseData);
   reportIgnoredModelLies(p.detectedLies, detectedLies, caseData);
   // Ustalone fakty, potwierdzenia i łańcuch rozumowania składa silnik.
-  const establishedFacts = establishedFactsFrom(options.findings, options.evidenceFacts ?? [], undefined, caseData.timelineConfig?.startHour, caseData);
+  const establishedFacts = establishedFactsFrom(
+    options.findings,
+    options.evidenceFacts ?? [],
+    undefined,
+    caseData.timelineConfig?.startHour,
+    caseData
+  );
   const crossWitnessSupport = toWitnessSupport(options.findings, caseData);
   // Potwierdzenia przyznania tylko dla wskazanej osoby.
   const corroborations = toCorroborations(options.findings, options.claims ?? [], options.evidenceFacts ?? []).filter(
@@ -642,12 +701,17 @@ export function normalizeVerdictReasoning(parsed: any, caseData: CaseData, optio
     caseData,
     registry: options.registry,
     interrogated,
-    retractions: (options.retractions ?? []).map((r) => ({ suspectId: r.suspectId, quote: r.quote })).filter((r) => r.quote.trim()),
+    retractions: (options.retractions ?? [])
+      .map((r) => ({ suspectId: r.suspectId, quote: r.quote }))
+      .filter((r) => r.quote.trim()),
   });
   const modelCharge = human(String(p.charge ?? DEFAULT_CHARGE)).slice(0, CHARGE_LIMIT);
-  const modelRationale = accusedId ? groundTimes(clean(normalizeText(p.chargeRationale, RATIONALE_LIMIT, caseData))) : '';
+  const modelRationale = accusedId
+    ? groundTimes(clean(normalizeText(p.chargeRationale, RATIONALE_LIMIT, caseData)))
+    : '';
   // Uzasadnienie: najpierw podstawa z ustaleń, potem ocena prokuratora (cała albo wcale).
-  const modelProse = typeof p.justification === 'string' ? wholeOrNothing(p.justification, (t) => ground(clean(t))) : '';
+  const modelProse =
+    typeof p.justification === 'string' ? wholeOrNothing(p.justification, (t) => ground(clean(t))) : '';
   const basisLines = accusedId ? accusationBasisLines(accusedId, options, admissions, caseData) : [];
   const basis = basisLines.length > 0 ? `Podstawa wskazania (ustalenia z protokołu): ${basisLines.join(' ')}` : '';
   const baseJustification = options.parseFailed
@@ -664,14 +728,24 @@ export function normalizeVerdictReasoning(parsed: any, caseData: CaseData, optio
   // Gdy model nie opisał kwalifikacji, podajemy pierwsze ustalenie, na którym opiera się wskazanie.
   const rationale = byRule
     ? modelRationale || ADMISSION_RATIONALE
-    : modelRationale || (accusedId && !options.parseFailed ? missingRationale(accusedId, options, admissions, caseData) : '');
+    : modelRationale ||
+      (accusedId && !options.parseFailed ? missingRationale(accusedId, options, admissions, caseData) : '');
 
   // Uwaga o okolicznościach czynu zastępuje uzasadnienie modelu.
-  const fromModel = modelCircumstance(p.actCircumstance, accusedId, options.messages ?? [], admissions, options.claims ?? [], p.admissions);
+  const fromModel = modelCircumstance(
+    p.actCircumstance,
+    accusedId,
+    options.messages ?? [],
+    admissions,
+    options.claims ?? [],
+    p.admissions
+  );
   // Okoliczność, która tylko powtarza opis ataku, nic nie mówi o zamiarze.
   const admissionQuotes = admissions.filter((a) => a.scope !== 'element').map((a) => a.statement);
   const circumstances = uniqueCircumstances(
-    [...(options.circumstances ?? []), ...(fromModel ? [fromModel] : [])].filter((c) => !admissionQuotes.some((q) => restatesAct(c.quote, q)))
+    [...(options.circumstances ?? []), ...(fromModel ? [fromModel] : [])].filter(
+      (c) => !admissionQuotes.some((q) => restatesAct(c.quote, q))
+    )
   );
   // Brak zamiaru bez śladów planowania wyklucza art. 148.
   const intentless = withoutIntentCharge(proposedCharge, accusedId, circumstances, caseData);
@@ -689,8 +763,16 @@ export function normalizeVerdictReasoning(parsed: any, caseData: CaseData, optio
     accusedId,
     accusedName,
     charge,
-    chargeRationale: intentless?.rationale ?? (note || [rationale, plannedNote(accusedId, circumstances, charge, caseData)].filter(Boolean).join(' ')),
-    justification: justificationWithAdmissions(baseJustification, decision, admissions, caseData, !!options.parseFailed),
+    chargeRationale:
+      intentless?.rationale ??
+      (note || [rationale, plannedNote(accusedId, circumstances, charge, caseData)].filter(Boolean).join(' ')),
+    justification: justificationWithAdmissions(
+      baseJustification,
+      decision,
+      admissions,
+      caseData,
+      !!options.parseFailed
+    ),
     ...(basisLines.length > 0 && !options.parseFailed && decision.source !== 'admission_rule'
       ? {
           justificationBasis: basisLines,
@@ -705,7 +787,12 @@ export function normalizeVerdictReasoning(parsed: any, caseData: CaseData, optio
     detectedLies,
     crossWitnessSupport,
     // Stanowisko od modelu, opis z materiału tej osoby.
-    perSuspect: settleStandings(normalizePerSuspect(p.perSuspect, caseData, accusedId), accusedId, admissions, options.findings).map((e) => ({
+    perSuspect: settleStandings(
+      normalizePerSuspect(p.perSuspect, caseData, accusedId),
+      accusedId,
+      admissions,
+      options.findings
+    ).map((e) => ({
       ...e,
       summary: summaryFor(
         e.suspectId,
@@ -733,7 +820,7 @@ export function normalizeVerdictReasoning(parsed: any, caseData: CaseData, optio
 function reportIgnoredModelLies(raw: unknown, accepted: VerdictReasoning['detectedLies'], caseData: CaseData): void {
   if (!Array.isArray(raw)) return;
   for (const l of raw.slice(0, 8)) {
-    const statement = humanizeRefs(cleanQuote(String((l as any)?.statement ?? '')), caseData);
+    const statement = humanizeRefs(cleanQuote(String((l as UntrustedJson)?.statement ?? '')), caseData);
     if (!statement) continue;
     if (accepted.some((a) => sameQuote(a.statement, statement) || statementsMatch(a.statement, statement))) continue;
     console.warn(`[VerdictReasoner] pominięto kłamstwo spoza ustaleń silnika: ${describeRaw(statement)}`);
@@ -786,7 +873,10 @@ function justificationWithAdmissions(
   }
   if (!decision.accusedId && decision.admitters.length > 1) {
     const names = decision.admitters.map((id) => nameOf(caseData, id)).join(', ');
-    return `${base} Do czynu przyznały się osoby: ${names} — przyznania wzajemnie się wykluczają i wymagają weryfikacji dowodami.`.slice(0, limit);
+    return `${base} Do czynu przyznały się osoby: ${names} — przyznania wzajemnie się wykluczają i wymagają weryfikacji dowodami.`.slice(
+      0,
+      limit
+    );
   }
   return base;
 }
@@ -854,7 +944,9 @@ function normalizeAdmissions(
     const answers = ownAnswersOf(id);
     const anchored = answers.length > 0 ? anchorInAnswers(v.quote, answers) : null;
     if (answers.length > 0 && !anchored?.exact) {
-      console.warn(`[VerdictReasoner] odrzucono przyznanie bez dosłownego pokrycia w protokole: ${describeRaw(v.quote)}`);
+      console.warn(
+        `[VerdictReasoner] odrzucono przyznanie bez dosłownego pokrycia w protokole: ${describeRaw(v.quote)}`
+      );
       continue;
     }
     push(id, anchored?.text ?? v.quote, v.scope ?? 'element', v.label);
@@ -862,7 +954,7 @@ function normalizeAdmissions(
   // Przyznania modelu spoza faktów — tylko do konsoli.
   if (Array.isArray(raw)) {
     for (const a of raw.slice(0, 6)) {
-      const statement = String((a as any)?.statement ?? '').trim();
+      const statement = String((a as UntrustedJson)?.statement ?? '').trim();
       if (statement && !out.some((x) => sameQuote(x.statement, statement))) {
         console.warn(`[VerdictReasoner] pominięto przyznanie spoza faktów przesłuchania: ${describeRaw(statement)}`);
       }
@@ -896,7 +988,10 @@ function settleMotive(
       return { motive: null };
     }
     const who = nameOf(caseData, conflict.origin.speakerId);
-    return { motive: `${endWithDot(text)} Podstawa w protokole (${who}): „${cleanQuote(conflict.quote)}".`, motiveSource: 'inferred' as const };
+    return {
+      motive: `${endWithDot(text)} Podstawa w protokole (${who}): „${cleanQuote(conflict.quote)}".`,
+      motiveSource: 'inferred' as const,
+    };
   };
   if (!accusedId) return { motive: null };
   // Powód czynu przed powodem sporu.
@@ -909,7 +1004,10 @@ function settleMotive(
   const suspect = caseData.suspects.find((s) => s.id === accusedId);
   const f = suspect?.gender === 'F';
   const quoted = own.map((q) => `„${q}"`).join('; ');
-  return { motive: `${suspect?.fullName ?? accusedId} ${f ? 'sama wskazała' : 'sam wskazał'} powód: ${quoted}.`, motiveSource: 'own_words' };
+  return {
+    motive: `${suspect?.fullName ?? accusedId} ${f ? 'sama wskazała' : 'sam wskazał'} powód: ${quoted}.`,
+    motiveSource: 'own_words',
+  };
 }
 
 /** Dopisuje odwołane wersje do listy kłamstw. */
@@ -953,7 +1051,12 @@ function mergeRetractions(
 }
 
 /** Zdanie o przygotowaniu czynu do uzasadnienia kwalifikacji. */
-function plannedNote(accusedId: SuspectId | null, circumstances: NonNullable<VerdictExtras['circumstances']>, charge: string, caseData: CaseData): string {
+function plannedNote(
+  accusedId: SuspectId | null,
+  circumstances: NonNullable<VerdictExtras['circumstances']>,
+  charge: string,
+  caseData: CaseData
+): string {
   if (!accusedId || !/148/.test(charge)) return '';
   const planned = circumstances.find((c) => c.suspectId === accusedId && c.kind === 'planned');
   if (!planned) return '';
@@ -983,21 +1086,28 @@ function withoutIntentCharge(
     charge: INTENTLESS_CHARGE,
     rationale: `${suspect?.fullName ?? accusedId} ${f ? 'zeznała' : 'zeznał'}, że nie ${f ? 'chciała' : 'chciał'} skutku: „${quote}". Materiał nie wskazuje zamiaru pozbawienia życia ani przygotowania czynu, więc przyjęto art. 155 KK; gdyby zamiar obejmował ciężkie obrażenia — właściwy byłby art. 156 §3 KK.`,
     review: `Model zaproponował kwalifikację „${charge}" mimo opisu braku zamiaru („${quote}") — przyjęto art. 155 KK; kwalifikacja wymaga weryfikacji przez prokuratora (art. 155 KK albo art. 156 §3 KK).`,
-    legalBasis: (basis) => [
-      INTENTLESS_CHARGE,
-      ...basis.filter((b) => !/148\s*§|art\.?\s*9\s*§\s*1|155/i.test(b)),
-      'Art. 9 §2 KK — Wina nieumyślna',
-      'Art. 156 §3 KK — do rozważenia, gdy zamiar obejmował ciężkie obrażenia',
-    ].slice(0, 5),
+    legalBasis: (basis) =>
+      [
+        INTENTLESS_CHARGE,
+        ...basis.filter((b) => !/148\s*§|art\.?\s*9\s*§\s*1|155/i.test(b)),
+        'Art. 9 §2 KK — Wina nieumyślna',
+        'Art. 156 §3 KK — do rozważenia, gdy zamiar obejmował ciężkie obrażenia',
+      ].slice(0, 5),
   };
 }
 
 /** Uwaga do kwalifikacji, gdy osoba opisała nagłe emocje albo brak zamiaru, a przyjęty przepis zakłada zamiar. */
-function affectNote(accusedId: SuspectId | null, circumstances: NonNullable<VerdictExtras['circumstances']>, charge: string): string {
+function affectNote(
+  accusedId: SuspectId | null,
+  circumstances: NonNullable<VerdictExtras['circumstances']>,
+  charge: string
+): string {
   if (!accusedId) return '';
   const lenient = /148\s*§\s*4|156\s*§\s*3|155\s*(?:KK|k\.k\.)/i;
   if (lenient.test(charge)) return '';
-  const relevant = circumstances.filter((c) => c.suspectId === accusedId && (c.kind === 'sudden_emotion' || c.kind === 'no_intent'));
+  const relevant = circumstances.filter(
+    (c) => c.suspectId === accusedId && (c.kind === 'sudden_emotion' || c.kind === 'no_intent')
+  );
   if (relevant.length === 0) return '';
   const consider = relevant.some((c) => c.kind === 'no_intent')
     ? 'art. 155 KK albo art. 156 §3 KK'
@@ -1069,7 +1179,11 @@ function normalizeLines(raw: unknown, limit: number, max: number): string[] {
   if (!Array.isArray(raw)) return [];
   return raw
     .slice(0, max)
-    .map((s: unknown) => String(s ?? '').trim().slice(0, limit))
+    .map((s: unknown) =>
+      String(s ?? '')
+        .trim()
+        .slice(0, limit)
+    )
     .filter((s) => s.length > 0);
 }
 
@@ -1082,7 +1196,9 @@ function alignLegalBasis(basis: string[], note: string): string[] {
 }
 
 function normalizeStanding(raw: unknown): Standing | null {
-  const value = String(raw ?? '').trim().toLowerCase();
+  const value = String(raw ?? '')
+    .trim()
+    .toLowerCase();
   return STANDINGS.has(value) ? (value as Standing) : null;
 }
 
@@ -1101,32 +1217,45 @@ function settleStandings(
       (c) => c.severity === 'high' && (c.statementA.suspectId === id || c.statementB.suspectId === id)
     );
   return entries.map((e) =>
-    e.suspectId !== accusedId && e.standing === 'unresolved' && !chargeMaterial(e.suspectId) ? { ...e, standing: 'cleared' as Standing } : e
+    e.suspectId !== accusedId && e.standing === 'unresolved' && !chargeMaterial(e.suspectId)
+      ? { ...e, standing: 'cleared' as Standing }
+      : e
   );
 }
 
 /** Oceny osób od modelu, uzgodnione ze wskazaniem. */
-function normalizePerSuspect(raw: unknown, caseData: CaseData, accusedId: SuspectId | null): VerdictReasoning['perSuspect'] {
+function normalizePerSuspect(
+  raw: unknown,
+  caseData: CaseData,
+  accusedId: SuspectId | null
+): VerdictReasoning['perSuspect'] {
   const byId = new Map<SuspectId, { suspectId: SuspectId; standing: Standing; summary: string }>();
 
   if (Array.isArray(raw)) {
     for (const entry of raw) {
-      const { id, coerced, reason } = resolveSuspectRef((entry as any)?.suspectId, caseData.suspects);
+      const { id, coerced, reason } = resolveSuspectRef((entry as UntrustedJson)?.suspectId, caseData.suspects);
       if (!id) {
-        console.warn(`[VerdictReasoner] perSuspect: pominięto wpis o id ${describeRaw((entry as any)?.suspectId)} (powód: ${reason})`);
+        console.warn(
+          `[VerdictReasoner] perSuspect: pominięto wpis o id ${describeRaw((entry as UntrustedJson)?.suspectId)} (powód: ${reason})`
+        );
         continue;
       }
-      if (coerced) console.warn(`[VerdictReasoner] perSuspect.suspectId ${describeRaw((entry as any)?.suspectId)} rozpoznane jako ${id} (powód: ${reason})`);
+      if (coerced)
+        console.warn(
+          `[VerdictReasoner] perSuspect.suspectId ${describeRaw((entry as UntrustedJson)?.suspectId)} rozpoznane jako ${id} (powód: ${reason})`
+        );
       if (byId.has(id)) continue;
-      const standing = normalizeStanding((entry as any)?.standing);
+      const standing = normalizeStanding((entry as UntrustedJson)?.standing);
       if (!standing) {
-        console.warn(`[VerdictReasoner] perSuspect: ${id} ma nieznane stanowisko ${describeRaw((entry as any)?.standing)} — pominięto`);
+        console.warn(
+          `[VerdictReasoner] perSuspect: ${id} ma nieznane stanowisko ${describeRaw((entry as UntrustedJson)?.standing)} — pominięto`
+        );
         continue;
       }
       byId.set(id, {
         suspectId: id,
         standing,
-        summary: humanizeRefs(String((entry as any)?.summary ?? '').trim(), caseData).slice(0, SUMMARY_LIMIT),
+        summary: humanizeRefs(String((entry as UntrustedJson)?.summary ?? '').trim(), caseData).slice(0, SUMMARY_LIMIT),
       });
     }
   }
@@ -1135,11 +1264,15 @@ function normalizePerSuspect(raw: unknown, caseData: CaseData, accusedId: Suspec
     const entry = byId.get(s.id);
     if (!entry) return [];
     if (accusedId === s.id && entry.standing !== 'accused') {
-      console.warn(`[VerdictReasoner] perSuspect: ${s.id} jest oskarżony, a model dał standing "${entry.standing}" — wyrównano do "accused"`);
+      console.warn(
+        `[VerdictReasoner] perSuspect: ${s.id} jest oskarżony, a model dał standing "${entry.standing}" — wyrównano do "accused"`
+      );
       return { ...entry, standing: 'accused' as Standing };
     }
     if (accusedId !== s.id && entry.standing === 'accused') {
-      console.warn(`[VerdictReasoner] perSuspect: ${s.id} oznaczony jako "accused", choć oskarżony to ${accusedId ?? 'nikt'} — zmieniono na "unresolved"`);
+      console.warn(
+        `[VerdictReasoner] perSuspect: ${s.id} oznaczony jako "accused", choć oskarżony to ${accusedId ?? 'nikt'} — zmieniono na "unresolved"`
+      );
       return { ...entry, standing: 'unresolved' as Standing };
     }
     return entry;
@@ -1170,28 +1303,32 @@ function missingRationale(
     : 'Model nie opisał, dlaczego przyjęto tę kwalifikację, a w protokole nie ustalono przebiegu czynu, który by ją uzasadniał.';
 }
 
-/**
- * Filtruje motywy: powód liczy się tylko z odpowiedzi o czynie albo o sporze z ofiarą; spór — tylko gdy dotyczy
- * samego mówiącego.
- */
+/** Filtruje motywy: liczy się powód z odpowiedzi o czynie albo o własnym sporze z ofiarą. */
 function motivesOfTheAct(
   motives: NonNullable<VerdictExtras['motives']>,
   messages: Message[],
   claims: Fact[]
 ): NonNullable<VerdictExtras['motives']> {
   const answerOf = (m: { suspectId: string; quote: string }) =>
-    messages.find((x) => x.sender === 'suspect' && x.suspectId === m.suspectId && sentenceIndexOf(m.quote, x.text) >= 0);
+    messages.find(
+      (x) => x.sender === 'suspect' && x.suspectId === m.suspectId && sentenceIndexOf(m.quote, x.text) >= 0
+    );
   const factsOf = (answerId: string) =>
     claims.filter((f) => f.origin.kind === 'testimony' && f.origin.messageId === answerId && f.polarity === 'affirmed');
   const aboutAct = (answerId: string) =>
-    factsOf(answerId).some((f) => (f.predicate === 'violence' && f.object === 'victim') || f.crimeLink === 'act' || f.crimeLink === 'element');
-  const between = (f: Fact, who: string) => (f.subject === who && f.object === 'victim') || (f.subject === 'victim' && f.object === who);
+    factsOf(answerId).some(
+      (f) => (f.predicate === 'violence' && f.object === 'victim') || f.crimeLink === 'act' || f.crimeLink === 'element'
+    );
+  const between = (f: Fact, who: string) =>
+    (f.subject === who && f.object === 'victim') || (f.subject === 'victim' && f.object === who);
   const ownConflict = (m: { suspectId: string; quote: string }) => {
     const answer = answerOf(m);
     if (!answer || factsOf(answer.id).length === 0) return true;
     if (aboutAct(answer.id) || speaksOfSelf(m.quote)) return true;
     return factsOf(answer.id).some(
-      (f) => (f.predicate === 'relation' || f.predicate === 'contact' || f.predicate === 'violence') && between(f, m.suspectId)
+      (f) =>
+        (f.predicate === 'relation' || f.predicate === 'contact' || f.predicate === 'violence') &&
+        between(f, m.suspectId)
     );
   };
   // U osoby z przyznaniem liczą się powody podane w przyznaniu.
@@ -1200,7 +1337,12 @@ function motivesOfTheAct(
       (x) =>
         x.sender === 'suspect' &&
         x.suspectId === who &&
-        factsOf(x.id).some((f) => f.subject === who && ((f.predicate === 'violence' && f.object === 'victim') || (f.crimeLink === 'act' && f.predicate !== 'knowledge')))
+        factsOf(x.id).some(
+          (f) =>
+            f.subject === who &&
+            ((f.predicate === 'violence' && f.object === 'victim') ||
+              (f.crimeLink === 'act' && f.predicate !== 'knowledge'))
+        )
     );
   return motives.filter((m) => {
     const confession = confessedIn(m.suspectId);
@@ -1208,17 +1350,30 @@ function motivesOfTheAct(
     const before = confession >= 0 && !!at && messages.indexOf(at) < confession;
     const ownedAfter =
       confession >= 0 &&
-      motives.some((x) => x.suspectId === m.suspectId && (() => {
-        const a = answerOf(x);
-        return !!a && messages.indexOf(a) >= confession;
-      })());
+      motives.some(
+        (x) =>
+          x.suspectId === m.suspectId &&
+          (() => {
+            const a = answerOf(x);
+            return !!a && messages.indexOf(a) >= confession;
+          })()
+      );
     if (before && (m.kind === 'reason' || ownedAfter)) return false;
     if (m.kind !== 'reason') return m.kind !== 'conflict' || ownConflict(m);
     const answer = answerOf(m);
     if (!answer) return false;
     const aboutConflict =
-      factsOf(answer.id).some((f) => f.predicate === 'relation' && f.relationKind === 'conflict' && between(f, m.suspectId)) ||
-      motives.some((x) => x !== m && x.kind === 'conflict' && x.suspectId === m.suspectId && answerOf(x)?.id === answer.id && ownConflict(x));
+      factsOf(answer.id).some(
+        (f) => f.predicate === 'relation' && f.relationKind === 'conflict' && between(f, m.suspectId)
+      ) ||
+      motives.some(
+        (x) =>
+          x !== m &&
+          x.kind === 'conflict' &&
+          x.suspectId === m.suspectId &&
+          answerOf(x)?.id === answer.id &&
+          ownConflict(x)
+      );
     return aboutAct(answer.id) || aboutConflict;
   });
 }
@@ -1255,8 +1410,8 @@ function modelCircumstance(
   modelAdmissions: unknown = []
 ): (ActCircumstance & { suspectId: string }) | null {
   if (!accusedId || !raw || typeof raw !== 'object') return null;
-  const kind = String((raw as any).kind ?? '') as ActCircumstance['kind'];
-  const quote = cleanQuote(String((raw as any).quote ?? ''));
+  const kind = String((raw as UntrustedJson).kind ?? '') as ActCircumstance['kind'];
+  const quote = cleanQuote(String((raw as UntrustedJson).quote ?? ''));
   if (!ACT_CIRCUMSTANCE_KINDS.includes(kind) || !quote) return null;
   const anchors = [
     ...admissions.filter((a) => a.suspectId === accusedId && a.scope !== 'element').map((a) => a.statement),
@@ -1270,8 +1425,8 @@ function modelCircumstance(
       )
       .map((f) => f.quote),
     ...(Array.isArray(modelAdmissions) ? modelAdmissions : [])
-      .filter((a: any) => String(a?.scope ?? '') !== 'element' && String(a?.suspectId ?? '') === accusedId)
-      .map((a: any) => String(a?.statement ?? ''))
+      .filter((a: UntrustedJson) => String(a?.scope ?? '') !== 'element' && String(a?.suspectId ?? '') === accusedId)
+      .map((a: UntrustedJson) => String(a?.statement ?? ''))
       .filter((t: string) => t.trim().length > 0),
   ];
   for (const m of messages.filter((x) => x.sender === 'suspect' && x.suspectId === accusedId)) {
@@ -1291,14 +1446,22 @@ function modelCircumstance(
 }
 
 /** Odtwarza uzasadnienie, gdy model je pominął. */
-function ensureJustification(raw: unknown, logicalChain: string[], facts: EstablishedFact[], caseData: CaseData): string {
+function ensureJustification(
+  raw: unknown,
+  logicalChain: string[],
+  facts: EstablishedFact[],
+  caseData: CaseData
+): string {
   const given = typeof raw === 'string' ? raw.trim() : '';
   if (given.length > 0) return humanizeRefs(given, caseData).slice(0, JUSTIFICATION_LIMIT);
 
   const fromChain = logicalChain.slice(0, 5).map(endWithDot).join(' ');
   if (fromChain) return `Uzasadnienie odtworzone z toku rozumowania: ${fromChain}`.slice(0, JUSTIFICATION_LIMIT);
 
-  const fromFacts = facts.slice(0, 5).map((f) => endWithDot(f.fact)).join(' ');
+  const fromFacts = facts
+    .slice(0, 5)
+    .map((f) => endWithDot(f.fact))
+    .join(' ');
   if (fromFacts) return `Uzasadnienie odtworzone z ustalonych faktów: ${fromFacts}`.slice(0, JUSTIFICATION_LIMIT);
 
   return 'Model nie zwrócił ani uzasadnienia, ani toku rozumowania — nie ma czego odtworzyć. Werdykt opiera się wyłącznie na wypełnionych polach powyżej.';
@@ -1337,7 +1500,8 @@ function dropExampleSentences(text: string, leaks: RegExp[]): string {
   return sentencesOf(text)
     .filter((s) => {
       const leak = mentionsExamplePerson(s, leaks);
-      if (leak) console.warn(`[VerdictReasoner] usunięto zdanie z nazwiskiem z przykładu w promptcie: ${describeRaw(s)}`);
+      if (leak)
+        console.warn(`[VerdictReasoner] usunięto zdanie z nazwiskiem z przykładu w promptcie: ${describeRaw(s)}`);
       return !leak;
     })
     .join(' ');

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { CaseData } from '../types';
 import { loadCustomCases, persistCustomCases } from './caseStorage';
 
 const KEY = 'wp_custom_cases';
@@ -24,10 +25,7 @@ function fakeStorage(failOnSet?: () => never) {
 }
 
 function quotaError(): never {
-  const e: any = new Error('The quota has been exceeded.');
-  e.name = 'QuotaExceededError';
-  e.code = 22;
-  throw e;
+  throw Object.assign(new Error('The quota has been exceeded.'), { name: 'QuotaExceededError', code: 22 });
 }
 
 function savedCase(title: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -106,7 +104,7 @@ describe('loadCustomCases', () => {
             },
           ],
         }),
-      ]),
+      ])
     );
     vi.stubGlobal('localStorage', store);
 
@@ -156,7 +154,10 @@ describe('loadCustomCases', () => {
 
     const copies = backupKeys(store).sort();
     expect(copies).toHaveLength(2);
-    expect(copies.map((k) => store.data.get(k)).sort()).toEqual(['druga uszkodzona treść', 'pierwsza uszkodzona treść']);
+    expect(copies.map((k) => store.data.get(k)).sort()).toEqual([
+      'druga uszkodzona treść',
+      'pierwsza uszkodzona treść',
+    ]);
   });
 
   it('zgłasza błąd zamiast rzucać, gdy pamięć lokalna jest niedostępna', () => {
@@ -172,14 +173,14 @@ describe('persistCustomCases', () => {
     const store = fakeStorage();
     vi.stubGlobal('localStorage', store);
 
-    const result = persistCustomCases([savedCase('Sprawa A') as any]);
+    const result = persistCustomCases([savedCase('Sprawa A') as unknown as CaseData]);
     expect(result).toEqual({ ok: true });
     expect(JSON.parse(store.data.get(KEY)!)[0].caseTitle).toBe('Sprawa A');
   });
 
   it('ZWRACA niepowodzenie przy przepełnionej pamięci zamiast je przemilczeć', () => {
     vi.stubGlobal('localStorage', fakeStorage(quotaError));
-    const result = persistCustomCases([savedCase('Sprawa A') as any]);
+    const result = persistCustomCases([savedCase('Sprawa A') as unknown as CaseData]);
     expect(result.ok).toBe(false);
     if (result.ok === false) expect(result.message.length).toBeGreaterThan(0);
   });
@@ -189,9 +190,9 @@ describe('persistCustomCases', () => {
       'localStorage',
       fakeStorage(() => {
         throw new Error('zapis zablokowany przez ustawienia przeglądarki');
-      }),
+      })
     );
-    const result = persistCustomCases([savedCase('Sprawa A') as any]);
+    const result = persistCustomCases([savedCase('Sprawa A') as unknown as CaseData]);
     expect(result.ok).toBe(false);
   });
 
@@ -200,7 +201,7 @@ describe('persistCustomCases', () => {
     store.data.set(KEY, JSON.stringify([savedCase('Sprawa poprzednia')]));
     vi.stubGlobal('localStorage', store);
 
-    const cyclic: any = savedCase('Sprawa cykliczna');
+    const cyclic = savedCase('Sprawa cykliczna') as unknown as CaseData & { self?: unknown };
     cyclic.self = cyclic;
     const result = persistCustomCases([cyclic]);
 

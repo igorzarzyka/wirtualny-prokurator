@@ -63,20 +63,16 @@ describe('suggestCaseCode', () => {
   });
 
   // Duży wsad — limit czasu podany wprost.
-  it(
-    'nigdy nie zwraca kodu obecnego na liście zajętych',
-    () => {
-      const year = new Date().getFullYear();
-      const codes = blocklist(year, 20000);
-      const taken = new Set(codes);
-      for (let i = 0; i < 200; i++) {
-        const code = suggestCaseCode(codes);
-        expect(taken.has(code)).toBe(false);
-        expect(code).toMatch(CODE_SHAPE);
-      }
-    },
-    20000
-  );
+  it('nigdy nie zwraca kodu obecnego na liście zajętych', () => {
+    const year = new Date().getFullYear();
+    const codes = blocklist(year, 20000);
+    const taken = new Set(codes);
+    for (let i = 0; i < 200; i++) {
+      const code = suggestCaseCode(codes);
+      expect(taken.has(code)).toBe(false);
+      expect(code).toMatch(CODE_SHAPE);
+    }
+  }, 20000);
 
   it('zwraca unikat nawet gdy losowanie zawsze trafia w zajęty kod', () => {
     // Stały Math.random — wynik musi się różnić sufiksem.

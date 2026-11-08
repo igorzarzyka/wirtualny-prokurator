@@ -1,8 +1,4 @@
-/**
- * Rozpoznawanie odwołań do podejrzanego w odpowiedzi modelu („S1 — Jan Kowalski”, „s1”, ["S1"], {id:"S1"}, samo
- * nazwisko). Kolejne reguły, pierwsze trafienie wygrywa. Przy niejednoznacznym dopasowaniu zwraca null; zwraca
- * tylko id z listy podejrzanych.
- */
+/** Rozpoznawanie odwołań do podejrzanego w odpowiedzi modelu („S1”, „s1”, samo nazwisko). */
 
 import type { CharacterBrief, SuspectId } from '../types';
 
@@ -80,10 +76,7 @@ function lastToken(name: string): string {
   return parts[parts.length - 1] ?? '';
 }
 
-/**
- * Rozpoznaje odwołanie do podejrzanego: id → id na początku → id w tekście → imię i nazwisko → nazwisko → imię.
- * Dopasowanie po nazwisku i imieniu musi być jednoznaczne.
- */
+/** Rozpoznaje odwołanie do podejrzanego: id → id na początku → id w tekście → imię i nazwisko → nazwisko → imię. */
 export function resolveSuspectRef(raw: unknown, suspects: CharacterBrief[]): SuspectRefResolution {
   const list = Array.isArray(suspects) ? suspects.filter((s) => s && typeof s.id === 'string') : [];
   const available = new Set<SuspectId>(list.map((s) => s.id));

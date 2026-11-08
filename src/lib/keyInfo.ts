@@ -1,7 +1,4 @@
-/**
- * „Tylko najważniejsze” — wspólna reguła dla grafu i osi czasu. Pokazujemy wpis, gdy stoi za nim ustalenie
- * silnika, przypada na okno zgonu albo pochodzi z akt. Reszta jest w protokole.
- */
+/** „Tylko najważniejsze” — wspólna reguła dla grafu i osi czasu. */
 
 import type { CaseData, TestimonyNode, TimelineRange } from '../types';
 import type { TimelineEvent } from '../components/timeline/CaseTimeline';
@@ -44,11 +41,18 @@ export interface KeyTimeline {
   events: TimelineEvent[];
 }
 
-export function keyTimeline(ranges: TimelineRange[], events: TimelineEvent[], findings: Findings, caseData: CaseData): KeyTimeline {
+export function keyTimeline(
+  ranges: TimelineRange[],
+  events: TimelineEvent[],
+  findings: Findings,
+  caseData: CaseData
+): KeyTimeline {
   const ids = findingFactIds(findings);
   const found = (factIds?: string[]) => (factIds ?? []).some((id) => ids.has(id));
   const keptRanges = ranges.filter((r) => found(r.factIds) || inDeathWindow(caseData, r.startTime, r.endTime));
-  const keptEvents = events.filter((e) => e.source === 'evidence' || found(e.factIds) || inDeathWindow(caseData, e.time));
+  const keptEvents = events.filter(
+    (e) => e.source === 'evidence' || found(e.factIds) || inDeathWindow(caseData, e.time)
+  );
   return { ranges: keptRanges, events: keptEvents };
 }
 

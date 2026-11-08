@@ -29,7 +29,7 @@ export const CASE_DATA_PAPALA: CaseData = {
     'Komenda Główna Policji': { lat: 52.2296, lng: 21.0122, address: 'ul. Puławska 148/150, Warszawa' },
     'Restauracja Belvedere': { lat: 52.2149, lng: 21.0294, address: 'Belvedere, ul. Agrykola 1, Warszawa' },
     'Klub Sunrise Gdynia': { lat: 54.5189, lng: 18.5305, address: 'Klub Sunrise, ul. Świętojańska 68, Gdynia' },
-    'Willa Wilanów': { lat: 52.1655, lng: 21.0900, address: 'ul. Klimczaka, Warszawa-Wilanów' },
+    'Willa Wilanów': { lat: 52.1655, lng: 21.09, address: 'ul. Klimczaka, Warszawa-Wilanów' },
     'Ochota BMW': { lat: 52.2115, lng: 20.9814, address: 'ul. Grójecka 76, Warszawa-Ochota' },
     'Praga Południe': { lat: 52.2401, lng: 21.0781, address: 'Rondo Wiatraczna, Warszawa-Praga' },
     'Hotel Marriott': { lat: 52.2299, lng: 21.0053, address: 'Al. Jerozolimskie 65, Warszawa' },
@@ -55,7 +55,8 @@ export const CASE_DATA_PAPALA: CaseData = {
       color: 'rose',
       gender: 'M',
       scenarioTruthful: false,
-      publicProfile: 'Były bokser, 38 lat. Prowadził firmę ochroniarską "Ryszard-Sec" w Warszawie. Miał kontakty z półświatkiem i osobami z policji. Twierdzi, że tego wieczoru był w domu.',
+      publicProfile:
+        'Były bokser, 38 lat. Prowadził firmę ochroniarską "Ryszard-Sec" w Warszawie. Miał kontakty z półświatkiem i osobami z policji. Twierdzi, że tego wieczoru był w domu.',
       scenarioNotes: `Ryszard Bogucki JEST SPRAWCĄ. Prawdziwa historia:
 - Przyjął zlecenie na Papałę od pośrednika z półświatka za 100 000 USD.
 - Motyw zlecającego: reformy Papały jako komendanta zagrażały interesom kilku grup.
@@ -84,7 +85,8 @@ Ma broń palną w kolekcji (posiadanie legalne — inna niż użyta).`,
       color: 'cyan',
       gender: 'M',
       scenarioTruthful: true,
-      publicProfile: 'Znany w kręgach policyjnych jako "Pershing", 42 lata. Nieformalny lider jednej z grup warszawskich. Twierdzi, że tego wieczoru był w Gdyni z rodziną.',
+      publicProfile:
+        'Znany w kręgach policyjnych jako "Pershing", 42 lata. Nieformalny lider jednej z grup warszawskich. Twierdzi, że tego wieczoru był w Gdyni z rodziną.',
       scenarioNotes: `Andrzej Kolikowski mówi prawdę. Jego alibi jest solidne:
 - 25.06.1998 od 15:00 do 01:00 był w Gdyni w klubie "Sunrise" ze swoją siostrą i dziećmi.
 - Ma bilety na prom Świnoujście→Ystad zarezerwowane na 27.06.
@@ -103,7 +105,8 @@ Można go naciskać o powiązania z półświatkiem — powie prawdę o Boguckim
       color: 'amber',
       gender: 'M',
       scenarioTruthful: true,
-      publicProfile: 'Emerytowany oficer Urzędu Ochrony Państwa, 51 lat. Odszedł na emeryturę w 1996 roku. Twierdzi, że tego wieczoru był na kolacji w restauracji Belvedere.',
+      publicProfile:
+        'Emerytowany oficer Urzędu Ochrony Państwa, 51 lat. Odszedł na emeryturę w 1996 roku. Twierdzi, że tego wieczoru był na kolacji w restauracji Belvedere.',
       scenarioNotes: `Wiesław Nikodem mówi prawdę. Alibi:
 - 25.06.1998 od 20:00 do 23:30 był w restauracji Belvedere na kolacji z byłymi kolegami z UOP.
 - Płaci kartą Amex — paragon zachowany.
@@ -122,7 +125,8 @@ Można go pytać o kulisy służb — powie tyle ile może, resztę zbywa "obję
       color: 'violet',
       gender: 'M',
       scenarioTruthful: true,
-      publicProfile: 'Właściciel spółki "InvestPro" i doradca kilku polityków z Kongresu Liberalno-Demokratycznego, 47 lat. Twierdzi, że tego wieczoru był w klubie golfowym w Konstancinie.',
+      publicProfile:
+        'Właściciel spółki "InvestPro" i doradca kilku polityków z Kongresu Liberalno-Demokratycznego, 47 lat. Twierdzi, że tego wieczoru był w klubie golfowym w Konstancinie.',
       scenarioNotes: `Krzysztof Marchlewski mówi prawdę. Alibi:
 - 25.06.1998 od 17:00 do 23:00 grał w golfa i jadł kolację w klubie golfowym w Konstancinie.
 - Rachunek klubu w archiwum + 2 świadków (partnerów golfowych).
@@ -144,7 +148,8 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
       // Kontekst sprawy, nie materiał do konfrontacji.
       kind: 'scene',
       type: 'event',
-      description: 'Były Komendant Główny Policji, 44 lata. Zastrzelony 25.06.1998 o godz. 23:03 przed blokiem na ul. Rzymowskiego 25. Dwa strzały w tył głowy z bliska.',
+      description:
+        'Były Komendant Główny Policji, 44 lata. Zastrzelony 25.06.1998 o godz. 23:03 przed blokiem na ul. Rzymowskiego 25. Dwa strzały w tył głowy z bliska.',
       time: '23:03',
       suspectIds: ['S1', 'S2', 'S3', 'S4'],
       location: { lat: 52.1857, lng: 21.0071, address: 'ul. Rzymowskiego 25, Warszawa' },
@@ -153,7 +158,8 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
       id: 'ev-bmw',
       label: 'Czarne BMW E34 pod Rzymowskiego',
       type: 'evidence',
-      description: 'Świadek M.K. (mieszkanka bloku obok) widziała czarne BMW E34, rejestracja WWY 8823, zaparkowane w okolicy Rzymowskiego około 22:20. Auto zarejestrowane na firmę "Ryszard-Sec" należącą do S1.',
+      description:
+        'Świadek M.K. (mieszkanka bloku obok) widziała czarne BMW E34, rejestracja WWY 8823, zaparkowane w okolicy Rzymowskiego około 22:20. Auto zarejestrowane na firmę "Ryszard-Sec" należącą do S1.',
       time: '22:20',
       suspectIds: ['S1'],
       location: { lat: 52.1857, lng: 21.0071, address: 'ul. Rzymowskiego 25, Warszawa' },
@@ -183,7 +189,8 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
       id: 'ev-monitoring',
       label: 'Monitoring bramy 22:57',
       type: 'evidence',
-      description: 'Kamera bramy sąsiedniego bloku zarejestrowała mężczyznę z kapturem, wysokiego wzrostu (około 190 cm), o godz. 22:57. Rys twarzy nieostry, ale sylwetka pasuje do S1 (189 cm).',
+      description:
+        'Kamera bramy sąsiedniego bloku zarejestrowała mężczyznę z kapturem, wysokiego wzrostu (około 190 cm), o godz. 22:57. Rys twarzy nieostry, ale sylwetka pasuje do S1 (189 cm).',
       time: '22:57',
       suspectIds: ['S1'],
       location: { lat: 52.1858, lng: 21.0074, address: 'ul. Rzymowskiego 23, Warszawa' },
@@ -211,7 +218,8 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
       id: 'ev-billing',
       label: 'Billing S1 z 24-25.06',
       type: 'evidence',
-      description: 'Wykaz połączeń z telefonu S1 z 24 i 25.06.1998. Wykazuje kilkanaście rozmów z numerem nieznanym (późniejszy pośrednik zlecenia). Ostatnia rozmowa 25.06 o godz. 21:00 tuż przed wyjściem z domu.',
+      description:
+        'Wykaz połączeń z telefonu S1 z 24 i 25.06.1998. Wykazuje kilkanaście rozmów z numerem nieznanym (późniejszy pośrednik zlecenia). Ostatnia rozmowa 25.06 o godz. 21:00 tuż przed wyjściem z domu.',
       time: '21:00',
       suspectIds: ['S1'],
       confrontation: {
@@ -225,20 +233,16 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
             questionFragment: 'z kim Pan tak intensywnie rozmawiał 24 i 25 czerwca',
           },
         ],
-        deepeningTemplates: [
-          'czy ten numer to był numer stały u kogoś z Pana znajomych, czy raczej "burner"',
-        ],
-        availableTopics: [
-          'tożsamość osoby z drugiej strony rozmów',
-          'temat rozmów w dniach 24-25.06',
-        ],
+        deepeningTemplates: ['czy ten numer to był numer stały u kogoś z Pana znajomych, czy raczej "burner"'],
+        availableTopics: ['tożsamość osoby z drugiej strony rozmów', 'temat rozmów w dniach 24-25.06'],
       },
     },
     {
       id: 'ev-marriott',
       label: 'Spotkanie w Marriotcie 25.06',
       type: 'evidence',
-      description: 'Kelner Hotelu Marriott zeznał, że 25.06 około godz. 18:45 obsługiwał stolik przy którym siedział Ryszard Bogucki z mężczyzną w garniturze. Bogucki otrzymał od tego mężczyzny kopertę.',
+      description:
+        'Kelner Hotelu Marriott zeznał, że 25.06 około godz. 18:45 obsługiwał stolik przy którym siedział Ryszard Bogucki z mężczyzną w garniturze. Bogucki otrzymał od tego mężczyzny kopertę.',
       time: '18:45',
       suspectIds: ['S1'],
       location: { lat: 52.2299, lng: 21.0053, address: 'Al. Jerozolimskie 65, Warszawa' },
@@ -257,18 +261,15 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
           'co było w kopercie którą Pan otrzymał',
           'dlaczego spotkanie odbyło się właśnie w Marriotcie a nie w Pana firmie',
         ],
-        availableTopics: [
-          'tożsamość osoby z Marriottu',
-          'zawartość koperty',
-          'cel spotkania',
-        ],
+        availableTopics: ['tożsamość osoby z Marriottu', 'zawartość koperty', 'cel spotkania'],
       },
     },
     {
       id: 'ev-wplata',
       label: 'Wpłata 100 000 USD',
       type: 'evidence',
-      description: '17.07.1998 (3 tygodnie po zabójstwie) na konto firmy "Ryszard-Sec" wpłynęło 100 000 USD z konta na Cyprze. Tytuł: "usługi ochronne dla klienta zagranicznego". Brak umowy w archiwum firmy.',
+      description:
+        '17.07.1998 (3 tygodnie po zabójstwie) na konto firmy "Ryszard-Sec" wpłynęło 100 000 USD z konta na Cyprze. Tytuł: "usługi ochronne dla klienta zagranicznego". Brak umowy w archiwum firmy.',
       suspectIds: ['S1'],
       location: { lat: 52.2306, lng: 21.0114, address: 'ul. Puławska 15, Warszawa (bank)' },
       confrontation: {
@@ -297,7 +298,8 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
       id: 'ev-porzucona-bron',
       label: 'Broń palna w kanale (nigdy nie znaleziona)',
       type: 'evidence',
-      description: 'Sprawca zabójstwa użył broni krótkiej kalibru 9mm. Wyliczono balistycznie że była to broń automatyczna typu Glock 17 lub podobna. Broń nigdy nie została znaleziona. S1 ma pozwolenie na broń palną (inne modele).',
+      description:
+        'Sprawca zabójstwa użył broni krótkiej kalibru 9mm. Wyliczono balistycznie że była to broń automatyczna typu Glock 17 lub podobna. Broń nigdy nie została znaleziona. S1 ma pozwolenie na broń palną (inne modele).',
       suspectIds: ['S1'],
       confrontation: {
         targetSuspectId: 'S1',
@@ -310,20 +312,16 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
             questionFragment: 'czy w 1998 roku posiadał Pan broń typu Glock 17',
           },
         ],
-        deepeningTemplates: [
-          'czy w Pana firmie ochroniarskiej używano tego typu pistoletów',
-        ],
-        availableTopics: [
-          'lista posiadanej broni w 1998',
-          'broń używana w firmie ochroniarskiej',
-        ],
+        deepeningTemplates: ['czy w Pana firmie ochroniarskiej używano tego typu pistoletów'],
+        availableTopics: ['lista posiadanej broni w 1998', 'broń używana w firmie ochroniarskiej'],
       },
     },
     {
       id: 'ev-gdynia',
       label: 'Alibi S2 — klub Sunrise Gdynia',
       type: 'evidence',
-      description: 'Andrzej Kolikowski przedstawił nagranie z kamer klubu Sunrise w Gdyni z 25.06.1998, godz. 19:00-01:00. Widoczny z siostrą i dziećmi. Alibi potwierdzone przez 4 świadków.',
+      description:
+        'Andrzej Kolikowski przedstawił nagranie z kamer klubu Sunrise w Gdyni z 25.06.1998, godz. 19:00-01:00. Widoczny z siostrą i dziećmi. Alibi potwierdzone przez 4 świadków.',
       time: '20:00',
       suspectIds: ['S2'],
       location: { lat: 54.5189, lng: 18.5305, address: 'Klub Sunrise, Gdynia' },
@@ -338,18 +336,15 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
             questionFragment: 'z kim był Pan w klubie Sunrise 25.06',
           },
         ],
-        availableTopics: [
-          'towarzystwo w klubie Sunrise',
-          'godzina wyjścia z klubu',
-          'sposób powrotu do domu',
-        ],
+        availableTopics: ['towarzystwo w klubie Sunrise', 'godzina wyjścia z klubu', 'sposób powrotu do domu'],
       },
     },
     {
       id: 'ev-belvedere',
       label: 'Alibi S3 — restauracja Belvedere',
       type: 'evidence',
-      description: 'Paragon płatności kartą Amex ze restauracji Belvedere w Warszawie, 25.06.1998, godz. 20:00-23:30. Wiesław Nikodem z 3 towarzyszami. Potwierdzone przez kelnera.',
+      description:
+        'Paragon płatności kartą Amex ze restauracji Belvedere w Warszawie, 25.06.1998, godz. 20:00-23:30. Wiesław Nikodem z 3 towarzyszami. Potwierdzone przez kelnera.',
       time: '20:00',
       suspectIds: ['S3'],
       location: { lat: 52.2149, lng: 21.0294, address: 'Belvedere, Warszawa' },
@@ -364,18 +359,15 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
             questionFragment: 'kim byli Pana towarzysze na kolacji w Belvedere',
           },
         ],
-        availableTopics: [
-          'towarzystwo na kolacji',
-          'temat rozmów przy kolacji',
-          'sposób powrotu do domu',
-        ],
+        availableTopics: ['towarzystwo na kolacji', 'temat rozmów przy kolacji', 'sposób powrotu do domu'],
       },
     },
     {
       id: 'ev-konstancin',
       label: 'Alibi S4 — klub golfowy Konstancin',
       type: 'evidence',
-      description: 'Rachunek klubu golfowego w Konstancinie z 25.06.1998, godz. 17:00-23:00. Krzysztof Marchlewski z 2 partnerami golfowymi. Potwierdzone przez pracowników klubu.',
+      description:
+        'Rachunek klubu golfowego w Konstancinie z 25.06.1998, godz. 17:00-23:00. Krzysztof Marchlewski z 2 partnerami golfowymi. Potwierdzone przez pracowników klubu.',
       time: '17:00',
       suspectIds: ['S4'],
       location: { lat: 52.0836, lng: 21.1201, address: 'Konstancin-Jeziorna' },
@@ -390,11 +382,7 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
             questionFragment: 'kim byli Pana partnerzy golfowi tego dnia',
           },
         ],
-        availableTopics: [
-          'towarzystwo golfowe',
-          'temat rozmów w klubie',
-          'godzina powrotu do Wilanowa',
-        ],
+        availableTopics: ['towarzystwo golfowe', 'temat rozmów w klubie', 'godzina powrotu do Wilanowa'],
       },
     },
   ],
@@ -416,11 +404,7 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
           questionFragment: 'kto może potwierdzić Pana obecność tego wieczoru',
         },
       ],
-      availableTopics: [
-        'chronologia dnia 25.06.1998',
-        'osoby towarzyszące podejrzanemu',
-        'miejsce pobytu wieczorem',
-      ],
+      availableTopics: ['chronologia dnia 25.06.1998', 'osoby towarzyszące podejrzanemu', 'miejsce pobytu wieczorem'],
     },
     S2: {
       text: 'proszę opisać cel wizyty w Gdyni oraz godziny obecności w klubie Sunrise, a także kim były osoby Panu towarzyszące.',
@@ -432,11 +416,7 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
           questionFragment: 'jaki był cel Pana wizyty w Gdyni 25.06',
         },
       ],
-      availableTopics: [
-        'cel podróży do Gdyni',
-        'osoby towarzyszące',
-        'sposób podróży (auto, pociąg)',
-      ],
+      availableTopics: ['cel podróży do Gdyni', 'osoby towarzyszące', 'sposób podróży (auto, pociąg)'],
     },
     S3: {
       text: 'proszę podać osoby z którymi jadł Pan kolację w restauracji Belvedere oraz konkretne godziny wejścia i wyjścia.',
@@ -448,10 +428,7 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
           questionFragment: 'proszę wymienić osoby z którymi jadł Pan kolację',
         },
       ],
-      availableTopics: [
-        'nazwiska towarzyszy z kolacji',
-        'temat rozmów przy stole',
-      ],
+      availableTopics: ['nazwiska towarzyszy z kolacji', 'temat rozmów przy stole'],
     },
     S4: {
       text: 'proszę podać partnerów golfowych 25.06 oraz opisać przebieg dnia od godziny 17:00 do momentu powrotu do domu.',
@@ -463,11 +440,7 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
           questionFragment: 'kim byli Pana partnerzy golfowi 25.06',
         },
       ],
-      availableTopics: [
-        'nazwiska partnerów golfowych',
-        'godzina powrotu do Wilanowa',
-        'temat rozmów przy grze',
-      ],
+      availableTopics: ['nazwiska partnerów golfowych', 'godzina powrotu do Wilanowa', 'temat rozmów przy grze'],
     },
   },
 
@@ -495,10 +468,7 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
           questionFragment: 'czy słyszał Pan w kręgach o osobach mających motyw zaszkodzenia Papale',
         },
       ],
-      availableTopics: [
-        'plotki krążące w półświatku',
-        'osoby wskazywane jako potencjalni zleceniodawcy',
-      ],
+      availableTopics: ['plotki krążące w półświatku', 'osoby wskazywane jako potencjalni zleceniodawcy'],
     },
     {
       targetSuspectId: 'S3',
@@ -511,11 +481,7 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
           questionFragment: 'czy Papała mówił Panu o zagrożeniach ze strony konkretnych grup',
         },
       ],
-      availableTopics: [
-        'lista osób do rozpracowania',
-        'presja na Papałę',
-        'dokumenty Papały które zniknęły',
-      ],
+      availableTopics: ['lista osób do rozpracowania', 'presja na Papałę', 'dokumenty Papały które zniknęły'],
     },
     {
       targetSuspectId: 'S4',

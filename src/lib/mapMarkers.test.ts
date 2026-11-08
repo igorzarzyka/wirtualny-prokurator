@@ -38,7 +38,14 @@ function caseData(evidence: CaseData['keyEvidence']): CaseData {
 describe('buildMapMarkers — kolor z jednej reguły', () => {
   it('dowód dotyczący dwóch osób ma kolor osoby, której go PRZEDSTAWIONO — nie pierwszej z listy', () => {
     const data = caseData([
-      { id: 'ev-portier', label: 'Zapis portiera', type: 'evidence', description: '', suspectIds: ['S1', 'S2'], location: at(52.2, 21.0) },
+      {
+        id: 'ev-portier',
+        label: 'Zapis portiera',
+        type: 'evidence',
+        description: '',
+        suspectIds: ['S1', 'S2'],
+        location: at(52.2, 21.0),
+      },
     ]);
     const [marker] = buildMapMarkers({ caseData: data, citedTargets: { 'ev-portier': 'S2' }, locationMentions: [] });
     expect(marker.color).toBe(SUSPECT_HEX.violet);
@@ -50,7 +57,11 @@ describe('buildMapMarkers — kolor z jednej reguły', () => {
       { id: 'ev-a', label: 'A', type: 'evidence', description: '', suspectIds: ['S1'], location: at(52.2, 21.0) },
       { id: 'ev-b', label: 'B', type: 'evidence', description: '', suspectIds: ['S2'], location: at(52.2, 21.0) },
     ]);
-    const markers = buildMapMarkers({ caseData: data, citedTargets: { 'ev-a': 'S1', 'ev-b': 'S2' }, locationMentions: [] });
+    const markers = buildMapMarkers({
+      caseData: data,
+      citedTargets: { 'ev-a': 'S1', 'ev-b': 'S2' },
+      locationMentions: [],
+    });
     expect(markers).toHaveLength(1);
     expect(markers[0].color).toBe(SHARED_HEX);
     expect(markers[0].contributions).toHaveLength(2);
@@ -58,7 +69,15 @@ describe('buildMapMarkers — kolor z jednej reguły', () => {
 
   it('miejsce znalezienia ciała ma znacznik zbrodni i tylko ono', () => {
     const data = caseData([
-      { id: 'ev-miejsce', label: 'Biuro', kind: 'scene', type: 'location', description: '', suspectIds: [], location: at(52.22, 21.01) },
+      {
+        id: 'ev-miejsce',
+        label: 'Biuro',
+        kind: 'scene',
+        type: 'location',
+        description: '',
+        suspectIds: [],
+        location: at(52.22, 21.01),
+      },
       { id: 'ev-a', label: 'A', type: 'evidence', description: '', suspectIds: ['S1'], location: at(52.3, 21.1) },
     ]);
     const markers = buildMapMarkers({ caseData: data, citedTargets: { 'ev-a': 'S1' }, locationMentions: [] });
@@ -66,7 +85,9 @@ describe('buildMapMarkers — kolor z jednej reguły', () => {
   });
 
   it('bez zadeklarowanego miejsca ujawnienia NIE ma czerwonej pinezki', () => {
-    const data = caseData([{ id: 'ev-a', label: 'A', type: 'evidence', description: '', suspectIds: ['S1'], location: at(52.3, 21.1) }]);
+    const data = caseData([
+      { id: 'ev-a', label: 'A', type: 'evidence', description: '', suspectIds: ['S1'], location: at(52.3, 21.1) },
+    ]);
     const markers = buildMapMarkers({ caseData: data, citedTargets: { 'ev-a': 'S1' }, locationMentions: [] });
     expect(markers.some((m) => m.color === CRIME_HEX)).toBe(false);
   });
@@ -75,8 +96,23 @@ describe('buildMapMarkers — kolor z jednej reguły', () => {
 describe('buildMapMarkers — pinezki i adresy', () => {
   it('ten sam budynek geokodowany dwa razy to JEDNA pinezka (45 m to nadal to samo miejsce)', () => {
     const data = caseData([
-      { id: 'ev-miejsce', label: 'Biuro', kind: 'scene', type: 'location', description: '', suspectIds: [], location: at(52.2, 21.0) },
-      { id: 'ev-log', label: 'Log kart', type: 'evidence', description: '', suspectIds: ['S1'], location: at(52.20035, 21.00035) },
+      {
+        id: 'ev-miejsce',
+        label: 'Biuro',
+        kind: 'scene',
+        type: 'location',
+        description: '',
+        suspectIds: [],
+        location: at(52.2, 21.0),
+      },
+      {
+        id: 'ev-log',
+        label: 'Log kart',
+        type: 'evidence',
+        description: '',
+        suspectIds: ['S1'],
+        location: at(52.20035, 21.00035),
+      },
     ]);
     const markers = buildMapMarkers({ caseData: data, citedTargets: { 'ev-log': 'S1' }, locationMentions: [] });
     expect(markers).toHaveLength(1);
@@ -85,10 +121,26 @@ describe('buildMapMarkers — pinezki i adresy', () => {
 
   it('różne współrzędne dają osobne pinezki, także odległe o setki kilometrów', () => {
     const data = caseData([
-      { id: 'ev-a', label: 'Warszawa', type: 'evidence', description: '', suspectIds: ['S1'], location: at(52.2, 21.0) },
-      { id: 'ev-b', label: 'Katowice', type: 'evidence', description: '', suspectIds: ['S2'], location: at(50.26, 19.02) },
+      {
+        id: 'ev-a',
+        label: 'Warszawa',
+        type: 'evidence',
+        description: '',
+        suspectIds: ['S1'],
+        location: at(52.2, 21.0),
+      },
+      {
+        id: 'ev-b',
+        label: 'Katowice',
+        type: 'evidence',
+        description: '',
+        suspectIds: ['S2'],
+        location: at(50.26, 19.02),
+      },
     ]);
-    expect(buildMapMarkers({ caseData: data, citedTargets: { 'ev-a': 'S1', 'ev-b': 'S2' }, locationMentions: [] })).toHaveLength(2);
+    expect(
+      buildMapMarkers({ caseData: data, citedTargets: { 'ev-a': 'S1', 'ev-b': 'S2' }, locationMentions: [] })
+    ).toHaveLength(2);
   });
 
   it('adres wpisany przez autora ma pierwszeństwo przed surowym zapisem geokodera', () => {
@@ -108,12 +160,16 @@ describe('buildMapMarkers — pinezki i adresy', () => {
   });
 
   it('dowód jeszcze nieprzedstawiony nie jest na mapie', () => {
-    const data = caseData([{ id: 'ev-a', label: 'A', type: 'evidence', description: '', suspectIds: ['S1'], location: at(52.2, 21.0) }]);
+    const data = caseData([
+      { id: 'ev-a', label: 'A', type: 'evidence', description: '', suspectIds: ['S1'], location: at(52.2, 21.0) },
+    ]);
     expect(buildMapMarkers({ caseData: data, citedTargets: {}, locationMentions: [] })).toHaveLength(0);
   });
 
   it('dowód bez zapisanych współrzędnych staje na mapie po geokodowaniu w sesji', () => {
-    const data = caseData([{ id: 'ev-a', label: 'A', type: 'evidence', description: '', suspectIds: ['S1'], address: 'Mokotowska 12' }]);
+    const data = caseData([
+      { id: 'ev-a', label: 'A', type: 'evidence', description: '', suspectIds: ['S1'], address: 'Mokotowska 12' },
+    ]);
     const markers = buildMapMarkers({
       caseData: data,
       citedTargets: { 'ev-a': 'S1' },
@@ -174,7 +230,15 @@ describe('wzmianki ze zeznań — najpierw lokalizacja z akt, dopiero potem geok
   });
 
   it('środek sprawy: z konfiguracji mapy, a bez niej — z miejsca znalezienia ciała', () => {
-    const scene = { id: 'ev-s', label: 'Biuro', kind: 'scene' as const, type: 'location' as const, description: '', suspectIds: [], location: at(50.06, 19.94) };
+    const scene = {
+      id: 'ev-s',
+      label: 'Biuro',
+      kind: 'scene' as const,
+      type: 'location' as const,
+      description: '',
+      suspectIds: [],
+      location: at(50.06, 19.94),
+    };
     const withConfig = { ...caseData([scene]), mapConfig: { center: { lat: 52.23, lng: 21.01 }, zoom: 12 } };
     expect(caseCentre(withConfig)).toEqual({ lat: 52.23, lng: 21.01 });
     expect(caseCentre(caseData([scene]))).toEqual({ lat: 50.06, lng: 19.94 });
@@ -280,7 +344,11 @@ describe('buildMapMarkers — różne adresy to różne pinezki', () => {
       address: 'Kazimierza Wielkiego 44',
       location: at(51.10805, 17.0305),
     };
-    const markers = buildMapMarkers({ caseData: caseData([galeria, log]), citedTargets: { 'ev-log': 'S1' }, locationMentions: [] });
+    const markers = buildMapMarkers({
+      caseData: caseData([galeria, log]),
+      citedTargets: { 'ev-log': 'S1' },
+      locationMentions: [],
+    });
     expect(markers).toHaveLength(1);
     expect(markers[0].prominence).toBe('crime');
   });
@@ -288,8 +356,23 @@ describe('buildMapMarkers — różne adresy to różne pinezki', () => {
 
 describe('matchMentionToEvidence — sama ulica', () => {
   it('wzmianka ulicy, na której stoi kilka dowodów, trafia do miejsca zdarzenia — nie do dowodu, którego opis ją wymienia', () => {
-    const scene = { id: 'ev-scena', label: 'Miejsce znalezienia ciała', type: 'location', kind: 'scene', description: 'ciało w magazynie', address: 'ul. Polna 5, Kraków', suspectIds: [] };
-    const ride = { id: 'ev-taxi', label: 'Kurs taksówki', type: 'evidence', description: 'koniec przy ul. Polnej 3, ok. 80 m od bramy hali', address: 'ul. Polna 3, Kraków', suspectIds: ['S2'] };
+    const scene = {
+      id: 'ev-scena',
+      label: 'Miejsce znalezienia ciała',
+      type: 'location',
+      kind: 'scene',
+      description: 'ciało w magazynie',
+      address: 'ul. Polna 5, Kraków',
+      suspectIds: [],
+    };
+    const ride = {
+      id: 'ev-taxi',
+      label: 'Kurs taksówki',
+      type: 'evidence',
+      description: 'koniec przy ul. Polnej 3, ok. 80 m od bramy hali',
+      address: 'ul. Polna 3, Kraków',
+      suspectIds: ['S2'],
+    };
     const data = { keyEvidence: [scene, ride], suspects: [] } as unknown as CaseData;
     // Ulica w zeznaniu w innym przypadku niż w adresie.
     expect(matchMentionToEvidence('hala przy Polnej', data)?.id).toBe('ev-scena');

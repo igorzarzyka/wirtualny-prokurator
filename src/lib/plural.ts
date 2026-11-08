@@ -3,10 +3,7 @@
 /** Formy: 'one' („1 miejsce”), 'few' („3 miejsca”), 'many' („5 miejsc”). */
 export type PluralForm = 'one' | 'few' | 'many';
 
-/**
- * Forma dla liczby. 12–14 (także 112, 213…) wymagają dopełniacza, a 'one' dotyczy tylko liczby 1. Decyduje
- * wartość bezwzględna; ułamki, NaN i Infinity dostają 'many'.
- */
+/** Forma dla liczby; 12–14 (też 112, 213…) wymagają dopełniacza, a 'one' tylko dla 1. */
 export function plForm(n: number): PluralForm {
   if (!Number.isInteger(n)) return 'many';
   const abs = Math.abs(n);

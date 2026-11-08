@@ -1,170 +1,51 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import {
-  MessageSquare,
-  Clock,
-  Activity,
-  AlertCircle,
-  Play,
-  Shield,
-  Gavel,
-  User,
-  FileText,
-  Loader2,
-  Send,
-  Map as MapIcon,
-  Network,
-  Bot,
-  Users as UsersIcon,
-  Plus,
-  Pencil,
-  Trash2,
-  Printer,
-} from 'lucide-react';
-import { TestimonyGraphCytoscape } from './components/graph/TestimonyGraphCytoscape';
-import { CaseMap } from './components/map/CaseMap';
-import { CaseEditor } from './components/editor/CaseEditor';
-import { PrintableProtocol } from './components/report/PrintableProtocol';
-import { CaseTimeline, TimelineEvent } from './components/timeline/CaseTimeline';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AVAILABLE_CASES } from './cases';
+import { ensureEvidenceFacts } from './agents/EvidenceFacts';
+import { asErrorLike } from './agents/llmClient';
 import {
-  runInterrogationPipeline,
   AgentStep,
   countProsecutorQuestionsTo,
-  getSessionUsage,
-  resetSessionUsage,
   getCrossWitnessCache,
   resetCrossWitnessCache,
+  resetSessionUsage,
+  runInterrogationPipeline,
 } from './agents/pipeline';
-import { generateVerdictReasoning, normalizeVerdictReasoning } from './agents/VerdictReasoner';
-import { generateSuspectAnswer } from './agents/Suspect';
-import { Message, LLMResponse, InterrogationPhase, VerdictReasoning, CaseData, SuspectId, LocationMention, AdmissionScope, ActCircumstance, MotiveKind } from './types';
-import { VerdictSections } from './components/report/VerdictSections';
-import { evidenceTargets } from './lib/mapMarkers';
-import { graphFromFacts } from './lib/graphFromFacts';
-
-// Typ jest w types.ts; eksport tutaj dla starszych importów.
-export type { LocationMention };
-
-// Odczyt i zapis spraw — w `lib/caseStorage`.
-import { loadCustomCases, persistCustomCases } from './lib/caseStorage';
-import { computeEvidenceCoverage } from './lib/evidenceCoverage';
-import { assessSuspects, caseContradictions, closingStatement, contradictionTally, Standing } from './lib/suspectAssessment';
-import { countLabel, pluralize } from './lib/plural';
-import { verdictHeadline } from './lib/verdictHeadline';
-import { cn } from './lib/cn';
-
-/** Kolory podejrzanych jako klasy Tailwind (zakładki, profil, raport). */
-const SUSPECT_COLOR_MAPS: {
-  dotBg: Record<string, string>;
-  textStrong: Record<string, string>;
-  accent: Record<string, string>;
-  activeTab: Record<string, string>;
-} = {
-  // Aktywna zakładka w kolorze danej osoby.
-  activeTab: {
-    amber: 'bg-amber-500 border-amber-400 text-white shadow-[0_0_15px_rgba(245,158,11,0.3)]',
-    cyan: 'bg-cyan-500 border-cyan-400 text-white shadow-[0_0_15px_rgba(6,182,212,0.3)]',
-    rose: 'bg-rose-500 border-rose-400 text-white shadow-[0_0_15px_rgba(244,63,94,0.3)]',
-    violet: 'bg-violet-500 border-violet-400 text-white shadow-[0_0_15px_rgba(139,92,246,0.3)]',
-    emerald: 'bg-emerald-500 border-emerald-400 text-white shadow-[0_0_15px_rgba(16,185,129,0.3)]',
-  },
-  dotBg: {
-    amber: 'bg-amber-500',
-    cyan: 'bg-cyan-500',
-    rose: 'bg-rose-500',
-    violet: 'bg-violet-500',
-    emerald: 'bg-emerald-500',
-  },
-  textStrong: {
-    amber: 'text-amber-400',
-    cyan: 'text-cyan-400',
-    rose: 'text-rose-400',
-    violet: 'text-violet-400',
-    emerald: 'text-emerald-400',
-  },
-  accent: {
-    amber: 'text-amber-400 bg-amber-500/5 border-amber-500/30',
-    cyan: 'text-cyan-400 bg-cyan-500/5 border-cyan-500/30',
-    rose: 'text-rose-400 bg-rose-500/5 border-rose-500/30',
-    violet: 'text-violet-400 bg-violet-500/5 border-violet-500/30',
-    emerald: 'text-emerald-400 bg-emerald-500/5 border-emerald-500/30',
-  },
-};
-
-const suspectDotBg = (c: string) => SUSPECT_COLOR_MAPS.dotBg[c] ?? 'bg-slate-500';
-/** Nazwisko z pełnego imienia (ostatni wyraz). */
-const lastName = (fullName: string) => fullName.trim().split(/\s+/).slice(-1)[0] ?? fullName;
-const suspectTextColor = (c: string) => SUSPECT_COLOR_MAPS.textStrong[c] ?? 'text-slate-400';
-const suspectAccent = (c: string) =>
-  SUSPECT_COLOR_MAPS.accent[c] ?? 'text-slate-400 bg-slate-800/40 border-slate-700/40';
-const suspectActiveTab = (c: string) =>
-  SUSPECT_COLOR_MAPS.activeTab[c] ?? 'bg-slate-600 border-slate-500 text-white';
-
-import { isSimilarLabel, quoteAppearsInText, sameQuote } from './lib/textLabels';
-import { quoteSpeaker, splitQuotes } from './lib/quoteParts';
-import { suspectColor, rangeWitnesses, timeToMinutes } from './lib/timelineMerge';
-import { mergeConfirmedMoments, refutationOf, timelineFromFacts, type Refutation } from './lib/timelineFromFacts';
-import { evidenceForPerson, isKeyNode, keyTimeline } from './lib/keyInfo';
-import { admissionsForVerdict } from './lib/findings';
-import { sentenceContaining, quoteAround } from './lib/timelineExtraction';
-import { CHARGE_UNSETTLED, namesLegalArticle } from './lib/chargeText';
-import { contradictionLabel } from './lib/contradictionLabel';
-import { ensureEvidenceFacts } from './agents/EvidenceFacts';
 import { recomputeFindings, sessionClaims, sessionEvidence, sessionFindings } from './agents/sessionFacts';
-
-/** Wyróżniona karta w czacie: dowód konfrontacji albo wykryta sprzeczność. Wspólny układ, różny kolor. */
-const FLAGGED_CARD_STYLES = {
-  evidence: { border: 'border-rose-500/40', bg: 'bg-rose-500/10', text: 'text-rose-400', body: 'text-rose-100' },
-  contradiction: { border: 'border-amber-500/40', bg: 'bg-amber-500/10', text: 'text-amber-400', body: 'text-amber-100' },
-} as const;
-
-function FlaggedCard({
-  variant,
-  icon,
-  label,
-  onActivate,
-  children,
-}: {
-  variant: keyof typeof FLAGGED_CARD_STYLES;
-  icon: React.ReactNode;
-  label: string;
-  /** Kliknięcie karty — pokazuje odpowiadający węzeł w grafie. */
-  onActivate?: () => void;
-  children: React.ReactNode;
-}) {
-  const s = FLAGGED_CARD_STYLES[variant];
-  if (onActivate) {
-    return (
-      <button
-        type="button"
-        onClick={onActivate}
-        title="Pokaż ten dowód na grafie zeznań"
-        className={cn(
-          'max-w-[95%] w-full rounded border p-2 text-left transition-all hover:brightness-125 cursor-pointer',
-          s.border,
-          s.bg
-        )}
-      >
-        <div className="flex items-center gap-1.5 mb-1">
-          {icon}
-          <span className={cn('text-[9px] font-bold uppercase tracking-widest', s.text)}>{label}</span>
-          <Network className="w-2.5 h-2.5 ml-auto opacity-50" />
-        </div>
-        <div className={cn('text-[10px] leading-snug', s.body)}>{children}</div>
-      </button>
-    );
-  }
-  return (
-    <div className={cn('max-w-[95%] rounded border p-2 text-left', s.border, s.bg)}>
-      <div className="flex items-center gap-1.5 mb-1">
-        {icon}
-        <span className={cn('text-[9px] font-bold uppercase tracking-widest', s.text)}>{label}</span>
-      </div>
-      <div className={cn('text-[10px] leading-snug', s.body)}>{children}</div>
-    </div>
-  );
-}
+import { generateSuspectAnswer } from './agents/Suspect';
+import { generateVerdictReasoning, normalizeVerdictReasoning } from './agents/VerdictReasoner';
+import { ChatPanel } from './components/chat/ChatPanel';
+import { PrintableProtocol } from './components/report/PrintableProtocol';
+import { ReportModal } from './components/report/ReportModal';
+import { VerdictModal } from './components/report/VerdictModal';
+import { EvidencePanel } from './components/session/EvidencePanel';
+import { SessionErrorBar } from './components/session/SessionErrorBar';
+import { SessionHeader } from './components/session/SessionHeader';
+import { CaseSelectionScreen } from './components/splash/CaseSelectionScreen';
+import { CaseTimeline, TimelineEvent } from './components/timeline/CaseTimeline';
+import { useCaseLibrary } from './hooks/useCaseLibrary';
+import { buildChronology } from './lib/chronology';
+import { computeEvidenceCoverage } from './lib/evidenceCoverage';
+import { admissionsForVerdict } from './lib/findings';
+import { graphFromFacts } from './lib/graphFromFacts';
+import { keyTimeline } from './lib/keyInfo';
+import { assessSuspects, caseContradictions, contradictionTally } from './lib/suspectAssessment';
+import { isSimilarLabel, sameQuote } from './lib/textLabels';
+import { quoteAround, sentenceContaining } from './lib/timelineExtraction';
+import { mergeConfirmedMoments, refutationOf, timelineFromFacts, type Refutation } from './lib/timelineFromFacts';
+import { rangeWitnesses, suspectColor } from './lib/timelineMerge';
+import { verdictHeadline } from './lib/verdictHeadline';
+import {
+  ActCircumstance,
+  AdmissionScope,
+  CaseData,
+  InterrogationPhase,
+  LLMResponse,
+  LocationMention,
+  Message,
+  MotiveKind,
+  SuspectId,
+  VerdictReasoning,
+} from './types';
 
 export default function App() {
   const [step, setStep] = useState<'splash' | 'running' | 'summary'>('splash');
@@ -177,12 +58,7 @@ export default function App() {
   const [activeView, setActiveView] = useState<'graph' | 'map'>('graph');
   const [locationMentions, setLocationMentions] = useState<LocationMention[]>([]);
   // Sprawy użytkownika z localStorage. Błąd odczytu i uwagi z migracji pokazujemy na ekranie.
-  const initialLoad = React.useMemo(() => loadCustomCases(), []);
-  const [customCases, setCustomCases] = useState<CaseData[]>(initialLoad.cases);
-  const [storageNotice, setStorageNotice] = useState<string | null>(() => {
-    const parts = [initialLoad.error, ...initialLoad.notes].filter(Boolean) as string[];
-    return parts.length > 0 ? parts.join(' ') : null;
-  });
+  const { allCases, isCustomCase, storageNotice, setStorageNotice, saveCase, removeCase } = useCaseLibrary();
   const [editorState, setEditorState] = useState<{ open: boolean; initial: CaseData | null }>({
     open: false,
     initial: null,
@@ -220,33 +96,14 @@ export default function App() {
   // Tryb Auto (model odpowiada za podejrzanego) wymaga scenariusza testowego.
   const hasTestScenario = caseData.suspects.some((s) => s.scenarioNotes?.trim());
 
-  // Sprawy na ekranie startowym: własne zastępują wbudowane o tym samym `id`, nowe są dopisane na końcu.
-  // Łączymy po `id`, bo `caseCode` użytkownik może zmienić.
-  const allCases: CaseData[] = React.useMemo(() => {
-    const customById = new Map(customCases.map((c) => [c.id, c]));
-    const merged = AVAILABLE_CASES.map((c) => customById.get(c.id) ?? c);
-    const builtinIds = new Set(AVAILABLE_CASES.map((c) => c.id));
-    const extras = customCases.filter((c) => !builtinIds.has(c.id));
-    return [...merged, ...extras];
-  }, [customCases]);
-
-  const isCustomCase = (id: string) => customCases.some((c) => c.id === id);
-
   const saveCustomCase = (c: CaseData) => {
-    const next = [...customCases.filter((x) => x.id !== c.id), c];
-    const result = persistCustomCases(next);
-    // Nieudany zapis zgłaszamy — sprawa zostaje tylko do odświeżenia strony.
-    setStorageNotice(result.ok ? null : result.message);
-    setCustomCases(next);
+    saveCase(c);
     setSelectedCase(c);
     setEditorState({ open: false, initial: null });
   };
 
   const deleteCustomCase = (id: string) => {
-    const next = customCases.filter((x) => x.id !== id);
-    const result = persistCustomCases(next);
-    setStorageNotice(result.ok ? null : result.message);
-    setCustomCases(next);
+    removeCase(id);
     setSelectedCase((prev) => (prev?.id === id ? null : prev));
   };
   const [isLLMThinking, setIsLLMThinking] = useState(false);
@@ -306,10 +163,7 @@ export default function App() {
     setEvidenceTimelineEvents([]);
   };
 
-  /**
-   * Wzmianki o miejscach sprawy (bez modelu), żeby mapa reagowała od razu. Godziny i pobyty idą na oś tylko
-   * przez fakty.
-   */
+  /** Wzmianki o miejscach sprawy (bez modelu), żeby mapa reagowała od razu. */
   const applySuspectAnswerImmediate = (answerText: string, suspectId: string) => {
     // Nazwy miejsc dopasowane do knownLocations razem z cytatem.
     const known = caseData.knownLocations ?? {};
@@ -321,9 +175,13 @@ export default function App() {
       const n = normLoc(name);
       if (n.length < 4) continue;
       // Pierwsze wystąpienie w tekście (do cytatu).
-      const searchTokens = [name.toLowerCase(), name.toLowerCase().split(/\s+/).filter((w) => w.length >= 5)[0]].filter(
-        Boolean
-      ) as string[];
+      const searchTokens = [
+        name.toLowerCase(),
+        name
+          .toLowerCase()
+          .split(/\s+/)
+          .filter((w) => w.length >= 5)[0],
+      ].filter(Boolean) as string[];
       let foundIdx = -1;
       for (const tok of searchTokens) {
         const idx = answerLower.indexOf(tok);
@@ -336,7 +194,7 @@ export default function App() {
       if (foundIdx < 0) {
         const answerN = normLoc(answerText);
         if (answerN.includes(n) || (n.length > 5 && answerN.includes(n.slice(0, 6)))) {
-          foundIdx = 0;  // cytat = całe zdanie
+          foundIdx = 0; // cytat = całe zdanie
         }
       }
       if (foundIdx < 0) continue;
@@ -369,10 +227,7 @@ export default function App() {
       }, 100);
     });
 
-  /**
-   * Nanosi odpowiedź pipeline'u na rozmowę, mapę i materiał do werdyktu; zwraca id następnej osoby. Graf i oś
-   * czasu liczy useMemo z faktów.
-   */
+  /** Nanosi odpowiedź pipeline'u na rozmowę, mapę i materiał do werdyktu; zwraca id następnej osoby. */
   const applyProsecutorResponse = (
     response: LLMResponse,
     lastSuspectId: string | null,
@@ -384,11 +239,9 @@ export default function App() {
     if (lastSuspectId) {
       const speaker = lastSuspectId;
       for (const adm of response.admissions ?? []) {
-        // Przyznanie to fakt odpowiedzi: twierdzący i o sobie. Wypowiedź złożona daje kilka faktów, a
-        // przyznaniem jest tylko twierdzący.
+        // Przyznanie to fakt odpowiedzi: twierdzący i o sobie.
         const scope = adm.scope;
-        // Powtórzenia usuwamy tylko w tym samym zakresie — przyznanie do elementu i do czynu to dwa różne
-        // wpisy.
+        // Powtórzenia usuwamy tylko w tym samym zakresie — przyznanie do elementu i do czynu to dwa różne wpisy.
         const i = admissionsRef.current.findIndex(
           (x) => x.suspectId === speaker && x.scope === scope && sameQuote(x.quote, adm.quote)
         );
@@ -403,10 +256,13 @@ export default function App() {
         }
       }
       for (const circumstance of response.circumstances ?? []) {
-        const same = circumstancesRef.current.findIndex((c) => c.suspectId === speaker && sameQuote(c.quote, circumstance.quote));
+        const same = circumstancesRef.current.findIndex(
+          (c) => c.suspectId === speaker && sameQuote(c.quote, circumstance.quote)
+        );
         if (same < 0) circumstancesRef.current.push({ ...circumstance, suspectId: speaker });
         // Ten sam cytat jako emocja i jako brak zamiaru — zostaje brak zamiaru.
-        else if (circumstance.kind === 'no_intent') circumstancesRef.current[same] = { ...circumstance, suspectId: speaker };
+        else if (circumstance.kind === 'no_intent')
+          circumstancesRef.current[same] = { ...circumstance, suspectId: speaker };
       }
     }
 
@@ -448,7 +304,7 @@ export default function App() {
       suspectId: targetId,
       isContradiction: noteApplicable,
       citedEvidenceId: response.citedEvidenceId,
-      contradictionNote: noteApplicable ? response.detectedContradiction ?? undefined : undefined,
+      contradictionNote: noteApplicable ? (response.detectedContradiction ?? undefined) : undefined,
       isAdmonition: response.isAdmonition,
       verificationIdx: response.verificationIdx,
       // Wątek zapisany na wiadomości, żeby kolejne tury wiedziały, co już poruszono.
@@ -464,7 +320,11 @@ export default function App() {
         if (base[i].sender === 'suspect' && base[i].suspectId === lastSuspectId) {
           base = base.map((m, j) =>
             j === i
-              ? { ...m, ...(response.evasiveAnswer ? { isEvasive: true } : {}), ...(response.factsMissing ? { factsMissing: true } : {}) }
+              ? {
+                  ...m,
+                  ...(response.evasiveAnswer ? { isEvasive: true } : {}),
+                  ...(response.factsMissing ? { factsMissing: true } : {}),
+                }
               : m
           );
           break;
@@ -534,7 +394,7 @@ export default function App() {
 
     let lastAnswer: { suspectId: string; text: string } | null = null;
     let lastSuspectId: string | null = null;
-    let questionIdx = 0;  // numer pytania w sesji
+    let questionIdx = 0; // numer pytania w sesji
 
     try {
       while (!cancelRef.current) {
@@ -565,8 +425,7 @@ export default function App() {
             setIsGeneratingReasoning(true);
             let reasoning: VerdictReasoning | null = null;
             try {
-              // Kłamstwa, rozbieżności i potwierdzenia liczy silnik faktów z całej sesji. Gdy fakty z akt nie
-              // powstały, próbujemy jeszcze raz; jeśli się nie uda, raport o tym mówi.
+              // Kłamstwa, rozbieżności i potwierdzenia liczy silnik faktów z całej sesji.
               const evidence = await ensureEvidenceFacts(caseData);
               const findings = recomputeFindings(caseData, evidence);
               reasoning = await generateVerdictReasoning(messagesRef.current, findings.crossWitness, caseData, {
@@ -583,8 +442,7 @@ export default function App() {
               });
             } catch (e) {
               console.warn('[App] VerdictReasoner failed:', e);
-              // Awaria przed normalizacją nie może zostawić pustego werdyktu — ustawiamy werdykt z flagą
-              // awarii.
+              // Awaria przed normalizacją nie może zostawić pustego werdyktu — ustawiamy werdykt z flagą awarii.
               try {
                 reasoning = normalizeVerdictReasoning({ accusedId: null }, caseData, {
                   parseFailed: true,
@@ -618,8 +476,7 @@ export default function App() {
         await sleep(800);
         if (cancelRef.current) break;
 
-        // 2. Odpowiedź podejrzanego — tryb Auto (agent Suspect) albo ręczny. Odczyt z refów, żeby zmiana trybu
-        // działała w trakcie sesji.
+        // 2. Odpowiedź podejrzanego — tryb Auto (agent Suspect) albo ręczny.
         setCurrentSpeaker('suspect');
         let answerText: string;
         if (interrogationModeRef.current === 'auto') {
@@ -647,7 +504,7 @@ export default function App() {
           answerResolverRef.current = null;
         }
         if (cancelRef.current) break;
-        if (!answerText.trim()) break;  // pusta odpowiedź = przerwanie pętli
+        if (!answerText.trim()) break; // pusta odpowiedź = przerwanie pętli
 
         const suspectMsg: Message = {
           id: Math.random().toString(),
@@ -667,14 +524,16 @@ export default function App() {
         lastSuspectId = targetId;
         questionIdx += 1;
 
-        await sleep(600);  // krótka pauza przed analizą
+        await sleep(600); // krótka pauza przed analizą
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Session loop error:', err);
+      const e = asErrorLike(err);
+      const detail = e.error?.message ?? e.message;
       const msg =
-        err?.status === 429
-          ? `Limit API (429). Odczekaj ~1 min i kliknij "Wznów przesłuchanie" poniżej. ${err?.error?.message ?? err?.message ?? ''}`
-          : `Błąd: ${err?.error?.message ?? err?.message ?? String(err)} — kliknij "Wznów przesłuchanie", aby kontynuować od bieżącego miejsca.`;
+        e.status === 429
+          ? `Limit API (429). Odczekaj ~1 min i kliknij "Wznów przesłuchanie" poniżej. ${detail ?? ''}`
+          : `Błąd: ${detail ?? String(err)} — kliknij "Wznów przesłuchanie", aby kontynuować od bieżącego miejsca.`;
       setErrorMsg(msg);
     } finally {
       sessionRunningRef.current = false;
@@ -698,7 +557,11 @@ export default function App() {
 
   // Oś czasu z faktów sesji: pasma to pobyty, kropki to chwile. Liczona od nowa po każdej odpowiedzi.
   const factTimeline = useMemo(
-    () => timelineFromFacts(sessionClaims(), caseData, sessionEvidence().registry, { findings: sessionFindings(), evidenceFacts: sessionEvidence().facts }),
+    () =>
+      timelineFromFacts(sessionClaims(), caseData, sessionEvidence().registry, {
+        findings: sessionFindings(),
+        evidenceFacts: sessionEvidence().facts,
+      }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [messages, caseData, verdictReasoning]
   );
@@ -713,8 +576,7 @@ export default function App() {
         registry: sessionEvidence().registry,
         messages,
       }),
-    // Ustalenia są przeliczane po każdej odpowiedzi i przy werdykcie.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ustalenia sesji zmieniają się z odpowiedziami i werdyktem
     [messages, caseData, verdictReasoning]
   );
   // Chwila z zeznania potwierdzona dowodem o tej samej porze to jedna kropka.
@@ -770,8 +632,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timelineRanges, visibleTimelineEvents, verdictReasoning]);
 
-  // Najechanie na węzeł grafu albo pin mapy podświetla elementy osi czasu: dowody po id, miejsca po nazwie,
-  // osobę po kolorze.
+  // Najechanie na węzeł albo pin podświetla pasujące elementy osi czasu.
   const { highlightedEventIds, highlightedRangeIds } = useMemo(() => {
     const evIds = new Set<string>();
     const rgIds = new Set<string>();
@@ -815,7 +676,7 @@ export default function App() {
 
   const startSession = () => {
     if (step === 'splash') {
-      if (!selectedCase) return;  // wymaga wybranej sprawy
+      if (!selectedCase) return; // wymaga wybranej sprawy
       resetSessionUsage();
       initGraph();
       setStep('running');
@@ -823,10 +684,7 @@ export default function App() {
     runSession();
   };
 
-  /**
-   * Wznawia sesję po błędzie. Kolejny krok liczony jest z messagesRef, więc wystarczy ponownie wywołać
-   * runSession().
-   */
+  /** Wznawia sesję po błędzie. */
   const resumeSession = () => {
     setErrorMsg(null);
     runSession();
@@ -834,8 +692,7 @@ export default function App() {
 
   const resetSession = () => {
     cancelRef.current = true;
-    // Reset działa zawsze, także przy wiszącym zapytaniu do modelu — inaczej sessionRunningRef zostałby na
-    // `true`.
+    // Reset działa zawsze, także przy wiszącym zapytaniu do modelu — inaczej sessionRunningRef zostałby na `true`.
     sessionRunningRef.current = false;
     setIsLLMThinking(false);
     setIsSuspectThinking(false);
@@ -904,18 +761,13 @@ export default function App() {
   );
   // Nagłówek = suma kart.
   const tally = useMemo(
-    () => contradictionTally(contradictionList, caseData.suspects.map((s) => s.id)),
+    () =>
+      contradictionTally(
+        contradictionList,
+        caseData.suspects.map((s) => s.id)
+      ),
     [contradictionList, caseData]
   );
-
-  const STANDING_STYLES: Record<Standing, { card: string; text: string; label: string }> = {
-    accused: { card: 'border-rose-500/50 bg-rose-500/10', text: 'text-rose-400', label: '⚖ Zarzut' },
-    cleared: { card: 'border-emerald-500/30 bg-emerald-500/5', text: 'text-emerald-400', label: '✓ Brak podstaw do zarzutu' },
-    unresolved: { card: 'border-amber-500/30 bg-amber-500/5', text: 'text-amber-400', label: '? Materiał niejednoznaczny' },
-    not_interrogated: { card: 'border-slate-700 bg-slate-800/20', text: 'text-slate-400', label: '– Brak zeznań' },
-    // Awaria analizy ma osobny znacznik.
-    not_assessed: { card: 'border-indigo-500/40 bg-indigo-500/5', text: 'text-indigo-300', label: '⚙ Analiza niedostępna' },
-  };
 
   /** Nazwisko zamiast id w treści raportu. */
   const suspectName = (id: string) => caseData.suspects.find((s) => s.id === id)?.fullName ?? id;
@@ -933,1477 +785,207 @@ export default function App() {
     }
   }, []);
 
-  /** Chronologia sprawy z osi czasu, posortowana z uwzględnieniem północy. */
-  const chronology = useMemo(() => {
-    const start = (caseData.timelineConfig?.startHour ?? 0) * 60;
-    const order = (t: string) => {
-      const m = timeToMinutes(t);
-      return m === null ? Number.POSITIVE_INFINITY : (m - start + 1440) % 1440;
-    };
-    const known = (ids: string[]) => ids.filter((id) => caseData.suspects.some((s) => s.id === id));
-    const rows = [
-      ...timelineRanges.map((r) => ({
-        id: r.id,
-        time: `${r.openStart ? '…' : r.startTime}–${r.openEnd ? '…' : r.endTime}`,
-        sort: order(r.startTime),
-        label: (r.aliases ?? []).length > 0 ? `${r.label} (także: ${r.aliases!.join(', ')})` : r.label,
-        who: known(rangeWitnesses(r)),
-        source: 'testimony' as 'testimony' | 'evidence',
-        refutation: timelineRefutations[r.id] ?? null,
-        selfTimesDiffer: !!r.selfTimesDiffer,
-      })),
-      ...visibleTimelineEvents.map((e) => ({
-        id: e.id,
-        time: e.time,
-        sort: order(e.time),
-        label: e.label,
-        who: known(e.witnesses ?? []),
-        source: (e.source === 'evidence' ? 'evidence' : 'testimony') as 'testimony' | 'evidence',
-        refutation: timelineRefutations[e.id] ?? null,
-        selfTimesDiffer: false,
-      })),
-    ];
-    return rows.sort((a, b) => a.sort - b.sort);
-  }, [timelineRanges, visibleTimelineEvents, caseData, timelineRefutations]);
+  const chronology = useMemo(
+    () =>
+      buildChronology({
+        ranges: timelineRanges,
+        events: visibleTimelineEvents,
+        caseData,
+        refutations: timelineRefutations,
+      }),
+    [timelineRanges, visibleTimelineEvents, caseData, timelineRefutations]
+  );
+
+  /** Zapis faktów, ustaleń i protokołu do pliku (tryb `?debug=1`). */
+  const exportDiagnostics = () => {
+    try {
+      const dump = {
+        caseId: caseData.id,
+        exportedAt: new Date().toISOString(),
+        claims: sessionClaims(),
+        evidence: sessionEvidence(),
+        findings: sessionFindings(),
+        messages: messagesRef.current.map((m) => ({ ...m, timestamp: String(m.timestamp) })),
+        verdictReasoning,
+      };
+      const blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `diagnostyka-${caseData.caseCode || caseData.id}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      console.warn('[App] eksport diagnostyczny nieudany:', e);
+    }
+  };
 
   // ─── Ekran startowy ───
   if (step === 'splash') {
     return (
-      <div className="print:hidden h-screen overflow-hidden bg-slate-950 flex items-center justify-center p-4">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="max-w-7xl w-full max-h-full"
-        >
-          <div className="bg-slate-900/50 border border-slate-800 rounded-2xl overflow-hidden flex flex-col max-h-[96vh]">
-            {/* Nagłówek */}
-            <div className="p-4 border-b border-slate-800 bg-slate-950/60 flex items-center gap-3 shrink-0">
-              <div className="bg-cyan-600/20 p-2 rounded-lg border border-cyan-500/20">
-                <Gavel className="w-5 h-5 text-cyan-400" />
-              </div>
-              <div className="flex-1">
-                <p className="text-[9px] font-mono text-slate-500 uppercase tracking-widest">
-                  Wirtualny Prokurator
-                </p>
-                <h1 className="text-lg font-bold uppercase tracking-tight text-white font-display">
-                  Wybierz sprawę do przesłuchania
-                </h1>
-              </div>
-            </div>
-
-            {/* Błąd pamięci przeglądarki albo uwagi z migracji. */}
-            {storageNotice && (
-              <div className="mx-4 mt-4 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 shrink-0">
-                <AlertCircle className="w-3.5 h-3.5 text-amber-400 mt-0.5 shrink-0" />
-                <p className="text-[10px] leading-snug text-amber-100 flex-1">{storageNotice}</p>
-                <button
-                  type="button"
-                  onClick={() => setStorageNotice(null)}
-                  className="text-[9px] font-bold uppercase tracking-widest text-amber-400 hover:text-amber-200"
-                >
-                  Zamknij
-                </button>
-              </div>
-            )}
-
-            {/* Lista spraw przewija się we własnym obszarze. */}
-            <div className="p-4 border-b border-slate-800 min-h-0 flex flex-col">
-              <div className="flex items-center gap-2 mb-3 shrink-0">
-                <FileText className="w-3.5 h-3.5 text-slate-500" />
-                <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest">
-                  Dostępne sprawy ({allCases.length})
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setEditorState({ open: true, initial: null })}
-                  className="ml-auto flex items-center gap-1.5 px-3 py-1.5 bg-cyan-600/20 hover:bg-cyan-600/40 border border-cyan-500/30 rounded-lg text-[10px] font-bold uppercase tracking-widest text-cyan-300 transition-all"
-                >
-                  <Plus className="w-3 h-3" /> Dodaj własną sprawę
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-3 min-h-0 max-h-[46vh] overflow-y-auto custom-scrollbar pr-1">
-                {allCases.map((c) => {
-                  const isSelected = selectedCase?.id === c.id;
-                  const isExpanded = expandedSplashCase === c.id;
-                  const custom = isCustomCase(c.id);
-                  return (
-                    <div
-                      key={c.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => setSelectedCase(c)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          setSelectedCase(c);
-                        }
-                      }}
-                      className={cn(
-                        'group text-left p-4 rounded-xl border-2 transition-all cursor-pointer',
-                        isSelected
-                          ? 'border-cyan-500 bg-cyan-500/10 shadow-lg shadow-cyan-500/10'
-                          : 'border-slate-800 bg-slate-950/60 hover:border-slate-600'
-                      )}
-                    >
-                      <div className="flex items-center gap-2 mb-2">
-                        <span className="text-[9px] font-mono text-slate-500 uppercase tracking-widest">
-                          {c.caseCode}
-                        </span>
-                        {custom && (
-                          <span className="text-[8px] font-bold text-amber-400 uppercase tracking-widest bg-amber-500/10 border border-amber-500/30 rounded px-1.5 py-0.5">
-                            Własna
-                          </span>
-                        )}
-                        <span className="ml-auto flex items-center gap-1">
-                          {isSelected && (
-                            <span className="text-[9px] font-bold text-cyan-400 uppercase tracking-widest mr-1">
-                              ✓ Wybrana
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            title="Edytuj dane sprawy"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setEditorState({ open: true, initial: c });
-                            }}
-                            className={cn(
-                              'p-1.5 rounded-md text-slate-500 hover:text-cyan-300 hover:bg-slate-800 transition-all',
-                              'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100',
-                              isSelected && 'opacity-100'
-                            )}
-                          >
-                            <Pencil className="w-3 h-3" />
-                          </button>
-                          {custom && (
-                            <button
-                              type="button"
-                              title="Usuń własną wersję"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setConfirmDeleteId(c.id);
-                              }}
-                              className={cn(
-                                'p-1.5 rounded-md text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition-all',
-                                'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100',
-                                isSelected && 'opacity-100'
-                              )}
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          )}
-                        </span>
-                      </div>
-                      <p className="text-[15px] font-bold text-white font-display mb-1">{c.caseTitle}</p>
-                      <div
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setExpandedSplashCase(isExpanded ? null : c.id);
-                        }}
-                        className="cursor-pointer mb-2 group"
-                        title={isExpanded ? 'Kliknij aby zwinąć' : 'Kliknij aby rozwinąć'}
-                      >
-                        <p
-                          className={cn(
-                            'text-[10px] text-slate-400 leading-snug whitespace-pre-wrap group-hover:text-slate-300 transition-colors',
-                            !isExpanded && 'line-clamp-3'
-                          )}
-                        >
-                          {c.synopsis}
-                        </p>
-                        {!isExpanded && (
-                          <span className="text-[9px] font-mono italic text-slate-600 group-hover:text-cyan-400 transition-colors">
-                            …kliknij aby rozwinąć
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-3 text-[9px] font-mono text-slate-500 uppercase tracking-widest">
-                        <span className="flex items-center gap-1">
-                          <UsersIcon className="w-2.5 h-2.5" />{' '}
-                          {countLabel(c.suspects.length, 'osoba do przesłuchania', 'osoby do przesłuchania', 'osób do przesłuchania')}
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <FileText className="w-2.5 h-2.5" />{' '}
-                          {countLabel(c.keyEvidence.length, 'dowód', 'dowody', 'dowodów')}
-                        </span>
-                        <span className="ml-auto text-slate-600">{c.timelineConfig.displayDate}</span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Podgląd wybranej sprawy */}
-            {selectedCase && (
-              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                <div className="grid grid-cols-2 gap-0 border-b border-slate-800 min-h-0">
-                  <div className="p-4 border-r border-slate-800 overflow-y-auto custom-scrollbar max-h-[220px]">
-                    <div className="flex items-center gap-2 mb-2">
-                      <FileText className="w-3.5 h-3.5 text-slate-500" />
-                      <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest">
-                        Opis Zdarzenia
-                      </span>
-                    </div>
-                    <p className="text-[12px] text-slate-300 leading-relaxed">{selectedCase.synopsis}</p>
-                  </div>
-                  <div className="p-4 overflow-y-auto custom-scrollbar max-h-[220px]">
-                    <div className="flex items-center gap-2 mb-2">
-                      <User className="w-3.5 h-3.5 text-slate-500" />
-                      <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest">
-                        Osoby do przesłuchania ({selectedCase.suspects.length})
-                      </span>
-                    </div>
-                    <div className="space-y-2">
-                      {selectedCase.suspects.map((s) => {
-                        const dotColor = suspectDotBg(s.color);
-                        const textColor = suspectTextColor(s.color);
-                        return (
-                          <div key={s.id} className="bg-slate-950/60 border border-slate-800 rounded-lg p-2.5">
-                            <div className="flex items-center gap-2">
-                              <div className={cn('w-2 h-2 rounded-full shrink-0', dotColor)} />
-                              <span className={cn('text-[9px] font-bold uppercase tracking-widest', textColor)}>
-                                {s.id}
-                              </span>
-                              <span className="text-[12px] font-bold text-slate-100">{s.fullName}</span>
-                              <span className="text-[10px] text-slate-500 ml-auto truncate">{s.role}</span>
-                            </div>
-                            <p className="text-[10px] text-slate-400 mt-1.5 leading-snug line-clamp-2">
-                              {s.publicProfile}
-                            </p>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Ustawienia trybu i start */}
-            <div className="p-4 bg-slate-950/30 flex items-center gap-3 shrink-0 border-t border-slate-800">
-              <div className="flex items-center gap-2 bg-slate-900/40 border border-slate-800 rounded-lg px-3 py-2">
-                <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest">Tryb</span>
-                <div className="flex bg-slate-950/80 rounded-lg border border-slate-800 overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => hasTestScenario && setInterrogationMode('auto')}
-                    disabled={!hasTestScenario}
-                    title={hasTestScenario ? undefined : 'Ta sprawa nie ma scenariusza testowego — dostępny tylko tryb ręczny'}
-                    className={cn(
-                      'px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
-                      !hasTestScenario
-                        ? 'opacity-30 cursor-not-allowed text-slate-500'
-                        : interrogationMode === 'auto'
-                          ? 'bg-cyan-500 text-white'
-                          : 'text-slate-400 hover:text-slate-200'
-                    )}
-                  >
-                    <Bot className="w-3 h-3" /> Auto
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setInterrogationMode('manual')}
-                    className={cn(
-                      'px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
-                      interrogationMode === 'manual'
-                        ? 'bg-cyan-500 text-white'
-                        : 'text-slate-400 hover:text-slate-200'
-                    )}
-                  >
-                    <MessageSquare className="w-3 h-3" /> Ręczny
-                  </button>
-                </div>
-              </div>
-              {interrogationMode === 'auto' && (
-                <div className="flex items-center gap-2 bg-slate-900/40 border border-slate-800 rounded-lg px-3 py-2">
-                  <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest">Prędkość</span>
-                  <input
-                    type="range"
-                    min={500}
-                    max={5000}
-                    step={500}
-                    value={autoDelayMs}
-                    onChange={(e) => setAutoDelayMs(Number(e.target.value))}
-                    className="w-32 accent-cyan-500"
-                  />
-                  <span className="text-[10px] font-mono text-slate-400">{(autoDelayMs / 1000).toFixed(1)}s</span>
-                </div>
-              )}
-              <div className="w-px h-8 bg-slate-800 shrink-0" />
-              <div className="ml-auto flex items-center gap-3">
-                {!selectedCase && (
-                  <span className="text-[10px] font-mono text-amber-400 uppercase tracking-widest">
-                    ← wybierz sprawę
-                  </span>
-                )}
-                <button
-                  onClick={startSession}
-                  disabled={!selectedCase}
-                  className={cn(
-                    'font-bold py-3 px-6 rounded-xl transition-all uppercase tracking-widest shadow-lg flex items-center justify-center gap-2 shrink-0',
-                    selectedCase
-                      ? 'bg-cyan-600 hover:bg-cyan-500 text-white shadow-cyan-500/10'
-                      : 'bg-slate-800 text-slate-600 cursor-not-allowed'
-                  )}
-                >
-                  <Play className="w-4 h-4 fill-current" /> Rozpocznij Przesłuchanie
-                </button>
-              </div>
-            </div>
-          </div>
-        </motion.div>
-
-        {/* Edytor spraw (JSON) */}
-        <AnimatePresence>
-          {editorState.open && (
-            <CaseEditor
-              initialCase={editorState.initial}
-              // Zajęte kody spraw, żeby edytor nie zaproponował powtórzonego.
-              existingCodes={allCases
-                .filter((c) => c.id !== editorState.initial?.id)
-                .map((c) => c.caseCode)}
-              onSave={saveCustomCase}
-              onClose={() => setEditorState({ open: false, initial: null })}
-            />
-          )}
-        </AnimatePresence>
-
-        {/* Potwierdzenie usunięcia sprawy */}
-        <AnimatePresence>
-          {confirmDeleteId && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 z-[250] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-6"
-              onClick={() => setConfirmDeleteId(null)}
-            >
-              <motion.div
-                initial={{ scale: 0.9, y: 10 }}
-                animate={{ scale: 1, y: 0 }}
-                onClick={(e) => e.stopPropagation()}
-                className="pulse-danger max-w-sm w-full bg-slate-900 border border-rose-500/30 rounded-2xl p-6 text-center shadow-2xl shadow-rose-500/10"
-              >
-                <div className="bg-rose-500/20 w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <Trash2 className="w-5 h-5 text-rose-400" />
-                </div>
-                <p className="text-white font-bold font-display mb-2">Usunąć własną wersję sprawy?</p>
-                <p className="text-slate-400 text-xs mb-6">
-                  Wbudowana wersja zostanie przywrócona, jeśli istnieje. Tej operacji nie można cofnąć.
-                </p>
-                <div className="flex gap-3">
-                  <button
-                    onClick={() => setConfirmDeleteId(null)}
-                    className="flex-1 px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold uppercase tracking-widest transition-all"
-                  >
-                    Anuluj
-                  </button>
-                  <button
-                    onClick={() => {
-                      deleteCustomCase(confirmDeleteId);
-                      setConfirmDeleteId(null);
-                    }}
-                    className="flex-1 px-4 py-2.5 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-xl text-xs font-bold uppercase tracking-widest transition-all"
-                  >
-                    Usuń
-                  </button>
-                </div>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
+      <CaseSelectionScreen
+        allCases={allCases}
+        selectedCase={selectedCase}
+        setSelectedCase={setSelectedCase}
+        expandedSplashCase={expandedSplashCase}
+        setExpandedSplashCase={setExpandedSplashCase}
+        isCustomCase={isCustomCase}
+        storageNotice={storageNotice}
+        setStorageNotice={setStorageNotice}
+        editorState={editorState}
+        setEditorState={setEditorState}
+        saveCustomCase={saveCustomCase}
+        confirmDeleteId={confirmDeleteId}
+        setConfirmDeleteId={setConfirmDeleteId}
+        deleteCustomCase={deleteCustomCase}
+        interrogationMode={interrogationMode}
+        setInterrogationMode={setInterrogationMode}
+        hasTestScenario={hasTestScenario}
+        autoDelayMs={autoDelayMs}
+        setAutoDelayMs={setAutoDelayMs}
+        startSession={startSession}
+      />
     );
   }
 
   // ─── Widok przesłuchania ───
   return (
     <>
-    <div className="print:hidden h-screen bg-slate-950 text-slate-200 font-sans selection:bg-cyan-500/30 overflow-hidden flex flex-col">
-      {/* Górny pasek */}
-      <header className="h-14 border-b border-slate-800 bg-slate-900/50 backdrop-blur-md flex items-center justify-between px-6 z-50 shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="w-3 h-3 rounded-full bg-cyan-500 animate-pulse shadow-[0_0_8px_rgba(6,182,212,0.6)]" />
-          <div>
-            <h1 className="text-sm font-bold tracking-tight uppercase text-slate-100 font-display">
-              Wirtualny Prokurator{' '}
-              <span className="text-cyan-500 font-mono text-xs ml-2">[v1.0]</span>
-            </h1>
-            <p className="text-[9px] text-slate-500 uppercase tracking-widest font-mono">
-              System AI • Analiza Zeznań w Czasie Rzeczywistym
-            </p>
-          </div>
-        </div>
+      <div className="print:hidden min-h-screen lg:h-screen app-bg text-slate-200 font-sans lg:overflow-hidden flex flex-col">
+        <SessionHeader
+          caseData={caseData}
+          currentPhase={currentPhase}
+          questionCount={questionCount}
+          isLLMThinking={isLLMThinking}
+          agentStep={agentStep}
+          isDebug={isDebug}
+          onExportDiagnostics={exportDiagnostics}
+          onOpenReport={() => setStep('summary')}
+        />
 
-        <div className="flex items-center gap-6">
-          <div className="flex items-center gap-6 text-[10px] font-mono text-slate-400">
-            <div className="flex flex-col items-end">
-              <span className="text-cyan-400 font-bold">
-                {(() => {
-                  const phaseLabels: Record<InterrogationPhase, string> = {
-                    pouczenie: 'FAZA 1/6: POUCZENIE',
-                    swobodna_wypowiedz: 'FAZA 2/6: SWOBODNA WYPOWIEDŹ',
-                    pytania_szczegolowe: 'FAZA 3/6: PYTANIA SZCZEGÓŁOWE',
-                    konfrontacja: 'FAZA 4/6: KONFRONTACJA',
-                    doprecyzowanie: 'FAZA 5/6: DOPRECYZOWANIE',
-                    werdykt: 'FAZA 6/6: WERDYKT',
-                  };
-                  return phaseLabels[currentPhase];
-                })()}
-              </span>
-              <span className={cn('uppercase', isLLMThinking ? 'text-amber-400 animate-pulse' : 'text-slate-500')}>
-                PYTANIA: {questionCount.toString().padStart(2, '0')} •{' '}
-                {isLLMThinking
-                  ? agentStep === 'analyst' ? 'ANALITYK...'
-                  : agentStep === 'strategist' ? 'STRATEG...'
-                  : agentStep === 'questioner' ? 'FORMUŁUJE...'
-                  : agentStep === 'parser' ? 'PARSER...'
-                  : 'ANALIZA...'
-                  : 'STANDBY'}
-              </span>
+        {errorMsg && (
+          <SessionErrorBar message={errorMsg} onResume={resumeSession} onDismiss={() => setErrorMsg(null)} />
+        )}
+
+        {/* Graf po lewej, czat po prawej, oś czasu na dole */}
+        <main className="flex-1 flex lg:overflow-hidden min-h-0">
+          <div className="flex-1 flex flex-col lg:overflow-hidden min-w-0">
+            {/* Góra: graf i czat */}
+            <div className="flex-1 flex flex-col lg:grid lg:grid-cols-12 gap-0 lg:overflow-hidden border-b border-slate-800 min-h-0">
+              <EvidencePanel
+                activeView={activeView}
+                setActiveView={setActiveView}
+                graphScope={graphScope}
+                setGraphScope={setGraphScope}
+                nodes={nodes}
+                links={links}
+                caseData={caseData}
+                activeSuspectTab={activeSuspectTab}
+                focusedNodeId={focusedNodeId}
+                focusSeq={focusSeq}
+                setHoveredGraphNodeId={setHoveredGraphNodeId}
+                messages={messages}
+                locationMentions={locationMentions}
+                setHoveredMapMarker={setHoveredMapMarker}
+              />
+
+              <ChatPanel
+                suspects={suspects}
+                messages={messages}
+                activeSuspectTab={activeSuspectTab}
+                setActiveSuspectTab={setActiveSuspectTab}
+                activeSuspectTarget={activeSuspectTarget}
+                profileExpanded={profileExpanded}
+                setProfileExpanded={setProfileExpanded}
+                isLLMThinking={isLLMThinking}
+                agentStep={agentStep}
+                chatContainerRef={chatContainerRef}
+                caseData={caseData}
+                setActiveView={setActiveView}
+                setFocusedNodeId={setFocusedNodeId}
+                currentPhase={currentPhase}
+                isGeneratingReasoning={isGeneratingReasoning}
+                assessments={assessments}
+                verdictReasoning={verdictReasoning}
+                awaitingAnswer={awaitingAnswer}
+                inputText={inputText}
+                setInputText={setInputText}
+                submitManualAnswer={submitManualAnswer}
+                isSuspectThinking={isSuspectThinking}
+                autoDelayMs={autoDelayMs}
+                currentSpeaker={currentSpeaker}
+                verdict={verdict}
+                isPlaying={isPlaying}
+              />
             </div>
-          </div>
-          {/* Tryb diagnostyczny (?debug=1): zapis faktów, rejestru, ustaleń i protokołu do pliku. */}
-          {isDebug && (
-            <button
-              onClick={() => {
-                try {
-                  const dump = {
-                    caseId: caseData.id,
-                    exportedAt: new Date().toISOString(),
-                    claims: sessionClaims(),
-                    evidence: sessionEvidence(),
-                    findings: sessionFindings(),
-                    messages: messagesRef.current.map((m) => ({ ...m, timestamp: String(m.timestamp) })),
-                    verdictReasoning,
-                  };
-                  const blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `diagnostyka-${caseData.caseCode || caseData.id}.json`;
-                  a.click();
-                  URL.revokeObjectURL(url);
-                } catch (e) {
-                  console.warn('[App] eksport diagnostyczny nieudany:', e);
-                }
-              }}
-              className="bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded border border-slate-600 text-[10px] font-bold uppercase tracking-widest transition-all"
-              title="Zapisz fakty, ustalenia i protokół do pliku (diagnostyka)"
-            >
-              Eksport faktów
-            </button>
-          )}
-          <button
-            onClick={() => setStep('summary')}
-            className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 px-4 py-1.5 rounded border border-rose-500/30 text-[10px] font-bold uppercase tracking-widest flex items-center gap-2 transition-all"
-          >
-            <Gavel className="w-3 h-3" /> Raport
-          </button>
-        </div>
-      </header>
 
-      {/* Pasek błędu */}
-      {errorMsg && (
-        <div className="bg-rose-950/40 border-b border-rose-500/30 px-6 py-2 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3 text-rose-300 text-xs">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span className="font-mono">{errorMsg}</span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={resumeSession}
-              className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 px-3 py-1 rounded border border-rose-500/30 text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5 transition-all"
+            {/* Dół: oś czasu (`isolate` trzyma jej nakładki pod oknami raportu) */}
+            <section
+              aria-label="Oś czasu"
+              className="h-60 shrink-0 isolate border-t border-slate-800 bg-slate-900/30 px-6 py-3 overflow-x-auto lg:overflow-visible"
             >
-              <Play className="w-3 h-3" /> Wznów przesłuchanie
-            </button>
-            <button
-              onClick={() => setErrorMsg(null)}
-              className="text-rose-400 hover:text-white text-[10px] font-bold uppercase tracking-widest px-2"
-            >
-              Zamknij
-            </button>
+              <div className="min-w-[56rem] lg:min-w-0 h-full">
+                <CaseTimeline
+                  events={timelineView.events}
+                  ranges={timelineView.ranges}
+                  config={caseData.timelineConfig}
+                  suspectNames={suspectNames}
+                  refutations={timelineRefutations}
+                  highlightActive={!!hoveredGraphNodeId || !!hoveredMapMarker}
+                  highlightedEventIds={highlightedEventIds}
+                  highlightedRangeIds={highlightedRangeIds}
+                  focusWitnessId={activeSuspectTab}
+                  important={timelineImportant}
+                />
+              </div>
+            </section>
           </div>
-        </div>
+        </main>
+
+        <VerdictModal
+          verdict={verdict}
+          verdictReasoning={verdictReasoning}
+          isGeneratingReasoning={isGeneratingReasoning}
+          caseData={caseData}
+          isDebug={isDebug}
+          onOpenReport={() => {
+            setVerdict(null);
+            setStep('summary');
+          }}
+          onPrint={() => setPrintView(true)}
+        />
+
+        <ReportModal
+          open={step === 'summary'}
+          caseData={caseData}
+          verdict={verdict}
+          verdictReasoning={verdictReasoning}
+          questionCount={questionCount}
+          coverage={coverage}
+          tally={tally}
+          assessments={assessments}
+          contradictionList={contradictionList}
+          chronology={chronology}
+          suspectName={suspectName}
+          isDebug={isDebug}
+          onPrint={() => setPrintView(true)}
+          onReset={resetSession}
+          onBack={() => setStep('running')}
+        />
+      </div>
+      {printView && (
+        <PrintableProtocol
+          caseData={caseData}
+          messages={messages}
+          nodes={nodes}
+          links={links}
+          locationMentions={locationMentions}
+          verdict={verdict}
+          verdictReasoning={verdictReasoning}
+          questionCount={questionCount}
+          onClose={() => setPrintView(false)}
+        />
       )}
-
-      {/* Graf po lewej, czat po prawej, oś czasu na dole */}
-      <main className="flex-1 flex overflow-hidden min-h-0">
-        <div className="flex-1 flex flex-col overflow-hidden min-w-0">
-          {/* Góra: graf i czat */}
-          <div className="flex-1 grid grid-cols-12 gap-0 overflow-hidden border-b border-slate-800 min-h-0">
-            {/* Panel grafu (2/3 szerokości) */}
-            {/* `isolate` trzyma z-indexy panelu (przełączniki, Leaflet) pod oknami raportu. */}
-            <div className="col-span-8 relative isolate overflow-hidden border-r border-slate-800 bg-slate-950/20 min-w-0">
-              {/* Pasek przełączników nad grafem i mapą, żeby nie zasłaniał legendy. */}
-              <div className="absolute inset-0 p-3 flex flex-col gap-2">
-                <div className="shrink-0 flex flex-wrap items-center gap-2">
-                  <div className="flex items-center bg-slate-950/90 rounded-lg border border-slate-700 overflow-hidden">
-                    <span className="pl-3 pr-1 text-[8px] font-bold text-slate-500 uppercase tracking-widest select-none">
-                      Widok
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setActiveView('graph')}
-                      className={cn(
-                        'px-3 py-1 text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
-                        activeView === 'graph' ? 'bg-cyan-500 text-white' : 'text-slate-400 hover:text-slate-200'
-                      )}
-                    >
-                      <Network className="w-3.5 h-3.5" /> Graf
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveView('map')}
-                      className={cn(
-                        'px-3 py-1 text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
-                        activeView === 'map' ? 'bg-cyan-500 text-white' : 'text-slate-400 hover:text-slate-200'
-                      )}
-                    >
-                      <MapIcon className="w-3.5 h-3.5" /> Mapa
-                    </button>
-                  </div>
-                  {/* Zakres grafu — jeden świadek albo cały materiał. */}
-                  {activeView === 'graph' && (
-                    <div className="flex items-center bg-slate-950/90 rounded-lg border border-slate-700 overflow-hidden">
-                      <span className="pl-3 pr-1 text-[8px] font-bold text-slate-500 uppercase tracking-widest select-none">
-                        Zakres
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setGraphScope('suspect')}
-                        className={cn(
-                          'px-3 py-1 text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
-                          graphScope === 'suspect' ? 'bg-cyan-500 text-white' : 'text-slate-400 hover:text-slate-200'
-                        )}
-                      >
-                        <User className="w-3.5 h-3.5" /> Karta świadka
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setGraphScope('all')}
-                        className={cn(
-                          'px-3 py-1 text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
-                          graphScope === 'all' ? 'bg-cyan-500 text-white' : 'text-slate-400 hover:text-slate-200'
-                        )}
-                      >
-                        <UsersIcon className="w-3.5 h-3.5" /> Wszyscy
-                      </button>
-                    </div>
-                  )}
-                </div>
-                <div className="flex-1 min-h-0 w-full relative bg-slate-900/40 rounded-xl overflow-hidden border border-slate-800">
-                  {activeView === 'graph' ? (() => {
-                    // Tryb „Wszyscy” pokazuje powiązania między świadkami.
-                    const allScope = graphScope === 'all';
-                    // Graf pokazuje tylko najważniejsze fakty — ta sama reguła co na osi czasu (`keyInfo`).
-                    const essential = (n: (typeof nodes)[number]) => isKeyNode(n, caseData, !allScope);
-                    // Na karcie osoby kolor dowodu dotyczy tylko tej osoby.
-                    const forCard = (n: (typeof nodes)[number]) => (allScope ? n : evidenceForPerson(n, activeSuspectTab));
-                    const pool = (
-                      allScope
-                        ? nodes
-                        : nodes.filter((n) => n.id === 'victim' || n.id === activeSuspectTab || n.suspects.includes(activeSuspectTab))
-                    ).map(forCard);
-                    const visibleNodes = pool.filter((n) => n.id === 'victim' || n.id === activeSuspectTab || essential(n));
-                    const visibleNodeIds = new Set(visibleNodes.map((n) => n.id));
-                    const visibleLinks = links.filter((l) => {
-                      const s = typeof l.source === 'string' ? l.source : (l.source as any).id;
-                      const t = typeof l.target === 'string' ? l.target : (l.target as any).id;
-                      return visibleNodeIds.has(s) && visibleNodeIds.has(t);
-                    });
-                    // Węzeł bez krawędzi na tej karcie łączymy z przesłuchiwanym.
-                    if (!allScope && visibleNodeIds.has(activeSuspectTab)) {
-                      const linkedIds = new Set<string>();
-                      for (const l of visibleLinks) {
-                        linkedIds.add(typeof l.source === 'string' ? l.source : (l.source as any).id);
-                        linkedIds.add(typeof l.target === 'string' ? l.target : (l.target as any).id);
-                      }
-                      for (const n of visibleNodes) {
-                        if (n.id === 'victim' || n.id === activeSuspectTab || linkedIds.has(n.id)) continue;
-                        visibleLinks.push({ source: activeSuspectTab, target: n.id, type: 'relates' });
-                      }
-                    }
-                    const activeSuspectName = (() => {
-                      if (allScope) return undefined;
-                      const s = caseData.suspects.find((s) => s.id === activeSuspectTab);
-                      return s ? lastName(s.fullName) : undefined;
-                    })();
-                    return (
-                      <TestimonyGraphCytoscape
-                        nodes={visibleNodes}
-                        links={visibleLinks}
-                        focusedNodeId={focusedNodeId}
-                        focusSeq={focusSeq}
-                        scope={graphScope}
-                        caseData={caseData}
-                        activeSuspectName={activeSuspectName}
-                        onNodeHover={setHoveredGraphNodeId}
-                      />
-                    );
-                  })() : (
-                    <CaseMap
-                      caseData={caseData}
-                      citedTargets={evidenceTargets(messages)}
-                      locationMentions={locationMentions}
-                      onMarkerHover={setHoveredMapMarker}
-                    />
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Panel czatu (1/3 szerokości) */}
-            <div className="col-span-4 bg-slate-900/30 flex flex-col min-h-0 min-w-0">
-              {/* Zakładki podejrzanych */}
-              <div className="p-2 bg-slate-950/50 border-b border-slate-800 flex gap-1 shrink-0 overflow-x-auto no-scrollbar">
-                <style dangerouslySetInnerHTML={{ __html: `.no-scrollbar::-webkit-scrollbar{display:none}.no-scrollbar{-ms-overflow-style:none;scrollbar-width:none}` }} />
-                {suspects.map((s) => {
-                  const hasMessages = messages.filter((m) => m.suspectId === s.id).length > 0;
-                  const dotColor = suspectDotBg(s.color);
-                  return (
-                    <button
-                      key={s.id}
-                      onClick={() => setActiveSuspectTab(s.id)}
-                      className={cn(
-                        'px-3 py-2 rounded-lg text-[9px] font-bold uppercase transition-all flex items-center gap-2 whitespace-nowrap border relative',
-                        activeSuspectTab === s.id
-                          ? suspectActiveTab(s.color)
-                          : 'text-slate-500 border-transparent hover:text-slate-400 hover:bg-slate-800/50'
-                      )}
-                    >
-                      <div className={cn('w-1.5 h-1.5 rounded-full', dotColor)} />
-                      {lastName(s.fullName)}
-                      {hasMessages && (
-                        <div className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-cyan-400 border border-slate-950 animate-pulse" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Profil wybranego podejrzanego */}
-              {(() => {
-                const currentSuspect = suspects.find((s) => s.id === activeSuspectTab);
-                if (!currentSuspect) return null;
-                const accent = suspectAccent(currentSuspect.color);
-                return (
-                  <button
-                    onClick={() => setProfileExpanded((v) => !v)}
-                    className={cn(
-                      'border-b border-slate-800 px-3 py-2 text-left transition-all flex flex-col gap-1 shrink-0',
-                      accent
-                    )}
-                  >
-                    <div className="flex items-center gap-2">
-                      <MessageSquare className="w-3 h-3" />
-                      <span className="text-[10px] font-bold uppercase tracking-widest">
-                        {activeSuspectTab === activeSuspectTarget ? '⚡ Pytany: ' : '👤 '}
-                        {currentSuspect.fullName} — {currentSuspect.role}
-                      </span>
-                      <span className="ml-auto text-[10px]">{profileExpanded ? '▴' : '▾'}</span>
-                      {isLLMThinking && (
-                        <span className="text-[9px] font-mono text-amber-400 animate-pulse">
-                          {agentStep === 'analyst' ? 'ANALITYK...'
-                          : agentStep === 'strategist' ? 'STRATEG...'
-                          : agentStep === 'questioner' ? 'FORMUŁUJE...'
-                          : 'AI...'}
-                        </span>
-                      )}
-                    </div>
-                    {profileExpanded && (
-                      <p className="text-[10px] text-slate-300 leading-snug pt-1 border-t border-slate-700/50">
-                        {currentSuspect.publicProfile}
-                      </p>
-                    )}
-                  </button>
-                );
-              })()}
-
-              {/* Lista wiadomości */}
-              <div
-                ref={chatContainerRef}
-                className="flex-1 overflow-y-auto p-4 space-y-5 custom-scrollbar scroll-smooth min-h-0"
-              >
-                <AnimatePresence initial={false}>
-                  {messages
-                    .filter((m) => m.suspectId === activeSuspectTab)
-                    .slice(-30)
-                    .map((m) => {
-                      const suspect = suspects.find((s) => s.id === m.suspectId);
-                      const isProsecutor = m.sender === 'prosecutor';
-                      const citedEv = m.citedEvidenceId
-                        ? caseData.keyEvidence.find((e) => e.id === m.citedEvidenceId)
-                        : undefined;
-                      const textParts = isProsecutor ? splitQuotes(m.text) : null;
-
-                      return (
-                        <motion.div
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          key={m.id}
-                          className={cn(
-                            'flex flex-col gap-1.5 w-full',
-                            isProsecutor ? 'items-start' : 'items-end text-right'
-                          )}
-                        >
-                          <div className="flex items-center gap-2 px-1">
-                            <span className="text-[8px] font-mono uppercase text-slate-500 font-bold tracking-widest flex items-center gap-1.5">
-                              {isProsecutor ? (
-                                <>
-                                  <Shield className="w-2.5 h-2.5 text-cyan-500" /> PROKURATOR
-                                </>
-                              ) : (
-                                <>
-                                  <User className="w-2.5 h-2.5 text-slate-400" />{' '}
-                                  {lastName(suspect?.fullName ?? '')}
-                                </>
-                              )}
-                            </span>
-                          </div>
-
-                          {/* Karta dowodu przy pytaniu prokuratora */}
-                          {isProsecutor && citedEv && (
-                            <FlaggedCard
-                              variant="evidence"
-                              icon={<FileText className="w-3 h-3 text-rose-400" />}
-                              label={`Dowód konfrontacji [${citedEv.id}]`}
-                              // Kliknięcie dowodu przełącza na graf i ustawia fokus.
-                              onActivate={() => {
-                                setActiveView('graph');
-                                setFocusedNodeId(citedEv.id);
-                              }}
-                            >
-                              <p className="font-bold leading-snug">
-                                {citedEv.label}
-                                {citedEv.time && (
-                                  <span className="text-rose-300/70 font-mono ml-1.5">• godz. {citedEv.time}</span>
-                                )}
-                              </p>
-                              <p className="text-rose-200/80 leading-snug mt-0.5">{citedEv.description}</p>
-                            </FlaggedCard>
-                          )}
-
-                          {/* Nota o sprzeczności bez konkretnego dowodu */}
-                          {isProsecutor && !citedEv && m.contradictionNote && (
-                            <FlaggedCard
-                              variant="contradiction"
-                              icon={<AlertCircle className="w-3 h-3 text-amber-400" />}
-                              label="Wykryta sprzeczność"
-                            >
-                              {m.contradictionNote}
-                            </FlaggedCard>
-                          )}
-
-                          <div
-                            className={cn(
-                              'max-w-[95%] p-3 rounded-lg text-[11px] leading-relaxed font-sans text-left',
-                              isProsecutor
-                                ? m.isContradiction
-                                  ? 'bg-rose-950/40 text-rose-200 border border-rose-500/30'
-                                  : 'bg-slate-800 text-slate-200 border border-slate-700/50'
-                                : 'bg-slate-950 border border-slate-800 text-slate-400 italic'
-                            )}
-                          >
-                            {isProsecutor && textParts
-                              ? textParts.map((part, i, all) => {
-                                  // Godzina w nawiasie i interpunkcja za cytatem zostają w ramce.
-                                  const tail = (k: number) =>
-                                    all[k] && !all[k].quoted ? /^\s*(?:\([^)]*\))?[.,;:!?]*/.exec(all[k].text)?.[0] ?? '' : '';
-                                  const prevBlock =
-                                    i > 0 &&
-                                    all[i - 1].quoted &&
-                                    messages.some((x) => x.sender === 'suspect' && quoteAppearsInText(all[i - 1].text, x.text)) &&
-                                    !caseData.keyEvidence.some(
-                                      (e) => quoteAppearsInText(all[i - 1].text, e.label ?? '') || quoteAppearsInText(all[i - 1].text, e.description ?? '')
-                                    );
-                                  if (part.quoted) {
-                                    const quoted = part.text;
-                                    // Nazwa albo opis dowodu to nie zeznanie.
-                                    const fromEvidence = caseData.keyEvidence.some(
-                                      (e) => quoteAppearsInText(quoted, e.label ?? '') || quoteAppearsInText(quoted, e.description ?? '')
-                                    );
-                                    if (fromEvidence) {
-                                      return (
-                                        <span key={i} className="text-rose-200 font-semibold">
-                                          „{quoted}"
-                                        </span>
-                                      );
-                                    }
-                                    // Podpis, czyje to słowa — szukamy w wypowiedziach sprzed pytania, najpierw
-                                    // dosłownie.
-                                    const sourceId = quoteSpeaker(quoted, messages.slice(0, messages.indexOf(m)), m.suspectId);
-                                    const source = caseData.suspects.find((s) => s.id === sourceId);
-                                    // Cytat spoza zeznań zostaje w tekście bez ramki.
-                                    if (!source) return <span key={i}>„{quoted}"</span>;
-                                    return (
-                                      <blockquote
-                                        key={i}
-                                        className="border-l-2 border-amber-500/50 bg-amber-500/10 px-2 py-1 my-1 text-amber-100 italic block"
-                                      >
-                                        {source && (
-                                          <span className="block not-italic select-none text-[9px] font-mono uppercase tracking-widest text-amber-400/80 mb-0.5">
-                                            {source.id === m.suspectId ? 'Z zeznań tej osoby' : `Z zeznań: ${source.fullName}`}
-                                          </span>
-                                        )}
-                                        {quoted}
-                                        {tail(i + 1).trim() && <span className="not-italic text-amber-200/80">{tail(i + 1)}</span>}
-                                      </blockquote>
-                                    );
-                                  }
-                                  const rest = prevBlock ? part.text.slice(tail(i).length) : part.text;
-                                  return rest ? <span key={i}>{rest}</span> : null;
-                                })
-                              : m.text}
-                          </div>
-                          {/* Stan odpowiedzi: wymijająca albo bez wyodrębnionych faktów. */}
-                          {!isProsecutor && (m.isEvasive || m.factsMissing) && (
-                            <div className="flex flex-wrap justify-end gap-1.5 px-1">
-                              {m.isEvasive && (
-                                <span className="text-[8px] font-mono uppercase tracking-widest px-1.5 py-0.5 rounded border border-amber-500/40 text-amber-400 bg-amber-500/10">
-                                  Odpowiedź wymijająca
-                                </span>
-                              )}
-                              {m.factsMissing && (
-                                <span
-                                  className="text-[8px] font-mono uppercase tracking-widest px-1.5 py-0.5 rounded border border-slate-600 text-slate-400 bg-slate-800/60"
-                                  title="Odpowiedź zawierała konkrety, ale nie udało się z niej wyodrębnić faktów — nie ma jej w grafie ani na osi czasu."
-                                >
-                                  Nie wyodrębniono faktów
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </motion.div>
-                      );
-                    })}
-                </AnimatePresence>
-
-                {messages.filter((m) => m.suspectId === activeSuspectTab).length === 0 && (
-                  <div className="h-full flex flex-col items-center justify-center text-center opacity-10 py-20">
-                    <Activity className="w-12 h-12 mb-3 text-cyan-400" />
-                    <p className="text-xs uppercase tracking-[0.3em] font-display">Brak wiadomości</p>
-                  </div>
-                )}
-
-                {/* Stanowisko wobec osoby z tej zakładki. */}
-                {currentPhase === 'werdykt' &&
-                  (() => {
-                    if (isGeneratingReasoning) {
-                      return (
-                        <div className="rounded-lg border border-slate-700 bg-slate-800/40 p-3 text-left flex items-center gap-2">
-                          <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin" />
-                          <p className="text-[11px] text-slate-300">Prokurator analizuje materiał dowodowy…</p>
-                        </div>
-                      );
-                    }
-                    const a = assessments.find((x) => x.suspectId === activeSuspectTab);
-                    if (!a) return null;
-                    const style = STANDING_STYLES[a.standing];
-                    return (
-                      <div className={cn('rounded-lg border p-3 text-left', style.card)}>
-                        <p className={cn('text-[9px] font-bold uppercase tracking-widest mb-1', style.text)}>
-                          Stanowisko prokuratora — {style.label}
-                        </p>
-                        <p className="text-[11px] leading-snug text-slate-200">
-                          {closingStatement(a, caseData, verdictReasoning)}
-                        </p>
-                      </div>
-                    );
-                  })()}
-              </div>
-
-              {/* Pole odpowiedzi — widoczne, gdy aplikacja czeka na użytkownika. */}
-              {awaitingAnswer ? (() => {
-                const targetSuspect = suspects.find((s) => s.id === awaitingAnswer.targetId);
-                const targetName = targetSuspect?.fullName ?? '?';
-                return (
-                  <div className="border-t border-slate-800 bg-slate-950 p-3 space-y-2 shrink-0">
-                    <div className="flex items-center gap-2 text-[10px] uppercase font-mono tracking-widest text-amber-400">
-                      <MessageSquare className="w-3 h-3" />
-                      Odpowiada: <span className="text-amber-300 font-bold">{targetName}</span>
-                    </div>
-                    <textarea
-                      value={inputText}
-                      onChange={(e) => setInputText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                          e.preventDefault();
-                          submitManualAnswer();
-                        }
-                      }}
-                      placeholder={`Wpisz odpowiedź ${targetName.split(' ')[0]}…  (Ctrl+Enter wysyła)`}
-                      rows={3}
-                      className="w-full bg-slate-900 border border-slate-700 focus:border-cyan-500 focus:outline-none rounded p-2 text-[11px] text-slate-200 placeholder:text-slate-600 resize-none custom-scrollbar"
-                    />
-                    <button
-                      type="button"
-                      onClick={submitManualAnswer}
-                      disabled={!inputText.trim()}
-                      className="w-full bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-800 disabled:text-slate-600 text-white font-bold py-2 rounded text-[10px] uppercase tracking-widest flex items-center justify-center gap-2 transition-all"
-                    >
-                      <Send className="w-3 h-3" /> Wyślij odpowiedź
-                    </button>
-                  </div>
-                );
-              })() : (
-                <div className="p-3 border-t border-slate-800 bg-slate-950/70 shrink-0">
-                  <div className="flex items-center justify-center gap-2 text-[10px] font-mono uppercase tracking-widest">
-                    {isSuspectThinking ? (
-                      <span className="text-amber-400 animate-pulse">
-                        ⚡ Świadek zbiera myśli… ({(autoDelayMs / 1000).toFixed(1)}s + generacja AI)
-                      </span>
-                    ) : currentSpeaker === 'prosecutor' ? (
-                      <span className="text-cyan-400 animate-pulse">⚡ Prokurator formułuje pytanie…</span>
-                    ) : verdict ? (
-                      <span className="text-rose-400">⚖ Werdykt wydany — zobacz Raport</span>
-                    ) : !isPlaying && messages.length === 0 ? (
-                      <span className="text-slate-500">Gotowy do startu</span>
-                    ) : (
-                      <span className="text-slate-500">Sesja aktywna</span>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Dół: oś czasu */}
-          <footer className="h-60 shrink-0 border-t border-slate-800 bg-slate-900/30 px-6 py-3">
-            <CaseTimeline
-              events={timelineView.events}
-              ranges={timelineView.ranges}
-              config={caseData.timelineConfig}
-              suspectNames={suspectNames}
-              refutations={timelineRefutations}
-              highlightActive={!!hoveredGraphNodeId || !!hoveredMapMarker}
-              highlightedEventIds={highlightedEventIds}
-              highlightedRangeIds={highlightedRangeIds}
-              focusWitnessId={activeSuspectTab}
-              important={timelineImportant}
-            />
-          </footer>
-        </div>
-      </main>
-
-      {/* Okno werdyktu */}
-      <AnimatePresence>
-        {verdict && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[200] bg-slate-950/95 backdrop-blur-xl flex items-center justify-center p-6"
-          >
-            <motion.div
-              initial={{ scale: 0.9, y: 20 }}
-              animate={{ scale: 1, y: 0 }}
-              className="max-w-2xl w-full bg-slate-900 border border-rose-500/30 rounded-3xl overflow-hidden shadow-2xl shadow-rose-500/10 max-h-[90vh] flex flex-col"
-            >
-              {/* Nagłówek zarzutu */}
-              <div className="bg-rose-950/40 border-b border-rose-500/30 p-6 text-center shrink-0">
-                <div className="bg-rose-500/20 w-14 h-14 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <Gavel className="w-7 h-7 text-rose-400" />
-                </div>
-                <p className="text-[10px] font-mono text-rose-400 uppercase tracking-widest mb-2">
-                  {verdictReasoning && verdictReasoning.accusedId === null ? 'Sprawa nierozstrzygnięta' : 'Akt oskarżenia'}
-                </p>
-                <p className="text-3xl font-bold text-white font-display tracking-tight">
-                  {verdictReasoning?.accusedName || (isGeneratingReasoning ? 'Analiza w toku…' : 'Analiza niedostępna')}
-                </p>
-                <p className="text-rose-300 text-xs mt-2 font-mono tracking-widest uppercase">
-                  {verdictReasoning?.charge ?? ''}
-                </p>
-              </div>
-
-              {/* Uzasadnienie werdyktu z faktami i kłamstwami. */}
-              <div className="p-6 overflow-y-auto custom-scrollbar flex-1 min-h-0 space-y-5">
-                {isGeneratingReasoning && (
-                  <div className="flex items-center gap-3 text-cyan-400">
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                    <span className="text-[11px] font-mono uppercase tracking-widest">
-                      Prokurator buduje ślad rozumowania…
-                    </span>
-                  </div>
-                )}
-
-                {verdictReasoning ? (
-                  // Te same sekcje co w pełnym raporcie.
-                  <VerdictSections reasoning={verdictReasoning} caseData={caseData} />
-                ) : (
-                  !isGeneratingReasoning && (
-                    <p className="text-[11px] text-slate-500 italic">
-                      Ślad rozumowania niedostępny — pełny tekst werdyktu poniżej.
-                    </p>
-                  )
-                )}
-
-                {/* Surowy tekst werdyktu, gdy brak uzasadnienia */}
-                {!verdictReasoning && !isGeneratingReasoning && verdict && (
-                  <div className="border-t border-slate-800 pt-4 mt-4">
-                    <p className="text-[10px] font-mono uppercase tracking-widest text-slate-500 mb-3">
-                      Uzasadnienie
-                    </p>
-                    <ul className="space-y-2.5">
-                      {(() => {
-                        const text = verdict ?? '';
-                        const afterColon = text.includes(':') ? text.split(':').slice(1).join(':') : text;
-                        return afterColon
-                          .split(/[;.]/)
-                          .map((s) => s.trim())
-                          .filter((s) => s.length > 10)
-                          .slice(0, 8)
-                          .map((bullet, i) => (
-                            <li key={i} className="flex gap-2.5 text-sm text-slate-300 leading-relaxed">
-                              <span className="text-rose-500 font-bold shrink-0">▸</span>
-                              <span>{bullet.charAt(0).toUpperCase() + bullet.slice(1)}.</span>
-                            </li>
-                          ));
-                      })()}
-                    </ul>
-                  </div>
-                )}
-              </div>
-
-              {/* Przyciski */}
-              <div className="p-6 border-t border-slate-800 bg-slate-950/50 shrink-0">
-                {isDebug && getSessionUsage().calls > 0 && (
-                  <p className="text-[10px] font-mono text-slate-500 text-center mb-3 uppercase tracking-widest">
-                    Zużycie LLM: {getSessionUsage().promptTokens.toLocaleString('pl-PL')} wej. /{' '}
-                    {getSessionUsage().completionTokens.toLocaleString('pl-PL')} wyj. tok •{' '}
-                    {getSessionUsage().calls} wywołań
-                  </p>
-                )}
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => {
-                      setVerdict(null);
-                      setStep('summary');
-                    }}
-                    className="flex-1 bg-rose-600 hover:bg-rose-500 text-white font-bold py-3 rounded-xl text-xs uppercase tracking-widest transition-all"
-                  >
-                    Pełny Raport
-                  </button>
-                  <button
-                    onClick={() => setPrintView(true)}
-                    disabled={isGeneratingReasoning}
-                    title="Eksportuj protokół przesłuchania do druku/PDF"
-                    className="shrink-0 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 disabled:cursor-not-allowed text-white font-bold py-3 px-4 rounded-xl text-xs uppercase tracking-widest transition-all flex items-center gap-2"
-                  >
-                    <Printer className="w-3.5 h-3.5" /> Protokół
-                  </button>
-                </div>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Okno pełnego raportu */}
-      <AnimatePresence>
-        {step === 'summary' && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[100] bg-slate-950/90 backdrop-blur-xl flex items-center justify-center p-6"
-          >
-            <motion.div
-              initial={{ scale: 0.9, y: 20 }}
-              animate={{ scale: 1, y: 0 }}
-              className="max-w-7xl w-full bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
-            >
-              <div className="p-6 border-b border-slate-800 bg-rose-950/30 flex items-center justify-between shrink-0">
-                <div className="flex items-center gap-4">
-                  <div className="bg-rose-500/20 p-2 rounded-lg">
-                    <Gavel className="w-6 h-6 text-rose-500" />
-                  </div>
-                  <div>
-                    <p className="text-[10px] font-mono text-rose-400 uppercase tracking-widest">
-                      {verdictReasoning && verdictReasoning.accusedId === null
-                        ? 'Sprawa nierozstrzygnięta'
-                        : 'Akt oskarżenia'}{' '}
-                      • {caseData.caseCode}
-                    </p>
-                    <h2 className="text-2xl font-bold text-white font-display tracking-tight">
-                      {verdictReasoning?.accusedName || 'Raport końcowy'}
-                      {/* Kwalifikacja z werdyktu — bez oskarżenia nie ma zarzutu w nagłówku. */}
-                      {verdictReasoning?.charge && (
-                        <span className="text-rose-300 text-base font-mono">
-                          {/* Komunikat stanu nie udaje nazwy przepisu. */}
-                          {namesLegalArticle(verdictReasoning.charge)
-                            ? ` — ${verdictReasoning.charge}`
-                            : ` — ${CHARGE_UNSETTLED}`}
-                        </span>
-                      )}
-                    </h2>
-                  </div>
-                </div>
-                {/* Statystyki sesji */}
-                <div className="text-right text-[10px] font-mono uppercase tracking-widest text-slate-400 space-y-1">
-                  <div>
-                    <span className="text-cyan-400 font-bold text-lg">{questionCount}</span>{' '}
-                    {pluralize(questionCount, 'pytanie', 'pytania', 'pytań')}
-                  </div>
-                  <div>
-                    {/* Liczba przedstawionych dowodów razem z liczbą wszystkich. */}
-                    <span className={cn('font-bold', coverage.skipped.length > 0 ? 'text-amber-400' : 'text-rose-400')}>
-                      {coverage.confronted.length}/{coverage.planned.length}
-                    </span>{' '}
-                    {pluralize(coverage.planned.length, 'dowód', 'dowody', 'dowodów')} •{' '}
-                    <span className="text-rose-400 font-bold">{tally.total}</span>{' '}
-                    {pluralize(tally.total, 'sprzeczność', 'sprzeczności', 'sprzeczności')}
-                    {tally.crossTotal > 0 && (
-                      <>
-                        {' '}• <span className="text-amber-400 font-bold">{tally.crossTotal}</span>{' '}
-                        {pluralize(tally.crossTotal, 'rozbieżność', 'rozbieżności', 'rozbieżności')} między świadkami
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {verdict && (
-                <div className="px-6 py-3 bg-rose-950/30 border-b border-rose-500/20 shrink-0">
-                  <p className="text-rose-300 font-bold text-sm text-center">{verdict}</p>
-                </div>
-              )}
-
-              <div className="flex-1 overflow-hidden grid grid-cols-12 min-h-0">
-                {/* Karty podejrzanych */}
-                <div className="col-span-6 border-r border-slate-800 bg-slate-950/20 overflow-y-auto custom-scrollbar p-6">
-                  <h3 className="text-xs font-bold text-cyan-500 uppercase tracking-[0.2em] flex items-center gap-2 mb-4">
-                    <User className="w-4 h-4" /> Przesłuchani — status
-                  </h3>
-                  {/* Każda karta liczona z materiału tej osoby. */}
-                  <div className="space-y-3">
-                    {assessments.map((a) => {
-                      const s = caseData.suspects.find((x) => x.id === a.suspectId);
-                      if (!s) return null;
-                      const style = STANDING_STYLES[a.standing];
-                      return (
-                        <div key={a.suspectId} className={cn('rounded-xl border p-4', style.card)}>
-                          <div className="flex items-center gap-3 mb-2">
-                            <div className={cn('w-2.5 h-2.5 rounded-full', suspectDotBg(s.color))} />
-                            <p className="text-base font-bold text-slate-100">{s.fullName}</p>
-                            <span className={cn('text-[10px] font-bold uppercase tracking-widest', suspectTextColor(s.color))}>
-                              {s.id}
-                            </span>
-                            <span
-                              className={cn(
-                                'ml-auto text-[10px] font-bold uppercase tracking-widest px-2 py-1 rounded border border-current/40',
-                                style.text
-                              )}
-                            >
-                              {style.label}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-500 mb-3">{s.role}</p>
-
-                          <p className={cn('text-[11px] leading-snug mb-3', style.text)}>{a.summary}</p>
-
-                          <div className="grid grid-cols-3 gap-2 text-[9px] font-mono uppercase tracking-widest text-slate-500 mb-3">
-                            <span>
-                              <span className="text-slate-300 font-bold">{a.questionsAsked}</span>{' '}
-                              {pluralize(a.questionsAsked, 'pytanie', 'pytania', 'pytań')}
-                            </span>
-                            <span>
-                              <span className="text-slate-300 font-bold">{a.answersGiven}</span>{' '}
-                              {pluralize(a.answersGiven, 'odpowiedź', 'odpowiedzi', 'odpowiedzi')}
-                            </span>
-                            <span>
-                              <span className={cn('font-bold', (tally.perSuspect[a.suspectId] ?? 0) > 0 ? 'text-rose-400' : 'text-slate-300')}>
-                                {tally.perSuspect[a.suspectId] ?? 0}
-                              </span>{' '}
-                              {pluralize(tally.perSuspect[a.suspectId] ?? 0, 'sprzeczność', 'sprzeczności', 'sprzeczności')}
-                            </span>
-                          </div>
-
-                          {/* Ostatnie pytanie padło przed zamknięciem przesłuchania, stąd różnica pytań i odpowiedzi. */}
-                          {a.questionsAsked > a.answersGiven && (
-                            <p className="text-[10px] text-slate-500 leading-snug mb-3">
-                              Ostatnie pytanie pozostało bez odpowiedzi — przesłuchanie zamknięto wcześniej.
-                            </p>
-                          )}
-
-                          {/* Kłamstwa i odpowiedzi wymijające każdej osoby, także zerowe. */}
-                          <p className="text-[9px] font-mono uppercase tracking-widest text-slate-500 mb-3">
-                            Kłamstwa wobec dowodów:{' '}
-                            <span className={cn('font-bold', (a.evidenceLies ?? 0) > 0 ? 'text-rose-400' : 'text-slate-300')}>
-                              {a.evidenceLies ?? a.liesAgainst.length}
-                            </span>{' '}
-                            (istotne dla zarzutu: {a.chargeLies}) • Odpowiedzi wymijające:{' '}
-                            <span className={cn('font-bold', a.evasiveAnswers > 0 ? 'text-amber-400' : 'text-slate-300')}>
-                              {a.evasiveAnswers}
-                            </span>
-                          </p>
-
-                          {/* Sprzeczność: co osoba powiedziała i co temu przeczy. */}
-                          {a.contradictions.length > 0 && (
-                            <div className="mb-3 space-y-1">
-                              <p className="text-[9px] font-mono uppercase tracking-widest text-rose-400/80">
-                                Sprzeczności w zeznaniach
-                              </p>
-                              {a.contradictions.map((c, i) => (
-                                <p key={i} className="text-[10px] text-slate-400 leading-snug">
-                                  <span className="text-slate-300 font-bold">{c.label}</span>
-                                  {c.said && <span className="italic"> — „{c.said}"</span>}
-                                  {c.basis && <span> {c.basis}</span>}
-                                  {(c.more ?? []).length > 0 && (
-                                    <span className="text-slate-500"> Także: {(c.more ?? []).map((q) => `„${q}"`).join(', ')}.</span>
-                                  )}
-                                </p>
-                              ))}
-                            </div>
-                          )}
-
-                          {/* Treść rozbieżności z innymi świadkami. */}
-                          {a.crossWitnessConflicts.length > 0 && (
-                            <div className="mb-3 space-y-1">
-                              <p className="text-[9px] font-mono uppercase tracking-widest text-amber-500/80">
-                                Rozbieżności z innymi świadkami
-                              </p>
-                              {a.crossWitnessConflicts.map((c) => {
-                                const mine = c.statementA.suspectId === a.suspectId ? c.statementA : c.statementB;
-                                const other = c.statementA.suspectId === a.suspectId ? c.statementB : c.statementA;
-                                return (
-                                  <p key={c.id} className="text-[10px] text-slate-400 leading-snug">
-                                    {/* Etykieta nazywa sporną kwestię. */}
-                                    <span className="text-slate-300 font-bold">{contradictionLabel(c, caseData)}</span> —{' '}
-                                    {suspectName(mine.suspectId)}: „{mine.text}"; {suspectName(other.suspectId)}: „
-                                    {other.text}".
-                                  </p>
-                                );
-                              })}
-                            </div>
-                          )}
-
-                          {a.confrontedEvidence.length > 0 && (
-                            <p className="text-[10px] text-slate-400 leading-snug">
-                              Przedstawione dowody: {a.confrontedEvidence.map((e) => e.label).join(', ')}
-                            </p>
-                          )}
-                          {/* Dowód tej osoby, którego jej nie przedstawiono. */}
-                          {a.unconfrontedEvidence.length > 0 && (
-                            <p className="text-[10px] text-amber-400/80 leading-snug mt-1">
-                              Nieprzedstawione: {a.unconfrontedEvidence.map((e) => e.label).join(', ')}
-                            </p>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Prawy panel — dowody konfrontacji */}
-                <div className="col-span-6 flex flex-col min-h-0">
-                  <div className="flex-1 overflow-y-auto p-6 space-y-8 custom-scrollbar">
-                    {/* Te same sekcje co w oknie werdyktu. */}
-                    {verdictReasoning && <VerdictSections reasoning={verdictReasoning} caseData={caseData} />}
-
-                    {/* Status materiału dowodowego z listą pominiętych dowodów. */}
-                    <div className="space-y-3">
-                      <h3 className="text-xs font-bold text-amber-500 uppercase tracking-[0.2em] flex items-center gap-2">
-                        <FileText className="w-4 h-4" /> Dowody Konfrontacji
-                        <span className="ml-auto font-mono text-[10px] text-slate-400 normal-case tracking-normal">
-                          przedstawiono {coverage.confronted.length} z {coverage.planned.length}
-                        </span>
-                      </h3>
-                      {coverage.planned.length === 0 && (
-                        <div className="p-6 border border-dashed border-slate-800 rounded-xl text-center">
-                          <p className="text-slate-500 text-[10px] font-mono uppercase">
-                            Sprawa nie zawiera dowodów do konfrontacji
-                          </p>
-                        </div>
-                      )}
-                      {coverage.planned.map((evId) => {
-                        const ev = caseData.keyEvidence.find((e) => e.id === evId);
-                        if (!ev) return null;
-                        const used = coverage.confronted.includes(evId);
-                        return (
-                          <div
-                            key={evId}
-                            className={cn(
-                              'rounded-lg p-3 border transition-all',
-                              used ? 'border-rose-500/40 bg-rose-500/5' : 'border-amber-500/30 bg-amber-500/5'
-                            )}
-                          >
-                            <div className="flex items-center gap-2 mb-1">
-                              <span
-                                className={cn(
-                                  'text-[9px] font-bold uppercase tracking-widest font-mono',
-                                  used ? 'text-rose-400' : 'text-amber-400'
-                                )}
-                              >
-                                {used ? '✓ Przedstawiony' : '○ Nieprzedstawiony'}
-                              </span>
-                              {ev.time && (
-                                <span className="text-[9px] font-mono text-slate-500 ml-auto">{ev.time}</span>
-                              )}
-                            </div>
-                            <p className="text-[11px] text-slate-200 font-bold leading-snug">{ev.label}</p>
-                          </div>
-                        );
-                      })}
-                      {coverage.sceneEvidence.length > 0 && (
-                        <p className="text-[9px] font-mono text-slate-600 uppercase tracking-widest pt-1">
-                          Dowody nieprzeznaczone do konfrontacji (miejsce znalezienia ciała):{' '}
-                          {coverage.sceneEvidence.length}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="space-y-4">
-                      <h3 className="text-xs font-bold text-rose-500 uppercase tracking-[0.2em] flex items-center gap-2">
-                        <AlertCircle className="w-4 h-4" /> Wykryte Sprzeczności
-                      </h3>
-                      <div className="space-y-3">
-                        {/* Wszystkie ustalone sprzeczności, nie tylko oskarżonego. */}
-                        {contradictionList.length === 0 ? (
-                          <div className="p-6 border border-dashed border-slate-800 rounded-xl text-center">
-                            <p className="text-slate-500 text-[10px] font-mono uppercase">
-                              Brak wykrytych sprzeczności
-                            </p>
-                          </div>
-                        ) : (
-                          contradictionList.map((c) => (
-                            <div key={c.id} className="p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl">
-                              <p className="text-rose-400 font-bold uppercase text-[11px] mb-1">
-                                {c.label} — {c.suspectIds.map(suspectName).join(', ')}
-                              </p>
-                              <p className="text-slate-300 text-xs italic">{c.said}</p>
-                              <p className="text-slate-400 text-xs">{c.basis}</p>
-                              {(c.more ?? []).length > 0 && (
-                                <p className="text-slate-500 text-xs">Także: {(c.more ?? []).map((q) => `„${q}"`).join(', ')}</p>
-                              )}
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Zdania zamykające, odmienione według płci. */}
-                    <div className="space-y-3">
-                      <h3 className="text-xs font-bold text-slate-400 uppercase tracking-[0.2em] flex items-center gap-2">
-                        <User className="w-4 h-4" /> Wnioski wobec przesłuchiwanych
-                      </h3>
-                      {assessments.map((a) => (
-                        <p key={a.suspectId} className="text-[11px] text-slate-300 leading-snug">
-                          {closingStatement(a, caseData, verdictReasoning)}
-                        </p>
-                      ))}
-                    </div>
-
-                    <div className="space-y-4">
-                      <h3 className="text-xs font-bold text-cyan-500 uppercase tracking-[0.2em] flex items-center gap-2">
-                        <Clock className="w-4 h-4" /> Chronologia zdarzeń
-                      </h3>
-                      <div className="space-y-2 border-l border-slate-800 ml-2">
-                        {chronology.length === 0 ? (
-                          <p className="pl-4 text-[10px] text-slate-500 italic">
-                            Świadkowie nie podali jeszcze żadnych godzin — chronologia jest pusta.
-                          </p>
-                        ) : (
-                          chronology.map((row) => (
-                            <div
-                              key={row.id}
-                              className="flex gap-4 items-start pl-4 py-2 hover:bg-slate-800/30 border-b border-slate-800/30"
-                            >
-                              <span className="text-[10px] font-mono text-cyan-500 shrink-0 w-24">{row.time}</span>
-                              <div className="text-[11px] leading-tight">
-                                <p>
-                                  <span
-                                    className={cn(
-                                      row.refutation?.kind === 'refuted'
-                                        ? 'text-slate-500 line-through decoration-rose-500/70'
-                                        : 'text-slate-300'
-                                    )}
-                                  >
-                                    {row.label}
-                                  </span>
-                                  {/* Źródło wpisu: akta albo czyje to zeznanie. */}
-                                  {row.source === 'evidence' ? (
-                                    <span className="text-slate-500"> — akta sprawy</span>
-                                  ) : (
-                                    row.who.length > 0 && (
-                                      <span className="text-slate-500"> — zeznanie: {row.who.map(suspectName).join(', ')}</span>
-                                    )
-                                  )}
-                                </p>
-                                {row.refutation && (
-                                  <p
-                                    className={cn(
-                                      'text-[10px] mt-0.5',
-                                      row.refutation.kind === 'refuted' ? 'text-rose-400' : 'text-amber-400'
-                                    )}
-                                  >
-                                    ⚠ {row.refutation.kind === 'refuted' ? 'Twierdzenie obalone' : 'Twierdzenie sporne'} —{' '}
-                                    {row.refutation.reason}
-                                  </p>
-                                )}
-                                {row.selfTimesDiffer && (
-                                  <p className="text-[10px] mt-0.5 text-amber-400">
-                                    {row.who.length > 1
-                                      ? '⚠ Świadkowie podają różne godziny tego pobytu.'
-                                      : '⚠ Ta sama osoba podała różne godziny tego pobytu.'}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-6 bg-slate-950/80 border-t border-slate-800 flex justify-end gap-3 shrink-0">
-                {isDebug && getSessionUsage().calls > 0 && (
-                  <p className="mr-auto self-center text-[10px] font-mono text-slate-600 uppercase tracking-widest">
-                    Diagnostyka: {getSessionUsage().promptTokens.toLocaleString('pl-PL')} wej. /{' '}
-                    {getSessionUsage().completionTokens.toLocaleString('pl-PL')} wyj. tok • {getSessionUsage().calls} wywołań
-                  </p>
-                )}
-                <button
-                  onClick={() => setPrintView(true)}
-                  title="Eksportuj protokół przesłuchania do druku/PDF"
-                  className="px-6 py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold uppercase tracking-widest transition-all flex items-center gap-2"
-                >
-                  <Printer className="w-3.5 h-3.5" /> Protokół
-                </button>
-                <button
-                  onClick={resetSession}
-                  className="px-6 py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold uppercase tracking-widest transition-all"
-                >
-                  Nowe Śledztwo
-                </button>
-                <button
-                  onClick={() => setStep('running')}
-                  className="px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-bold uppercase tracking-widest transition-all"
-                >
-                  Powrót do Konsoli
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-    {printView && (
-      <PrintableProtocol
-        caseData={caseData}
-        messages={messages}
-        nodes={nodes}
-        links={links}
-        locationMentions={locationMentions}
-        verdict={verdict}
-        verdictReasoning={verdictReasoning}
-        questionCount={questionCount}
-        onClose={() => setPrintView(false)}
-      />
-    )}
     </>
   );
 }

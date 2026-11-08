@@ -1,12 +1,10 @@
-/**
- * Dopełniacz polskich imion i nazwisk (np. po „wobec”). Bez słownika fleksyjnego stosujemy reguły dla typowych
- * wzorców i zwracamy `null`, gdy wzorzec jest niepewny (oboczności, imiona obce).
- */
+/** Dopełniacz polskich imion i nazwisk (np. po „wobec”). */
 
 export type Gender = 'M' | 'F';
 
 /** Tytuły przed nazwiskiem bez zmian („gen. Jana Nowaka”). */
-const TITLE = /^(?:gen\.|dr\.?|prof\.|mgr\.?|inż\.|płk\.?|mjr\.?|kpt\.|kom\.|insp\.|nadkom\.|podkom\.|ks\.|mec\.|adw\.|red\.|hab\.)$/i;
+const TITLE =
+  /^(?:gen\.|dr\.?|prof\.|mgr\.?|inż\.|płk\.?|mjr\.?|kpt\.|kom\.|insp\.|nadkom\.|podkom\.|ks\.|mec\.|adw\.|red\.|hab\.)$/i;
 const LETTERS = /^[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+$/;
 
 /** Rzeczowniki na -a: imiona żeńskie, nazwiska typu Duda, imiona typu Kuba. */
@@ -19,7 +17,7 @@ function declineNounA(word: string): string {
   if (/[aeiouyąęó]ja$/.test(low)) return `${word.slice(0, -2)}i`; // Maja → Mai
   if (/ja$/.test(low)) return `${stem}i`; // Alicja → Alicji
   if (/[kgl]a$/.test(low)) return `${stem}i`; // Olga → Olgi, Monika → Moniki, Ola → Oli
-  return `${stem}y`;  // Ewa → Ewy, Duda → Dudy, Kulesza → Kuleszy
+  return `${stem}y`; // Ewa → Ewy, Duda → Dudy, Kulesza → Kuleszy
 }
 
 /** Miękkie zakończenia: Łoś → Łosia, Staś → Stasia. */
@@ -56,7 +54,7 @@ function monosyllabicWithAlternation(low: string): boolean {
 
 function maleSurname(word: string): string | null {
   const low = word.toLowerCase();
-  if (/(?:ski|cki|dzki)$/.test(low)) return `${word.slice(0, -1)}iego`;  // Kowalski → Kowalskiego
+  if (/(?:ski|cki|dzki)$/.test(low)) return `${word.slice(0, -1)}iego`; // Kowalski → Kowalskiego
   if (low.endsWith('y')) return `${word.slice(0, -1)}ego`; // Wolny → Wolnego
   if (low.endsWith('i')) return null; // Rossi — obce
   if (low.endsWith('a')) return declineNounA(word); // Duda → Dudy
@@ -69,7 +67,7 @@ function maleSurname(word: string): string | null {
 
 function femaleSurname(word: string): string | null {
   const low = word.toLowerCase();
-  if (/(?:ska|cka|dzka)$/.test(low)) return `${word.slice(0, -1)}iej`;  // Kowalska → Kowalskiej
+  if (/(?:ska|cka|dzka)$/.test(low)) return `${word.slice(0, -1)}iej`; // Kowalska → Kowalskiej
   if (low.endsWith('a')) return declineNounA(word); // Duda → Dudy
   if (/[bcćdfghjklłmnńprsśtwzźż]$/.test(low)) return word; // Ewa Nowak → Ewy Nowak (nieodmienne)
   return null;
@@ -77,8 +75,27 @@ function femaleSurname(word: string): string | null {
 
 /** Imiona męskie zakończone na -a — wyjątki od reguły „imię na -a to imię żeńskie". */
 const MALE_NAMES_IN_A = new Set([
-  'kuba', 'barnaba', 'kosma', 'bonawentura', 'jarema', 'dyzma', 'zawisza', 'żegota', 'sasza', 'sasha',
-  'misza', 'grisza', 'nikita', 'ilja', 'luka', 'luca', 'andrea', 'nicola', 'joshua', 'dima', 'kostia',
+  'kuba',
+  'barnaba',
+  'kosma',
+  'bonawentura',
+  'jarema',
+  'dyzma',
+  'zawisza',
+  'żegota',
+  'sasza',
+  'sasha',
+  'misza',
+  'grisza',
+  'nikita',
+  'ilja',
+  'luka',
+  'luca',
+  'andrea',
+  'nicola',
+  'joshua',
+  'dima',
+  'kostia',
 ]);
 
 export interface GenderSignal {
@@ -119,11 +136,13 @@ export function genderConflict(fullName: string, gender: string | undefined): bo
 
 type WordDecliner = (word: string) => string | null;
 
-/**
- * Odmiana imienia i nazwiska część po części; `null`, gdy któraś część jest niepewna albo płeć przeczy formie
- * nazwiska.
- */
-function declineFullName(fullName: string, gender: Gender, first: WordDecliner, surnamePart: WordDecliner): string | null {
+/** Odmiana imienia i nazwiska część po części; `null`, gdy któraś część jest niepewna. */
+function declineFullName(
+  fullName: string,
+  gender: Gender,
+  first: WordDecliner,
+  surnamePart: WordDecliner
+): string | null {
   const tokens = (fullName ?? '').trim().split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return null;
   if (genderConflict(fullName, gender)) return null;

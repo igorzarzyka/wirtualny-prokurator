@@ -1,8 +1,4 @@
-/**
- * Czy zdanie mówi o innej porze niż badany okres: data, dzień tygodnia, pora dnia, „następnego dnia”. Takie
- * zdarzenie nie przeczy zeznaniom o badanym czasie i nie trafia na oś. Nazwy miesięcy, dni i pór dnia to
- * zamknięte klasy języka.
- */
+/** Czy zdanie mówi o innej porze niż badany okres: data, dzień tygodnia, pora dnia, „następnego dnia”. */
 
 import type { CaseData } from '../types';
 import { clockMentions } from './polishClock';
@@ -12,17 +8,33 @@ const LETTER = 'a-ząćęłńóśźż';
 const B = `(?<![${LETTER}])`;
 const E = `(?![${LETTER}])`;
 
-const MONTHS = ['stycznia', 'lutego', 'marca', 'kwietnia', 'maja', 'czerwca', 'lipca', 'sierpnia', 'września', 'października', 'listopada', 'grudnia'];
+const MONTHS = [
+  'stycznia',
+  'lutego',
+  'marca',
+  'kwietnia',
+  'maja',
+  'czerwca',
+  'lipca',
+  'sierpnia',
+  'września',
+  'października',
+  'listopada',
+  'grudnia',
+];
 const MONTH_DATE = new RegExp(`${B}([0-3]?\\d)\\s+(${MONTHS.join('|')})${E}`, 'gi');
 /** Data cyframi — tylko z rokiem („18.11” bywa godziną). */
 const DIGIT_DATE = /(?<![\d.])([0-3]?\d)\.([01]?\d)\.(\d{2}|\d{4})(?![\d.])/g;
 
-/**
- * Dzień tygodnia po „w”/„we” (z jednym słowem pomiędzy). Liczba mnoga („w piątki”) to zwyczaj. Indeks jak w
- * `Date.getDay()`.
- */
+/** Dzień tygodnia po „w”/„we” (z jednym słowem pomiędzy). */
 const WEEKDAYS: Array<[string, number]> = [
-  ['niedzielę', 0], ['poniedziałek', 1], ['wtorek', 2], ['środę', 3], ['czwartek', 4], ['piątek', 5], ['sobotę', 6],
+  ['niedzielę', 0],
+  ['poniedziałek', 1],
+  ['wtorek', 2],
+  ['środę', 3],
+  ['czwartek', 4],
+  ['piątek', 5],
+  ['sobotę', 6],
 ];
 const WEEKDAY = new RegExp(`${B}we?\\s+(?:[${LETTER}]+\\s+)?(${WEEKDAYS.map(([w]) => w).join('|')})${E}`, 'gi');
 
@@ -97,15 +109,15 @@ export function temporalMentions(sentence: string, caseData: CaseData): Temporal
   // Godzina słowna jest dwuznaczna co do pory doby — liczy się, gdy którakolwiek z dwóch pór leży w okresie.
   for (const c of clockMentions(text)) {
     const later = c.minutes < 720 ? c.minutes + 720 : c.minutes;
-    out.push({ index: c.index, inPeriod: overlapsAxis(c.minutes, c.minutes, axis) || overlapsAxis(later, later, axis) });
+    out.push({
+      index: c.index,
+      inPeriod: overlapsAxis(c.minutes, c.minutes, axis) || overlapsAxis(later, later, axis),
+    });
   }
   return out.sort((a, b) => a.index - b.index);
 }
 
-/**
- * Czy cytat faktu dotyczy innej pory niż badany okres. Decyduje najbliższa wzmianka o czasie: w cytacie albo
- * przed nim, a gdy przed nim nic nie ma — tuż po nim, w tym samym członie.
- */
+/** Czy cytat faktu dotyczy innej pory niż badany okres. */
 export function outsidePeriod(quote: string, sentence: string, caseData: CaseData): boolean {
   const mentions = temporalMentions(sentence, caseData);
   if (mentions.length === 0) return false;

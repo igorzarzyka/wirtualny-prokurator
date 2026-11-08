@@ -1,8 +1,4 @@
-/**
- * Relacja dwóch faktów: `supports`, `contradicts` albo `unrelated`. Porównanie idzie pole po polu (podmiot,
- * predykat, miejsce, czas, polaryzacja), bez modelu i bez porównywania słów. Gdy czegoś nie wiadomo, wynikiem
- * jest `unrelated`.
- */
+/** Relacja dwóch faktów: `supports`, `contradicts` albo `unrelated`. */
 
 import type { CaseData } from '../types';
 import {
@@ -94,23 +90,31 @@ export function alignedTo(a: Fact, b: Fact): Fact {
   return { ...b, subject: b.object, object: b.subject };
 }
 
-/**
- * Zaprzeczenie bez czasu przeczy „w ogóle” tylko wtedy, gdy mówiący mówi o sobie (albo to fakt z akt). O cudzej
- * obecności świadek wie tylko tyle, ile widział.
- */
+/** Zaprzeczenie bez czasu przeczy „w ogóle” tylko wtedy, gdy mówiący mówi o sobie (albo to fakt z akt). */
 function deniesAlways(f: Fact): boolean {
   return f.origin.kind !== 'testimony' || f.subject === f.origin.speakerId;
 }
 
 /** Chwile, którym godzinę dopisano z innego zdania odpowiedzi. */
-const MOMENTS: ReadonlySet<Fact['predicate']> = new Set(['arrival', 'departure', 'action', 'contact', 'sighting', 'violence']);
+const MOMENTS: ReadonlySet<Fact['predicate']> = new Set([
+  'arrival',
+  'departure',
+  'action',
+  'contact',
+  'sighting',
+  'violence',
+]);
 
-/**
- * Fakt z czasem, który naprawdę do niego należy. Godzina pożyczona z innego zdania odpowiedzi jest pomijana;
- * godzina z pytania zostaje.
- */
+/** Fakt z czasem, który naprawdę do niego należy. */
 export function withOwnTime(f: Fact): Fact {
-  if (f.origin.kind !== 'testimony' || !f.timeBorrowed || f.timeFromQuestion || f.polarity !== 'affirmed' || !MOMENTS.has(f.predicate)) return f;
+  if (
+    f.origin.kind !== 'testimony' ||
+    !f.timeBorrowed ||
+    f.timeFromQuestion ||
+    f.polarity !== 'affirmed' ||
+    !MOMENTS.has(f.predicate)
+  )
+    return f;
   const { time: _time, ...rest } = f;
   void _time;
   return rest as Fact;
@@ -138,7 +142,9 @@ export function relate(rawA: Fact, rawOther: Fact, ctx: RelationContext): Relati
 
 /** „Nie wychodziłem z domu” to twierdzenie o obecności w domu. */
 function asLocationClaim(f: Fact): Fact {
-  return f.predicate === 'departure' && f.polarity === 'denied' ? { ...f, predicate: 'presence', polarity: 'affirmed' } : f;
+  return f.predicate === 'departure' && f.polarity === 'denied'
+    ? { ...f, predicate: 'presence', polarity: 'affirmed' }
+    : f;
 }
 
 /** Czy fakt mówi, że osoba nie wyszła z tego miejsca. */
@@ -168,8 +174,7 @@ function relateLocation(rawA: Fact, rawB: Fact, ctx: RelationContext): Relation 
   const sb = stated(b, spanOf(b, ctx.axis, ctx.deathWindow));
 
   if (place === 'different') {
-    // Dwa różne miejsca w tej samej, pewnej chwili to sprzeczność. Zaprzeczenie obecności tu nic nie mówi o
-    // obecności tam.
+    // Dwa różne miejsca w tej samej, pewnej chwili to sprzeczność.
     if (a.polarity !== 'affirmed' || b.polarity !== 'affirmed' || !sa || !sb) return 'unrelated';
     // Wyjście z A i przyjście do B to podróż, a nie dwie wersje — także o tej samej godzinie.
     const moves = new Set([rawA.predicate, rawB.predicate]);
@@ -177,8 +182,7 @@ function relateLocation(rawA: Fact, rawB: Fact, ctx: RelationContext): Relation 
     return surelySimultaneous(pointOf(a, sa), pointOf(b, sb)) ? 'contradicts' : 'unrelated';
   }
 
-  // „Nie wychodziłam” wobec wyjścia z tego samego miejsca: bez godziny przeczy każdemu wyjściu (o sobie), z
-  // godziną — wyjściu w tym czasie.
+  // „Nie wychodziłam” bez godziny przeczy każdemu wyjściu, z godziną — tylko wyjściu w tym czasie.
   const stayer = noLeaving(rawA) ? rawA : noLeaving(rawB) ? rawB : null;
   const mover = stayer === rawA ? rawB : rawA;
   if (stayer && mover.predicate === 'departure' && mover.polarity === 'affirmed') {
@@ -207,16 +211,14 @@ function relateLocation(rawA: Fact, rawB: Fact, ctx: RelationContext): Relation 
   if (a.polarity === 'denied') return overlaps(sa, sb) ? 'supports' : 'unrelated';
   if (a.predicate === b.predicate && a.predicate !== 'presence') {
     if (sameEventTime(sa, sb)) return 'supports';
-    // Wejść i wyjść bywa kilka, więc inna godzina nie jest jeszcze sprzecznością. Dwie wersje godziny sprawdza
-    // silnik ustaleń, bo potrzebuje pozostałych faktów.
+    // Wejść i wyjść bywa kilka, więc inna godzina nie jest jeszcze sprzecznością.
     return a.origin.kind === 'testimony' && b.origin.kind === 'testimony' && a.origin.speakerId === b.origin.speakerId
       ? 'contradicts'
       : 'unrelated';
   }
   if (a.predicate === 'presence' && b.predicate === 'presence') return overlaps(sa, sb) ? 'supports' : 'unrelated';
-  if (a.predicate !== 'presence' && b.predicate !== 'presence') return 'unrelated';  // wejście wobec wyjścia
-  // Obecność potwierdza wejście na początku pobytu i wyjście na jego końcu. Wejście w środku pobytu niczego nie
-  // przesądza.
+  if (a.predicate !== 'presence' && b.predicate !== 'presence') return 'unrelated'; // wejście wobec wyjścia
+  // Obecność potwierdza wejście na początku pobytu i wyjście na jego końcu.
   const stay = a.predicate === 'presence' ? sa : sb;
   const move = a.predicate === 'presence' ? b : a;
   const at = a.predicate === 'presence' ? sb : sa;
@@ -253,10 +255,7 @@ function relateState(a: Fact, b: Fact, ctx: RelationContext): Relation {
   return opposedInTime(a, b, sa, sb) ? 'contradicts' : 'unrelated';
 }
 
-/**
- * Czynność na przedmiocie i przemoc to zdarzenia. Czynność na przedmiocie z rejestru jest jednorazowa, więc
- * inna godzina to sprzeczność.
- */
+/** Czynność na przedmiocie i przemoc to zdarzenia. */
 function relateEvent(a: Fact, b: Fact, ctx: RelationContext): Relation {
   if (!a.object || !b.object || !sameObject(a.object, b.object, ctx.registry)) return 'unrelated';
   if (a.predicate === 'action' && !sameActionType(a, b)) return 'unrelated';
@@ -278,10 +277,7 @@ function relateEvent(a: Fact, b: Fact, ctx: RelationContext): Relation {
   return 'supports';
 }
 
-/**
- * Przeciwne polaryzacje: zaprzeczenie bez godziny przeczy zawsze (gdy dotyczy mówiącego), z godziną — tylko
- * twierdzeniu z tego czasu.
- */
+/** Przeciwne polaryzacje: zaprzeczenie bez godziny przeczy zawsze, z godziną — tylko w tym czasie. */
 function opposedInTime(a: Fact, b: Fact, sa: Span | null, sb: Span | null): boolean {
   const aDenied = a.polarity === 'denied';
   const sd = aDenied ? sa : sb;
@@ -293,18 +289,14 @@ function opposedInTime(a: Fact, b: Fact, sa: Span | null, sb: Span | null): bool
 
 /** „Nie widziałam nikogo” przeczy tylko twierdzeniu o konkretnej osobie w tym samym miejscu i czasie. */
 function relateUniversal(a: Fact, b: Fact, sa: Span | null, sb: Span | null, ctx: RelationContext): Relation {
-  // „Nikogo nie widziałem” obok wymienienia, kogo się widziało, to domyślne „nikogo obcego”. Przeczyć może
-  // tylko wypowiedź innego świadka.
-  if (
-    a.origin.kind === 'testimony' &&
-    b.origin.kind === 'testimony' &&
-    a.origin.speakerId === b.origin.speakerId
-  ) {
+  // „Nikogo nie widziałem” obok wymienienia, kogo się widziało, to domyślne „nikogo obcego”.
+  if (a.origin.kind === 'testimony' && b.origin.kind === 'testimony' && a.origin.speakerId === b.origin.speakerId) {
     return 'unrelated';
   }
   const universal = a.object === ANYONE ? a : b;
   const specific = universal === a ? b : a;
-  if (universal.polarity !== 'denied' || specific.polarity !== 'affirmed' || specific.object === ANYONE) return 'unrelated';
+  if (universal.polarity !== 'denied' || specific.polarity !== 'affirmed' || specific.object === ANYONE)
+    return 'unrelated';
   if (placeRelation(universal.place, specific.place, ctx.registry) !== 'same') return 'unrelated';
   const su = universal === a ? sa : sb;
   const ss = universal === a ? sb : sa;
@@ -312,10 +304,7 @@ function relateUniversal(a: Fact, b: Fact, sa: Span | null, sb: Span | null, ctx
   return surelyInside(ss, su) || surelySimultaneous(su, ss) ? 'contradicts' : 'unrelated';
 }
 
-/**
- * Kontakt `any` porównujemy z każdym kanałem, ale tylko gdy to on jest zaprzeczony. Zaprzeczone spotkanie
- * obejmuje też rozmowę twarzą w twarz.
- */
+/** Kontakt `any` porównujemy z każdym kanałem, ale tylko gdy to on jest zaprzeczony. */
 function channelsComparable(a: Fact, b: Fact): boolean {
   if (a.predicate !== 'contact') return true;
   const ca = a.channel ?? 'any';
@@ -342,17 +331,13 @@ function sameActionType(a: Fact, b: Fact): boolean {
 export function touchesCrimeObject(fact: Fact, ctx: RelationContext): boolean {
   // Czynność na samej ofierze liczy się tak jak na jej rzeczy.
   if (fact.object === 'victim') return true;
-  // Dla przedmiotu z akt rozstrzyga rejestr, a nie pole właściciela z odpowiedzi. Dla przedmiotu spoza akt —
-  // pole z odpowiedzi.
+  // Dla przedmiotu z akt rozstrzyga rejestr, a nie pole właściciela z odpowiedzi.
   const registered = ctx.registry.objects.find((o) => o.key === fact.object);
   if (registered) return registered.role === 'weapon' || registered.role === 'victim_property';
   return fact.owner === 'victim';
 }
 
-/**
- * Istotność faktu dla zarzutu (`charge` albo `side`), liczona z pól faktu: przemoc, obecność w miejscu
- * zdarzenia w oknie zgonu, kontakt z ofiarą w oknie zgonu, czynność na narzędziu albo rzeczy ofiary.
- */
+/** Istotność faktu dla zarzutu (`charge` albo `side`), liczona z pól faktu. */
 export function chargeRelevance(fact: Fact, ctx: RelationContext): 'charge' | 'side' {
   if (fact.predicate === 'violence') return 'charge';
   const span = spanOf(fact, ctx.axis, ctx.deathWindow);

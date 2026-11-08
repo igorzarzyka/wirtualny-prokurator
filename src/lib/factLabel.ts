@@ -1,7 +1,4 @@
-/**
- * Podpis faktu — wspólny dla osi czasu, grafu i raportu. Podpis od modelu zostaje, gdy jest nazwą faktu;
- * inaczej składamy go z pól faktu i rejestru sprawy.
- */
+/** Podpis faktu — wspólny dla osi czasu, grafu i raportu. */
 
 import type { CaseData } from '../types';
 import { sameWordForm, type CaseRegistry, type Fact } from './facts';
@@ -31,10 +28,7 @@ export const ACTION_KIND: Record<NonNullable<Fact['actionType']>, string> = {
   other: 'Czynność',
 };
 
-/**
- * Nazwy swobodne są zapisane małymi literami — imiona i nazwiska osób sprawy przywracamy wielką literą. Słowa
- * krótsze niż 4 litery pomijamy.
- */
+/** Nazwy swobodne są zapisane małymi literami — imiona i nazwiska osób sprawy przywracamy wielką literą. */
 export function restoreNames(text: string, caseData: CaseData): string {
   const parts = [...(caseData?.suspects ?? []).map((s) => s.fullName), caseData?.victim?.fullName ?? '']
     .flatMap((n) => (n ?? '').toLowerCase().split(/\s+/))
@@ -51,9 +45,14 @@ export function restoreNames(text: string, caseData: CaseData): string {
 export function spokenObjectName(f: Pick<Fact, 'object' | 'quote'>, registry: CaseRegistry): string {
   const entry = registry.objects.find((o) => o.key === f.object);
   if (!entry) return '';
-  const said = (f.quote ?? '').toLowerCase().split(/[^a-ząćęłńóśźż0-9]+/).filter(Boolean);
+  const said = (f.quote ?? '')
+    .toLowerCase()
+    .split(/[^a-ząćęłńóśźż0-9]+/)
+    .filter(Boolean);
   const words = entry.name.split(/\s+/).filter(Boolean);
-  const kept = words.filter((w) => said.some((x) => sameWordForm(w.toLowerCase().replace(/[^a-ząćęłńóśźż0-9]/g, ''), x)));
+  const kept = words.filter((w) =>
+    said.some((x) => sameWordForm(w.toLowerCase().replace(/[^a-ząćęłńóśźż0-9]/g, ''), x))
+  );
   return kept.length > 0 ? kept.join(' ') : entry.name;
 }
 
@@ -94,17 +93,20 @@ function factObjectLabel(f: Fact, registry: CaseRegistry, caseData: CaseData): s
   return objectName(f.object, registry, caseData);
 }
 
-/**
- * Podpis faktu. Położenie zawsze z pól faktu (rodzaj i miejsce). Przy pozostałych podpis od modelu zostaje,
- * jeśli ma wspólny rdzeń z cytatem.
- */
+/** Podpis faktu. */
 export function factLabel(f: Fact, registry: CaseRegistry, caseData: CaseData): string {
   const own = f.label?.trim();
   const location = f.predicate === 'presence' || f.predicate === 'arrival' || f.predicate === 'departure';
   if (own && !location && !isWeakLabel(own, f.quote) && sharedTokenCount(own, f.quote, 4) > 0) return cap(own);
   const where = placeName(f.place, registry, caseData);
-  const what = f.predicate === 'action' || f.predicate === 'possession' ? factObjectLabel(f, registry, caseData) : objectName(f.object, registry, caseData);
-  const detail = f.predicate === 'presence' || f.predicate === 'arrival' || f.predicate === 'departure' ? where || what : what || where;
+  const what =
+    f.predicate === 'action' || f.predicate === 'possession'
+      ? factObjectLabel(f, registry, caseData)
+      : objectName(f.object, registry, caseData);
+  const detail =
+    f.predicate === 'presence' || f.predicate === 'arrival' || f.predicate === 'departure'
+      ? where || what
+      : what || where;
   // Czynność nazwana rodzajem, a nie ogólnikiem „Czynność”.
   const kind = f.predicate === 'action' && f.actionType ? ACTION_KIND[f.actionType] : DEFAULT_LABEL[f.predicate];
   return detail ? `${kind} — ${detail}` : kind;

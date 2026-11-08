@@ -20,7 +20,10 @@ const sameAgain = 'Panie Kowalski, czy ktokolwiek był w okolicy galerii po Pana
 describe('imperativeCandidates — kandydaci na tryb rozkazujący', () => {
   it('rozkaźnik przed „się / sobie / mi" na początku zdania albo członu', () => {
     expect(imperativeCandidates('Panie Kowalski, odnieś się do dowodu z kamery.')).toEqual(['odnieś się']);
-    expect(imperativeCandidates('Zastanów się dobrze. Przypomnij sobie, o której to było.')).toEqual(['Zastanów się', 'Przypomnij sobie']);
+    expect(imperativeCandidates('Zastanów się dobrze. Przypomnij sobie, o której to było.')).toEqual([
+      'Zastanów się',
+      'Przypomnij sobie',
+    ]);
     expect(imperativeCandidates('Panie Kowalski, opisz mi ten wieczór.')).toEqual(['opisz mi']);
   });
 
@@ -34,11 +37,15 @@ describe('imperativeCandidates — kandydaci na tryb rozkazujący', () => {
 
 describe('repeatCandidates — podobne pytania, na które osoba już odpowiedziała', () => {
   it('wspólna godzina albo dwa wspólne rdzenie — kandydat; pytania bez odpowiedzi i o czym innym — nie', () => {
-    expect(repeatCandidates(sameAgain, messages, 'S1', ['Jan Kowalski'])).toEqual([{ question: messages[0].text, answer: messages[1].text }]);
+    expect(repeatCandidates(sameAgain, messages, 'S1', ['Jan Kowalski'])).toEqual([
+      { question: messages[0].text, answer: messages[1].text },
+    ]);
   });
 
   it('imię i nazwisko osoby ani zwrot grzecznościowy nie czynią pytań podobnymi', () => {
-    expect(repeatCandidates('Panie Kowalski, jak długo zna Pan Jana Kowalskiego?', messages, 'S1', ['Jan Kowalski'])).toEqual([]);
+    expect(
+      repeatCandidates('Panie Kowalski, jak długo zna Pan Jana Kowalskiego?', messages, 'S1', ['Jan Kowalski'])
+    ).toEqual([]);
   });
 });
 
@@ -61,13 +68,21 @@ describe('secondLook — rozstrzyga drugie odczytanie', () => {
 
   it('to samo pytanie innymi słowami — zwraca treść pytania, które powtarza', async () => {
     const calls = { n: 0 };
-    const r = await secondLook(sameAgain, { messages, targetId: 'S1', names: ['Jan Kowalski'], checkRepeat: true }, reader({ informal: null, repeatOf: 0 }, calls));
+    const r = await secondLook(
+      sameAgain,
+      { messages, targetId: 'S1', names: ['Jan Kowalski'], checkRepeat: true },
+      reader({ informal: null, repeatOf: 0 }, calls)
+    );
     expect(r).toEqual({ repeat: messages[0].text });
   });
 
   it('wątek narzucony przez maszynę stanów nie jest sprawdzany pod kątem powtórzenia', async () => {
     const calls = { n: 0 };
-    const r = await secondLook(sameAgain, { messages, targetId: 'S1', names: ['Jan Kowalski'], checkRepeat: false }, reader({ informal: null, repeatOf: 0 }, calls));
+    const r = await secondLook(
+      sameAgain,
+      { messages, targetId: 'S1', names: ['Jan Kowalski'], checkRepeat: false },
+      reader({ informal: null, repeatOf: 0 }, calls)
+    );
     expect(r).toBeNull();
     expect(calls.n).toBe(0);
   });
@@ -92,7 +107,11 @@ describe('rozkaźnik pewny — bez drugiego odczytania', () => {
   });
 
   it('forma grzecznościowa i pojedynczy kandydat w środku pytania nie są rozstrzygane kodem', () => {
-    expect(checkFormalRegister('Panie Kowalski, proszę się odnieść do dowodu i powiedzieć, co było przedmiotem rozmowy.').ok).toBe(true);
-    expect(certainImperatives('Panie Kowalski, dowód wskazuje, że klucz się znalazł w Pana biurze — jak to wyjaśnić?')).toEqual([]);
+    expect(
+      checkFormalRegister('Panie Kowalski, proszę się odnieść do dowodu i powiedzieć, co było przedmiotem rozmowy.').ok
+    ).toBe(true);
+    expect(
+      certainImperatives('Panie Kowalski, dowód wskazuje, że klucz się znalazł w Pana biurze — jak to wyjaśnić?')
+    ).toEqual([]);
   });
 });

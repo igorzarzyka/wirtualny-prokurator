@@ -1,8 +1,4 @@
-/**
- * Pamięć faktów z akt, żeby ten sam materiał dawał te same fakty w każdym przebiegu. Klucz to skrót treści
- * dowodów, osób i ofiary — zmiana dowodu w edytorze daje nowy odczyt. Bez localStorage odczyt odbywa się raz na
- * sesję.
- */
+/** Pamięć faktów z akt, żeby ten sam materiał dawał te same fakty w każdym przebiegu. */
 
 import type { CaseData } from '../types';
 import { withPlaceSites, type CaseRegistry, type Fact } from './facts';
@@ -32,7 +28,14 @@ export function evidenceFactsKey(caseData: CaseData): string {
   const material = {
     victim: caseData?.victim?.fullName ?? '',
     suspects: (caseData?.suspects ?? []).map((s) => [s.id, s.fullName]),
-    evidence: (caseData?.keyEvidence ?? []).map((e) => [e.id, e.label, e.description, e.time ?? '', e.address ?? '', e.kind ?? '']),
+    evidence: (caseData?.keyEvidence ?? []).map((e) => [
+      e.id,
+      e.label,
+      e.description,
+      e.time ?? '',
+      e.address ?? '',
+      e.kind ?? '',
+    ]),
   };
   return `${PREFIX}v${SCHEMA_VERSION}:${caseData?.id ?? ''}:${fnv1a(JSON.stringify(material))}`;
 }
@@ -55,11 +58,16 @@ export function readEvidenceFacts(caseData: CaseData): EvidenceFactsData | null 
     const raw = storage()?.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as EvidenceFactsData;
-    if (!parsed || !Array.isArray(parsed.facts) || !parsed.registry || !Array.isArray(parsed.registry.places)) return null;
+    if (!parsed || !Array.isArray(parsed.facts) || !parsed.registry || !Array.isArray(parsed.registry.places))
+      return null;
     // Teren miejsc i osoby w faktach z akt liczymy od nowa, więc zmiana reguł działa też dla zapisanych faktów.
     const grounded = groundEvidencePersons(parsed.facts, caseData);
     const registry = withPlaceSites(parsed.registry, grounded, caseData?.keyEvidence ?? []);
-    const facts = withEvidenceMeetings(grounded.filter((f) => !f.id.includes('~')), registry, caseData);
+    const facts = withEvidenceMeetings(
+      grounded.filter((f) => !f.id.includes('~')),
+      registry,
+      caseData
+    );
     const data: EvidenceFactsData = { ...parsed, facts, registry };
     memory.set(key, data);
     return data;

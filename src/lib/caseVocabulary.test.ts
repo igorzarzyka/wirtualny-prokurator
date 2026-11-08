@@ -2,7 +2,14 @@
 
 import { describe, expect, it } from 'vitest';
 import type { CaseData, Message } from '../types';
-import { caseClockTimes, caseVocabulary, foreignClockTimes, foreignSpelledTimes, foreignWords, inventedEvidenceKinds } from './caseVocabulary';
+import {
+  caseClockTimes,
+  caseVocabulary,
+  foreignClockTimes,
+  foreignSpelledTimes,
+  foreignWords,
+  inventedEvidenceKinds,
+} from './caseVocabulary';
 
 function caseData(): CaseData {
   return {
@@ -14,7 +21,13 @@ function caseData(): CaseData {
     victim: { fullName: 'Jan Ofiara', role: 'właściciel', deathTime: '21:00–22:00' },
     suspects: [{ id: 'S1', fullName: 'Wiktor Sowa', role: 'wspólnik', color: 'rose', gender: 'M', publicProfile: '' }],
     keyEvidence: [
-      { id: 'ev-kamera', label: 'Nagranie z kamery', type: 'evidence', description: 'Wejście o 21:35.', suspectIds: ['S1'] },
+      {
+        id: 'ev-kamera',
+        label: 'Nagranie z kamery',
+        type: 'evidence',
+        description: 'Wejście o 21:35.',
+        suspectIds: ['S1'],
+      },
     ],
     szczegolowePerSuspect: {},
     confrontationSequence: [],
@@ -70,15 +83,29 @@ describe('inventedEvidenceKinds — rodzaj poszlaki musi być w sprawie', () => 
 });
 
 describe('foreignSpelledTimes — godzina słowna w pytaniu musi padać w materiale', () => {
-  const caseData = { victim: { deathTime: '21:00–22:00' }, synopsis: '', keyEvidence: [] } as any;
-  const messages = [{ id: 'a', sender: 'suspect', text: 'Za kwadrans siódma zamknąłem sklep.', timestamp: new Date(0) }] as any;
+  const caseData = { victim: { deathTime: '21:00–22:00' }, synopsis: '', keyEvidence: [] } as unknown as CaseData;
+  const messages = [
+    { id: 'a', sender: 'suspect', text: 'Za kwadrans siódma zamknąłem sklep.', timestamp: new Date(0) },
+  ] as unknown as Message[];
 
   it('przekręcona godzina („kwadrans po siódmej" zamiast „za kwadrans siódma") jest obca', () => {
-    expect(foreignSpelledTimes('Czy kiedy zamykał Pan sklep około kwadransa po siódmej, widział Pan kogoś?', caseData, messages)).toEqual(['07:15']);
+    expect(
+      foreignSpelledTimes(
+        'Czy kiedy zamykał Pan sklep około kwadransa po siódmej, widział Pan kogoś?',
+        caseData,
+        messages
+      )
+    ).toEqual(['07:15']);
   });
 
   it('godzina, która padła (słowami albo cyframi, o tej samej porze doby), nie jest obca', () => {
-    expect(foreignSpelledTimes('Czy kiedy zamykał Pan sklep za kwadrans siódma, widział Pan kogoś?', caseData, messages)).toEqual([]);
-    expect(foreignSpelledTimes('Co Pan robił koło dziewiątej?', caseData, [{ id: 'b', sender: 'suspect', text: 'O 21:00 byłem w domu.', timestamp: new Date(0) }] as any)).toEqual([]);
+    expect(
+      foreignSpelledTimes('Czy kiedy zamykał Pan sklep za kwadrans siódma, widział Pan kogoś?', caseData, messages)
+    ).toEqual([]);
+    expect(
+      foreignSpelledTimes('Co Pan robił koło dziewiątej?', caseData, [
+        { id: 'b', sender: 'suspect', text: 'O 21:00 byłem w domu.', timestamp: new Date(0) },
+      ] as unknown as Message[])
+    ).toEqual([]);
   });
 });

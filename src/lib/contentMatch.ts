@@ -1,7 +1,4 @@
-/**
- * Słowa tła sprawy (miejsca, osoby, adresy, tytuł) — do etykiet rozbieżności. Relacje między faktami liczy
- * `factRelations.ts`.
- */
+/** Słowa tła sprawy (miejsca, osoby, adresy, tytuł) — do etykiet rozbieżności. */
 
 import type { CaseData } from '../types';
 

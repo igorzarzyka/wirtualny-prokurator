@@ -1,8 +1,4 @@
-/**
- * Odczyt i zapis biblioteki spraw w localStorage. Naprawę danych robi `caseMigrations`; tutaj jest obsługa
- * błędów: uszkodzony wpis odpada sam, nieczytelna całość trafia najpierw do kopii zapasowej, a błąd zapisu
- * wraca do wołającego. Każdy dostęp do pamięci jest w try/catch.
- */
+/** Odczyt i zapis biblioteki spraw w localStorage. */
 
 import type { CaseData } from '../types';
 import { migrateCase } from './caseMigrations';
@@ -36,14 +32,12 @@ function storage(): Storage | null {
 }
 
 function describeError(e: unknown): string {
-  if (e && typeof e === 'object' && typeof (e as any).message === 'string') return (e as any).message;
+  const message = e && typeof e === 'object' ? (e as { message?: unknown }).message : undefined;
+  if (typeof message === 'string') return message;
   return String(e);
 }
 
-/**
- * Zapisuje nieczytelną zawartość pod kluczem zapasowym i zwraca jego nazwę. Sufiks zapobiega nadpisaniu
- * wcześniejszej kopii.
- */
+/** Zapisuje nieczytelną zawartość pod kluczem zapasowym i zwraca jego nazwę. */
 function backupRawContent(raw: string): string | null {
   const store = storage();
   if (!store) return null;
@@ -75,10 +69,15 @@ export function loadCustomCases(): LoadResult {
   const notes: string[] = [];
   const store = storage();
   if (!store) {
-    return { cases: [], error: 'Pamięć lokalna przeglądarki jest niedostępna (tryb prywatny lub zablokowane pliki cookie). Sprawy nie zostaną wczytane ani zapisane.', notes };
+    return {
+      cases: [],
+      error:
+        'Pamięć lokalna przeglądarki jest niedostępna (tryb prywatny lub zablokowane pliki cookie). Sprawy nie zostaną wczytane ani zapisane.',
+      notes,
+    };
   }
 
-  let raw: string | null = null;
+  let raw: string | null;
   try {
     raw = store.getItem(STORAGE_KEY);
   } catch (e) {
@@ -130,14 +129,8 @@ function caseLabel(c: CaseData): string {
 /** Rozpoznaje przepełnienie pamięci (przeglądarki zgłaszają je różnie, Firefox samym kodem). */
 function isQuotaError(e: unknown): boolean {
   if (!e || typeof e !== 'object') return false;
-  const name = (e as any).name;
-  const code = (e as any).code;
-  return (
-    name === 'QuotaExceededError' ||
-    name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
-    code === 22 ||
-    code === 1014
-  );
+  const { name, code } = e as { name?: unknown; code?: unknown };
+  return name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED' || code === 22 || code === 1014;
 }
 
 /** Zapisuje bibliotekę spraw. Błąd zapisu wraca do wołającego. */
@@ -147,12 +140,19 @@ export function persistCustomCases(cases: CaseData[]): PersistResult {
     payload = JSON.stringify(cases ?? []);
   } catch (e) {
     // Dane nie do zserializowania — nie ruszamy zapisu.
-    return { ok: false, message: `Nie udało się przygotować spraw do zapisu (${describeError(e)}). Poprzedni zapis pozostał nietknięty.` };
+    return {
+      ok: false,
+      message: `Nie udało się przygotować spraw do zapisu (${describeError(e)}). Poprzedni zapis pozostał nietknięty.`,
+    };
   }
 
   const store = storage();
   if (!store) {
-    return { ok: false, message: 'Pamięć lokalna przeglądarki jest niedostępna (tryb prywatny lub zablokowane pliki cookie). Zmiany nie zostały zapisane.' };
+    return {
+      ok: false,
+      message:
+        'Pamięć lokalna przeglądarki jest niedostępna (tryb prywatny lub zablokowane pliki cookie). Zmiany nie zostały zapisane.',
+    };
   }
 
   try {
@@ -160,7 +160,11 @@ export function persistCustomCases(cases: CaseData[]): PersistResult {
     return { ok: true };
   } catch (e) {
     if (isQuotaError(e)) {
-      return { ok: false, message: 'Brak miejsca w pamięci przeglądarki — zmiany NIE zostały zapisane. Usuń niepotrzebne sprawy i spróbuj ponownie.' };
+      return {
+        ok: false,
+        message:
+          'Brak miejsca w pamięci przeglądarki — zmiany NIE zostały zapisane. Usuń niepotrzebne sprawy i spróbuj ponownie.',
+      };
     }
     return { ok: false, message: `Nie udało się zapisać spraw (${describeError(e)}). Zmiany NIE zostały utrwalone.` };
   }

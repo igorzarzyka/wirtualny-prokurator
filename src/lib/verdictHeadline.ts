@@ -18,7 +18,8 @@ export function verdictHeadline(reasoning: VerdictReasoning | null): string {
   // Kwalifikacja w nawiasie tylko wtedy, gdy nazywa przepis.
   const settled = namesLegalArticle(charge);
   // Wskazanie z reguły przyznania mówi o swojej podstawie.
-  const basis = reasoning.decisionSource === 'admission_rule' ? ' Podstawą wskazania jest przyznanie się do czynu.' : '';
+  const basis =
+    reasoning.decisionSource === 'admission_rule' ? ' Podstawą wskazania jest przyznanie się do czynu.' : '';
   // Wskazanie z reguły po awarii analizy — bez sugerowania pełnej oceny.
   const failed = reasoning.analysisFailed
     ? ' Pełnej analizy materiału nie udało się przeprowadzić z przyczyn technicznych.'

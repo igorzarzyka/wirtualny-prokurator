@@ -1,7 +1,14 @@
 /** Normalizacja faktu: godzina i miejsce. */
 
 import { describe, expect, it } from 'vitest';
-import { groundEvidencePersons, normalizeRawFact, normalizeRawFacts, uncoveredEvidenceClocks, withEvidenceMeetings, type RawFactContext } from './factNormalize';
+import {
+  groundEvidencePersons,
+  normalizeRawFact,
+  normalizeRawFacts,
+  uncoveredEvidenceClocks,
+  withEvidenceMeetings,
+  type RawFactContext,
+} from './factNormalize';
 import { REGISTRY, testCase } from './factFixtures';
 import type { CaseRegistry, Fact } from './facts';
 
@@ -28,7 +35,14 @@ describe('godzina faktu — najpierw ze zdania odpowiedzi, z pytania tylko gdy z
 
   it('zdanie ma własną godzinę — fakt dostaje TĘ godzinę, a nie przepisaną z pytania', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'departure', place: 'dom:self', at: '20:52', polarity: 'affirmed', quote: 'wyszedłem jeszcze raz z domu' },
+      {
+        subject: 'self',
+        predicate: 'departure',
+        place: 'dom:self',
+        at: '20:52',
+        polarity: 'affirmed',
+        quote: 'wyszedłem jeszcze raz z domu',
+      },
       0,
       ctxFor(answer, question)
     );
@@ -37,7 +51,14 @@ describe('godzina faktu — najpierw ze zdania odpowiedzi, z pytania tylko gdy z
 
   it('zaprzeczenie z godziną z pytania, choć zdanie podaje inną — odpada', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'presence', place: 'dom:self', at: '20:52', polarity: 'denied', quote: 'wyszedłem jeszcze raz z domu' },
+      {
+        subject: 'self',
+        predicate: 'presence',
+        place: 'dom:self',
+        at: '20:52',
+        polarity: 'denied',
+        quote: 'wyszedłem jeszcze raz z domu',
+      },
       0,
       ctxFor(answer, question)
     );
@@ -46,7 +67,14 @@ describe('godzina faktu — najpierw ze zdania odpowiedzi, z pytania tylko gdy z
 
   it('zdanie bez godziny („wtedy mnie tam nie było") bierze godzinę z pytania', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'presence', place: 'galeria', at: '20:52', polarity: 'denied', quote: 'wtedy mnie tam nie było' },
+      {
+        subject: 'self',
+        predicate: 'presence',
+        place: 'galeria',
+        at: '20:52',
+        polarity: 'denied',
+        quote: 'wtedy mnie tam nie było',
+      },
       0,
       ctxFor('Nie, wtedy mnie tam nie było.', question)
     );
@@ -62,7 +90,15 @@ describe('miejsce nazwane ulicą z adresu w aktach', () => {
 
   it('„przy Kwiatowej" (ulica odmieniona) to miejsce rejestru spod adresu „ul. Kwiatowa 7"', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'presence', place: 'ul. Kwiatowej', from: '21:00', to: '23:00', polarity: 'affirmed', quote: 'siedzieliśmy przy Kwiatowej' },
+      {
+        subject: 'self',
+        predicate: 'presence',
+        place: 'ul. Kwiatowej',
+        from: '21:00',
+        to: '23:00',
+        polarity: 'affirmed',
+        quote: 'siedzieliśmy przy Kwiatowej',
+      },
       0,
       ctxFor('Od 21:00 do 23:00 siedzieliśmy przy Kwiatowej.', '', registry)
     );
@@ -75,7 +111,14 @@ describe('miejsce nazwane ulicą z adresu w aktach', () => {
       places: [...REGISTRY.places, { key: 'kino', name: 'kino', site: 'ul jana pawła 4 kraków' }],
     };
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'presence', place: 'ul. Jana Pawła', at: '20:00', polarity: 'affirmed', quote: 'byłem przy Jana Pawła' },
+      {
+        subject: 'self',
+        predicate: 'presence',
+        place: 'ul. Jana Pawła',
+        at: '20:00',
+        polarity: 'affirmed',
+        quote: 'byłem przy Jana Pawła',
+      },
       0,
       ctxFor('O 20:00 byłem przy Jana Pawła.', '', named)
     );
@@ -88,7 +131,14 @@ describe('miejsce faktu — z odpowiedzi, z pytania tylko przez „tam"', () => 
 
   it('zdanie bez nazwy miejsca nie dostaje miejsca z pytania', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'presence', place: 'galeria', from: '22:14', polarity: 'affirmed', quote: 'nic nie wiem o telefonie po 22:14' },
+      {
+        subject: 'self',
+        predicate: 'presence',
+        place: 'galeria',
+        from: '22:14',
+        polarity: 'affirmed',
+        quote: 'nic nie wiem o telefonie po 22:14',
+      },
       0,
       ctxFor('O tym, co działo się z telefonem po 22:14, nic nie wiem.', question)
     );
@@ -113,15 +163,30 @@ describe('miejsce faktu — z odpowiedzi, z pytania tylko przez „tam"', () => 
 
 describe('godzina mówiona w zdaniu faktu', () => {
   it('„byłem tam mniej więcej za dziesięć ósma" daje przyjście o 19:50, a zaprzeczenie wyjścia od tej godziny nie odpada', () => {
-    const answer = 'Pojechałem autobusem do domu, byłem tam mniej więcej za dziesięć ósma. Do rana nie ruszałem się z domu.';
+    const answer =
+      'Pojechałem autobusem do domu, byłem tam mniej więcej za dziesięć ósma. Do rana nie ruszałem się z domu.';
     const came = normalizeRawFact(
-      { subject: 'self', predicate: 'arrival', place: 'dom:self', at: '19:50', polarity: 'affirmed', quote: 'byłem tam mniej więcej za dziesięć ósma' },
+      {
+        subject: 'self',
+        predicate: 'arrival',
+        place: 'dom:self',
+        at: '19:50',
+        polarity: 'affirmed',
+        quote: 'byłem tam mniej więcej za dziesięć ósma',
+      },
       0,
       ctxFor(answer, '')
     );
     expect('fact' in came && came.fact.time).toEqual({ from: 19 * 60 + 50, to: 19 * 60 + 50 });
     const stayed = normalizeRawFact(
-      { subject: 'self', predicate: 'departure', place: 'dom:self', from: '19:50', polarity: 'denied', quote: 'Do rana nie ruszałem się z domu' },
+      {
+        subject: 'self',
+        predicate: 'departure',
+        place: 'dom:self',
+        from: '19:50',
+        polarity: 'denied',
+        quote: 'Do rana nie ruszałem się z domu',
+      },
       1,
       ctxFor(answer, '')
     );
@@ -130,8 +195,22 @@ describe('godzina mówiona w zdaniu faktu', () => {
 
   it('pozycja cytatu w odpowiedzi — kolejność opowieści', () => {
     const answer = 'Posiedziałem w parku. Potem wróciłem do domu.';
-    const first = normalizeRawFact({ subject: 'self', predicate: 'presence', place: 'dom:self', polarity: 'affirmed', quote: 'Posiedziałem w parku' }, 0, ctxFor(answer, ''));
-    const second = normalizeRawFact({ subject: 'self', predicate: 'arrival', place: 'dom:self', polarity: 'affirmed', quote: 'wróciłem do domu' }, 1, ctxFor(answer, ''));
+    const first = normalizeRawFact(
+      {
+        subject: 'self',
+        predicate: 'presence',
+        place: 'dom:self',
+        polarity: 'affirmed',
+        quote: 'Posiedziałem w parku',
+      },
+      0,
+      ctxFor(answer, '')
+    );
+    const second = normalizeRawFact(
+      { subject: 'self', predicate: 'arrival', place: 'dom:self', polarity: 'affirmed', quote: 'wróciłem do domu' },
+      1,
+      ctxFor(answer, '')
+    );
     expect('fact' in first && first.fact.pos).toBe(0);
     expect('fact' in second && second.fact.pos).toBe(answer.indexOf('wróciłem do domu'));
   });
@@ -141,7 +220,11 @@ describe('osoba w fakcie z akt musi być w dowodzie wymieniona', () => {
   const evidenceCase = {
     ...caseData,
     keyEvidence: [
-      { id: 'ev-cam', label: 'Kamera przy wejściu', description: 'O 21:20 przez wejście przechodzi osoba w czapce z daszkiem, twarzy nie widać.' },
+      {
+        id: 'ev-cam',
+        label: 'Kamera przy wejściu',
+        description: 'O 21:20 przez wejście przechodzi osoba w czapce z daszkiem, twarzy nie widać.',
+      },
       { id: 'ev-card', label: 'Płatność kartą', description: 'O 21:12 płatność kartą Bogdana Drugiego w kawiarni.' },
     ],
   } as unknown as typeof caseData;
@@ -159,7 +242,14 @@ describe('osoba w fakcie z akt musi być w dowodzie wymieniona', () => {
   it('nagranie osoby nieustalonej nie staje się nagraniem podejrzanej, nawet gdy model ją wskazał', () => {
     const text = 'Kamera przy wejściu. O 21:20 przez wejście przechodzi osoba w czapce z daszkiem, twarzy nie widać.';
     const r = normalizeRawFact(
-      { subject: 'S2', predicate: 'arrival', place: 'galeria', at: '21:20', polarity: 'affirmed', quote: 'O 21:20 przez wejście przechodzi osoba w czapce z daszkiem' },
+      {
+        subject: 'S2',
+        predicate: 'arrival',
+        place: 'galeria',
+        at: '21:20',
+        polarity: 'affirmed',
+        quote: 'O 21:20 przez wejście przechodzi osoba w czapce z daszkiem',
+      },
       0,
       evidenceCtx('ev-cam', text)
     );
@@ -169,16 +259,40 @@ describe('osoba w fakcie z akt musi być w dowodzie wymieniona', () => {
   it('osoba wymieniona w dowodzie zostaje; fakty zapisane wcześniej są poprawiane przy odczycie', () => {
     const text = 'Płatność kartą. O 21:12 płatność kartą Bogdana Drugiego w kawiarni.';
     const r = normalizeRawFact(
-      { subject: 'S2', predicate: 'presence', place: 'kawiarnia', at: '21:12', polarity: 'affirmed', quote: 'O 21:12 płatność kartą Bogdana Drugiego' },
+      {
+        subject: 'S2',
+        predicate: 'presence',
+        place: 'kawiarnia',
+        at: '21:12',
+        polarity: 'affirmed',
+        quote: 'O 21:12 płatność kartą Bogdana Drugiego',
+      },
       0,
       evidenceCtx('ev-card', text)
     );
     expect('fact' in r && r.fact.subject).toBe('S2');
     const cached = [
-      { id: 'ev:ev-cam#0', origin: { kind: 'evidence', evidenceId: 'ev-cam' }, subject: 'S2', predicate: 'arrival', polarity: 'affirmed', quote: 'x' },
-      { id: 'ev:ev-card#0', origin: { kind: 'evidence', evidenceId: 'ev-card' }, subject: 'S2', predicate: 'presence', polarity: 'affirmed', quote: 'y' },
+      {
+        id: 'ev:ev-cam#0',
+        origin: { kind: 'evidence', evidenceId: 'ev-cam' },
+        subject: 'S2',
+        predicate: 'arrival',
+        polarity: 'affirmed',
+        quote: 'x',
+      },
+      {
+        id: 'ev:ev-card#0',
+        origin: { kind: 'evidence', evidenceId: 'ev-card' },
+        subject: 'S2',
+        predicate: 'presence',
+        polarity: 'affirmed',
+        quote: 'y',
+      },
     ] as Fact[];
-    expect(groundEvidencePersons(cached, evidenceCase).map((f) => f.subject)).toEqual(['other:osoba nieustalona', 'S2']);
+    expect(groundEvidencePersons(cached, evidenceCase).map((f) => f.subject)).toEqual([
+      'other:osoba nieustalona',
+      'S2',
+    ]);
   });
 });
 
@@ -190,7 +304,14 @@ describe('miejsce faktu — dom mówiącego i nazwa z innego zdania odpowiedzi',
 
   it('własny dom mówiącego (miejsce rejestru) nie musi być nazwany w zdaniu — „Wróciłem za dziesięć ósma"', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'arrival', place: 'mieszkanie', at: '19:50', polarity: 'affirmed', quote: 'Wróciłem raczej za dziesięć ósma' },
+      {
+        subject: 'self',
+        predicate: 'arrival',
+        place: 'mieszkanie',
+        at: '19:50',
+        polarity: 'affirmed',
+        quote: 'Wróciłem raczej za dziesięć ósma',
+      },
       0,
       ctxFor('Wróciłem raczej za dziesięć ósma. Potem czytałem książkę.', 'Co robił Pan w domu przy Lipowej?', withHome)
     );
@@ -199,13 +320,29 @@ describe('miejsce faktu — dom mówiącego i nazwa z innego zdania odpowiedzi',
 
   it('miejsce nazwane w innym zdaniu tej samej odpowiedzi się liczy; nazwane tylko w pytaniu — nie', () => {
     const named = normalizeRawFact(
-      { subject: 'self', predicate: 'presence', place: 'kawiarnia', from: '21:00', to: '22:00', polarity: 'affirmed', quote: 'Siedziałam od 21:00 do 22:00' },
+      {
+        subject: 'self',
+        predicate: 'presence',
+        place: 'kawiarnia',
+        from: '21:00',
+        to: '22:00',
+        polarity: 'affirmed',
+        quote: 'Siedziałam od 21:00 do 22:00',
+      },
       0,
       ctxFor('Poszłam do kawiarni. Siedziałam od 21:00 do 22:00.', '')
     );
     expect('fact' in named && named.fact.place).toBe('kawiarnia');
     const onlyInQuestion = normalizeRawFact(
-      { subject: 'self', predicate: 'presence', place: 'kawiarnia', from: '21:00', to: '22:00', polarity: 'affirmed', quote: 'Siedziałam od 21:00 do 22:00' },
+      {
+        subject: 'self',
+        predicate: 'presence',
+        place: 'kawiarnia',
+        from: '21:00',
+        to: '22:00',
+        polarity: 'affirmed',
+        quote: 'Siedziałam od 21:00 do 22:00',
+      },
       0,
       ctxFor('Siedziałam od 21:00 do 22:00.', 'Czy była Pani w kawiarni?')
     );
@@ -218,12 +355,21 @@ describe('cytat z kilku zdań, godzina pożyczona, pobyt „od … do końca"', 
     ...REGISTRY,
     places: [...REGISTRY.places, { key: 'mieszkanie', name: 'mieszkanie przy Lipowej', homeOf: ['S2'] }],
   };
-  const answer = 'Wróciłem do mieszkania przy Lipowej za dziesięć ósma. Nakarmiłem psa sąsiadki. O wpół do dwunastej zgasiłem światło. Do rana nie ruszałem się z domu.';
+  const answer =
+    'Wróciłem do mieszkania przy Lipowej za dziesięć ósma. Nakarmiłem psa sąsiadki. O wpół do dwunastej zgasiłem światło. Do rana nie ruszałem się z domu.';
 
   it('cytat sklejony z dwóch zdań, które nie stoją obok siebie, nie kasuje faktu — fakt dostaje zdanie, którego nie zajmuje inny fakt', () => {
     const facts = normalizeRawFacts(
       [
-        { subject: 'self', predicate: 'action', object: 'pies', actionType: 'other', place: 'mieszkanie', polarity: 'affirmed', quote: 'Nakarmiłem psa sąsiadki' },
+        {
+          subject: 'self',
+          predicate: 'action',
+          object: 'pies',
+          actionType: 'other',
+          place: 'mieszkanie',
+          polarity: 'affirmed',
+          quote: 'Nakarmiłem psa sąsiadki',
+        },
         {
           subject: 'self',
           predicate: 'presence',
@@ -245,13 +391,27 @@ describe('cytat z kilku zdań, godzina pożyczona, pobyt „od … do końca"', 
 
   it('godzina, której zdanie faktu nie podaje (z innego zdania), jest oznaczona jako pożyczona; własna — nie', () => {
     const borrowed = normalizeRawFact(
-      { subject: 'self', predicate: 'departure', place: 'mieszkanie', at: '23:30', polarity: 'denied', quote: 'Do rana nie ruszałem się z domu' },
+      {
+        subject: 'self',
+        predicate: 'departure',
+        place: 'mieszkanie',
+        at: '23:30',
+        polarity: 'denied',
+        quote: 'Do rana nie ruszałem się z domu',
+      },
       0,
       ctxFor(answer, '', withHome)
     );
     expect('fact' in borrowed && borrowed.fact.timeBorrowed).toBe(true);
     const own = normalizeRawFact(
-      { subject: 'self', predicate: 'arrival', place: 'mieszkanie', at: '19:50', polarity: 'affirmed', quote: 'Wróciłem do mieszkania przy Lipowej za dziesięć ósma' },
+      {
+        subject: 'self',
+        predicate: 'arrival',
+        place: 'mieszkanie',
+        at: '19:50',
+        polarity: 'affirmed',
+        quote: 'Wróciłem do mieszkania przy Lipowej za dziesięć ósma',
+      },
       0,
       ctxFor(answer, '', withHome)
     );
@@ -260,7 +420,15 @@ describe('cytat z kilku zdań, godzina pożyczona, pobyt „od … do końca"', 
 
   it('pobyt „od … do końca" z początkiem innym niż godzina zdania dostaje godzinę zdania, koniec zostaje', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'presence', place: 'mieszkanie', from: '19:20', to: 'end', polarity: 'affirmed', quote: 'Wróciłem do mieszkania przy Lipowej za dziesięć ósma' },
+      {
+        subject: 'self',
+        predicate: 'presence',
+        place: 'mieszkanie',
+        from: '19:20',
+        to: 'end',
+        polarity: 'affirmed',
+        quote: 'Wróciłem do mieszkania przy Lipowej za dziesięć ósma',
+      },
       0,
       ctxFor(answer, '', withHome)
     );
@@ -287,7 +455,14 @@ describe('osoba sprawy jako dopełnienie faktu z zeznania', () => {
 
   it('osoba wymieniona rolą z akt, w innej odmianie, zostaje', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'contact', object: 'S3', channel: 'talk', polarity: 'affirmed', quote: 'rozmawiałem z kierownikiem' },
+      {
+        subject: 'self',
+        predicate: 'contact',
+        object: 'S3',
+        channel: 'talk',
+        polarity: 'affirmed',
+        quote: 'rozmawiałem z kierownikiem',
+      },
       0,
       ctx('Po południu rozmawiałem z kierownikiem.')
     );
@@ -299,7 +474,17 @@ describe('brak wartości zapisany przez model słowem', () => {
   it('„null" w polach „from"/„to"/„object" to brak wartości — godzina z „at" zostaje, przedmiotu nie ma', () => {
     const answer = 'O 19:05 wszedłem do galerii.';
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'arrival', object: 'null', place: 'galeria', at: '19:05', from: 'null', to: 'null', polarity: 'affirmed', quote: 'O 19:05 wszedłem do galerii' },
+      {
+        subject: 'self',
+        predicate: 'arrival',
+        object: 'null',
+        place: 'galeria',
+        at: '19:05',
+        from: 'null',
+        to: 'null',
+        polarity: 'affirmed',
+        quote: 'O 19:05 wszedłem do galerii',
+      },
       0,
       ctxFor(answer, '')
     );
@@ -311,19 +496,40 @@ describe('brak wartości zapisany przez model słowem', () => {
 describe('przedmiot z rejestru musi paść w źródle faktu', () => {
   it('przedmiot rejestru niewymieniony w źródle — fakt odpada; wymieniony w innej odmianie albo w pytaniu — zostaje', () => {
     const wrong = normalizeRawFact(
-      { subject: 'self', predicate: 'action', actionType: 'conceal', object: 'statuetka', polarity: 'affirmed', quote: 'skasowałem nagrania z rejestratora' },
+      {
+        subject: 'self',
+        predicate: 'action',
+        actionType: 'conceal',
+        object: 'statuetka',
+        polarity: 'affirmed',
+        quote: 'skasowałem nagrania z rejestratora',
+      },
       0,
       ctxFor('Potem skasowałem nagrania z rejestratora.', 'Co Pan robił po wyjściu gości?')
     );
     expect('reason' in wrong).toBe(true);
     const named = normalizeRawFact(
-      { subject: 'self', predicate: 'action', actionType: 'conceal', object: 'statuetka', polarity: 'affirmed', quote: 'schowałem statuetkę do szafy' },
+      {
+        subject: 'self',
+        predicate: 'action',
+        actionType: 'conceal',
+        object: 'statuetka',
+        polarity: 'affirmed',
+        quote: 'schowałem statuetkę do szafy',
+      },
       0,
       ctxFor('Potem schowałem statuetkę do szafy.', '')
     );
     expect('fact' in named && named.fact.object).toBe('statuetka');
     const byPronoun = normalizeRawFact(
-      { subject: 'self', predicate: 'action', actionType: 'conceal', object: 'statuetka', polarity: 'affirmed', quote: 'schowałem ją do szafy' },
+      {
+        subject: 'self',
+        predicate: 'action',
+        actionType: 'conceal',
+        object: 'statuetka',
+        polarity: 'affirmed',
+        quote: 'schowałem ją do szafy',
+      },
       0,
       ctxFor('Schowałem ją do szafy.', 'Co zrobił Pan ze statuetką?')
     );
@@ -346,14 +552,28 @@ describe('„do końca okresu" to granica pobytu, nie godzina ruchu', () => {
   const answer = 'Potem posiedziałem chwilę w parku i wróciłem do domu.';
   it('wyjście i przyjście z „end" nie lądują na końcu osi; pobyt z „end" — tak', () => {
     const left = normalizeRawFact(
-      { subject: 'self', predicate: 'departure', place: 'park', to: 'end', polarity: 'affirmed', quote: 'wróciłem do domu' },
+      {
+        subject: 'self',
+        predicate: 'departure',
+        place: 'park',
+        to: 'end',
+        polarity: 'affirmed',
+        quote: 'wróciłem do domu',
+      },
       0,
       ctxFor(answer, '')
     );
     expect('fact' in left && left.fact.time).toBeUndefined();
     expect('fact' in left && left.fact.untilEnd).toBeUndefined();
     const home = normalizeRawFact(
-      { subject: 'self', predicate: 'presence', place: 'dom:self', to: 'end', polarity: 'affirmed', quote: 'wróciłem do domu' },
+      {
+        subject: 'self',
+        predicate: 'presence',
+        place: 'dom:self',
+        to: 'end',
+        polarity: 'affirmed',
+        quote: 'wróciłem do domu',
+      },
       1,
       ctxFor(answer, '')
     );
@@ -364,7 +584,13 @@ describe('„do końca okresu" to granica pobytu, nie godzina ruchu', () => {
 describe('miejsce i godzina faktu położenia', () => {
   it('miejsce wpisane przez model w pole dopełnienia przy wyjściu trafia do pola miejsca', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'departure', object: 'dom:self', polarity: 'denied', quote: 'Wieczorem nie wychodziłem z domu' },
+      {
+        subject: 'self',
+        predicate: 'departure',
+        object: 'dom:self',
+        polarity: 'denied',
+        quote: 'Wieczorem nie wychodziłem z domu',
+      },
       0,
       ctxFor('Wieczorem nie wychodziłem z domu.', '')
     );
@@ -373,15 +599,28 @@ describe('miejsce i godzina faktu położenia', () => {
   });
 
   it('„tam" w zdaniu, które samo nazywa INNE miejsce sprawy, nie przenosi miejsca z innego zdania', () => {
-    const answer = 'W piątki gram w szachy w kawiarni, więc pojechałem prosto tam. W galerii tego dnia w ogóle nie byłem.';
+    const answer =
+      'W piątki gram w szachy w kawiarni, więc pojechałem prosto tam. W galerii tego dnia w ogóle nie byłem.';
     const moved = normalizeRawFact(
-      { subject: 'self', predicate: 'departure', place: 'galeria', polarity: 'affirmed', quote: 'pojechałem prosto tam' },
+      {
+        subject: 'self',
+        predicate: 'departure',
+        place: 'galeria',
+        polarity: 'affirmed',
+        quote: 'pojechałem prosto tam',
+      },
       0,
       ctxFor(answer, '')
     );
     expect('fact' in moved && moved.fact.place).toBeUndefined();
     const there = normalizeRawFact(
-      { subject: 'self', predicate: 'arrival', place: 'galeria', polarity: 'affirmed', quote: 'pojechałem tam jeszcze raz' },
+      {
+        subject: 'self',
+        predicate: 'arrival',
+        place: 'galeria',
+        polarity: 'affirmed',
+        quote: 'pojechałem tam jeszcze raz',
+      },
       0,
       ctxFor('Najpierw byłem w galerii. Potem pojechałem tam jeszcze raz.', '')
     );
@@ -390,7 +629,15 @@ describe('miejsce i godzina faktu położenia', () => {
 
   it('z przedziału zostaje granica podana w zdaniu, odpada tylko pożyczona z innego zdania', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'presence', place: 'kawiarnia', from: '19:10', to: '21:40', polarity: 'affirmed', quote: 'Siedziałem w kawiarni do 21:40' },
+      {
+        subject: 'self',
+        predicate: 'presence',
+        place: 'kawiarnia',
+        from: '19:10',
+        to: '21:40',
+        polarity: 'affirmed',
+        quote: 'Siedziałem w kawiarni do 21:40',
+      },
       0,
       ctxFor('Przyszedłem o 19:10. Siedziałem w kawiarni do 21:40.', '')
     );
@@ -402,13 +649,27 @@ describe('„po" / „przed" przed godziną to granica, nie chwila zdarzenia', (
   it('„po 20:41 pojechałem do domu" nie daje przyjazdu o 20:41; „o 20:41 wyszedłem" — daje', () => {
     const answer = 'Po 20:41 pojechałem prosto do domu. O 20:41 wyszedłem z budynku.';
     const home = normalizeRawFact(
-      { subject: 'self', predicate: 'arrival', place: 'dom:self', at: '20:41', polarity: 'affirmed', quote: 'Po 20:41 pojechałem prosto do domu' },
+      {
+        subject: 'self',
+        predicate: 'arrival',
+        place: 'dom:self',
+        at: '20:41',
+        polarity: 'affirmed',
+        quote: 'Po 20:41 pojechałem prosto do domu',
+      },
       0,
       ctxFor(answer, '')
     );
     expect('fact' in home && home.fact.time).toBeUndefined();
     const out = normalizeRawFact(
-      { subject: 'self', predicate: 'departure', place: 'galeria', at: '20:41', polarity: 'affirmed', quote: 'O 20:41 wyszedłem z budynku' },
+      {
+        subject: 'self',
+        predicate: 'departure',
+        place: 'galeria',
+        at: '20:41',
+        polarity: 'affirmed',
+        quote: 'O 20:41 wyszedłem z budynku',
+      },
       1,
       ctxFor('Byłem w galerii. O 20:41 wyszedłem z budynku.', '')
     );
@@ -420,25 +681,49 @@ describe('brak polaryzacji w odpowiedzi modelu', () => {
   it('cytat bez przeczenia to twierdzenie; z przeczeniem fakt odpada', () => {
     const answer = 'Wrzuciłem torbę do rzeki. Nie wracałem już do magazynu.';
     const thrown = normalizeRawFact(
-      { subject: 'self', predicate: 'action', actionType: 'conceal', object: 'torba', quote: 'Wrzuciłem torbę do rzeki' },
+      {
+        subject: 'self',
+        predicate: 'action',
+        actionType: 'conceal',
+        object: 'torba',
+        quote: 'Wrzuciłem torbę do rzeki',
+      },
       0,
       ctxFor(answer, '')
     );
     expect('fact' in thrown && thrown.fact.polarity).toBe('affirmed');
-    const back = normalizeRawFact({ subject: 'self', predicate: 'arrival', place: 'magazyn', quote: 'Nie wracałem już do magazynu' }, 1, ctxFor(answer, ''));
+    const back = normalizeRawFact(
+      { subject: 'self', predicate: 'arrival', place: 'magazyn', quote: 'Nie wracałem już do magazynu' },
+      1,
+      ctxFor(answer, '')
+    );
     expect('reason' in back).toBe(true);
   });
 
   it('wyjazd „po 20:41" zachowuje godzinę, przyjazd „po 20:41" — nie', () => {
     const answer = 'Po 20:41 wyjechałem z galerii. Po 20:41 dojechałem do kawiarni.';
     const out = normalizeRawFact(
-      { subject: 'self', predicate: 'departure', place: 'galeria', at: '20:41', polarity: 'affirmed', quote: 'Po 20:41 wyjechałem z galerii' },
+      {
+        subject: 'self',
+        predicate: 'departure',
+        place: 'galeria',
+        at: '20:41',
+        polarity: 'affirmed',
+        quote: 'Po 20:41 wyjechałem z galerii',
+      },
       0,
       ctxFor(answer, '')
     );
     expect('fact' in out && out.fact.time).toEqual({ from: 20 * 60 + 41, to: 20 * 60 + 41 });
     const came = normalizeRawFact(
-      { subject: 'self', predicate: 'arrival', place: 'kawiarnia', at: '20:41', polarity: 'affirmed', quote: 'Po 20:41 dojechałem do kawiarni' },
+      {
+        subject: 'self',
+        predicate: 'arrival',
+        place: 'kawiarnia',
+        at: '20:41',
+        polarity: 'affirmed',
+        quote: 'Po 20:41 dojechałem do kawiarni',
+      },
       1,
       ctxFor(answer, '')
     );
@@ -448,7 +733,11 @@ describe('brak polaryzacji w odpowiedzi modelu', () => {
 
 describe('zdarzenie spoza badanego okresu (oś 18:00–02:00, dzień zdarzenia: czwartek 1 stycznia)', () => {
   const fact = (answer: string, quote: string, extra: Record<string, unknown> = {}) => {
-    const r = normalizeRawFact({ subject: 'self', predicate: 'departure', place: 'dom:self', polarity: 'affirmed', quote, ...extra }, 0, ctxFor(answer, ''));
+    const r = normalizeRawFact(
+      { subject: 'self', predicate: 'departure', place: 'dom:self', polarity: 'affirmed', quote, ...extra },
+      0,
+      ctxFor(answer, '')
+    );
     return 'fact' in r ? r.fact : null;
   };
 
@@ -464,10 +753,26 @@ describe('zdarzenie spoza badanego okresu (oś 18:00–02:00, dzień zdarzenia: 
   });
 
   it('inny dzień tygodnia albo inna data — poza okresem; ten sam dzień — w okresie', () => {
-    expect(fact('W piątek spaliłem wszystkie listy.', 'spaliłem wszystkie listy', { predicate: 'action', object: 'listy', actionType: 'conceal' })?.habitual).toBe(true);
-    expect(fact('30 grudnia kupiłem nóż w sklepie.', 'kupiłem nóż w sklepie', { predicate: 'action', object: 'nóż', actionType: 'take' })?.habitual).toBe(true);
-    expect(fact('W czwartek o 20:00 wyszedłem z domu.', 'o 20:00 wyszedłem z domu', { at: '20:00' })?.habitual).toBeUndefined();
-    expect(fact('Następnego dnia pojechałem na komisariat.', 'pojechałem na komisariat', { place: 'komisariat' })?.habitual).toBe(true);
+    expect(
+      fact('W piątek spaliłem wszystkie listy.', 'spaliłem wszystkie listy', {
+        predicate: 'action',
+        object: 'listy',
+        actionType: 'conceal',
+      })?.habitual
+    ).toBe(true);
+    expect(
+      fact('30 grudnia kupiłem nóż w sklepie.', 'kupiłem nóż w sklepie', {
+        predicate: 'action',
+        object: 'nóż',
+        actionType: 'take',
+      })?.habitual
+    ).toBe(true);
+    expect(
+      fact('W czwartek o 20:00 wyszedłem z domu.', 'o 20:00 wyszedłem z domu', { at: '20:00' })?.habitual
+    ).toBeUndefined();
+    expect(
+      fact('Następnego dnia pojechałem na komisariat.', 'pojechałem na komisariat', { place: 'komisariat' })?.habitual
+    ).toBe(true);
   });
 });
 
@@ -475,13 +780,26 @@ describe('miejsce zaprzeczenia musi paść w jego zdaniu', () => {
   it('„po drodze nigdzie nie wstępowałem" nie dostaje miejsca celu z innego zdania', () => {
     const answer = 'Poszedłem prosto do kawiarni. Po drodze nigdzie nie wstępowałem.';
     const denied = normalizeRawFact(
-      { subject: 'self', predicate: 'presence', place: 'kawiarnia', polarity: 'denied', quote: 'Po drodze nigdzie nie wstępowałem' },
+      {
+        subject: 'self',
+        predicate: 'presence',
+        place: 'kawiarnia',
+        polarity: 'denied',
+        quote: 'Po drodze nigdzie nie wstępowałem',
+      },
       0,
       ctxFor(answer, '')
     );
     expect('fact' in denied && denied.fact.place).toBeUndefined();
     const came = normalizeRawFact(
-      { subject: 'self', predicate: 'arrival', place: 'kawiarnia', at: '21:35', polarity: 'affirmed', quote: 'Wszedłem o 21:35' },
+      {
+        subject: 'self',
+        predicate: 'arrival',
+        place: 'kawiarnia',
+        at: '21:35',
+        polarity: 'affirmed',
+        quote: 'Wszedłem o 21:35',
+      },
       1,
       ctxFor(`${answer} Wszedłem o 21:35.`, '')
     );
@@ -492,7 +810,15 @@ describe('miejsce zaprzeczenia musi paść w jego zdaniu', () => {
     const question = 'Czy widział Pan kogoś przy galerii między 21:00 a 22:00?';
     const answer = 'Nie widziałem, nie było mnie tam wtedy. Od 21:20 byłem w kawiarni.';
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'presence', place: 'kawiarnia', from: '21:00', to: '22:00', polarity: 'denied', quote: 'nie było mnie tam wtedy' },
+      {
+        subject: 'self',
+        predicate: 'presence',
+        place: 'kawiarnia',
+        from: '21:00',
+        to: '22:00',
+        polarity: 'denied',
+        quote: 'nie było mnie tam wtedy',
+      },
       0,
       ctxFor(answer, question)
     );
@@ -505,7 +831,14 @@ describe('godzina pożyczona z innego zdania odpowiedzi', () => {
   it('jest oznaczona jako pożyczona, ale nie jako godzina z pytania', () => {
     const answer = 'Do 21:55 czekałem w samochodzie. Wcześniej wybiegł tylnym wyjściem.';
     const r = normalizeRawFact(
-      { subject: 'S1', predicate: 'departure', place: 'galeria', at: '21:55', polarity: 'affirmed', quote: 'Wcześniej wybiegł tylnym wyjściem' },
+      {
+        subject: 'S1',
+        predicate: 'departure',
+        place: 'galeria',
+        at: '21:55',
+        polarity: 'affirmed',
+        quote: 'Wcześniej wybiegł tylnym wyjściem',
+      },
       0,
       ctxFor(answer, 'Proszę opisać, co działo się w galerii.')
     );
@@ -517,12 +850,22 @@ describe('godzina pożyczona z innego zdania odpowiedzi', () => {
 describe('inny przedmiot o podobnej nazwie', () => {
   const registry: CaseRegistry = {
     ...REGISTRY,
-    objects: [...REGISTRY.objects, { key: 'pasek', name: 'pasek skórzany ofiary' }, { key: 'lina', name: 'lina holownicza', role: 'weapon' }],
+    objects: [
+      ...REGISTRY.objects,
+      { key: 'pasek', name: 'pasek skórzany ofiary' },
+      { key: 'lina', name: 'lina holownicza', role: 'weapon' },
+    ],
   };
 
   it('„paskiem parcianym" to nie „pasek skórzany" z akt — fakt zostaje z nazwą, jak padła', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'possession', object: 'pasek', polarity: 'affirmed', quote: 'miałem torbę związaną paskiem parcianym' },
+      {
+        subject: 'self',
+        predicate: 'possession',
+        object: 'pasek',
+        polarity: 'affirmed',
+        quote: 'miałem torbę związaną paskiem parcianym',
+      },
       0,
       ctxFor('Miałem torbę związaną paskiem parcianym.', '', registry)
     );
@@ -531,7 +874,14 @@ describe('inny przedmiot o podobnej nazwie', () => {
 
   it('sama nazwa bez określenia albo z interpunkcją po niej — to przedmiot z akt', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'action', actionType: 'use', object: 'lina', polarity: 'affirmed', quote: 'związałem go liną' },
+      {
+        subject: 'self',
+        predicate: 'action',
+        actionType: 'use',
+        object: 'lina',
+        polarity: 'affirmed',
+        quote: 'związałem go liną',
+      },
       0,
       ctxFor('Związałem go liną, którą kupiłem wcześniej.', '', registry)
     );
@@ -541,20 +891,48 @@ describe('inny przedmiot o podobnej nazwie', () => {
 
 describe('fakty z akt — spotkanie z jednego dowodu i kompletność godzin', () => {
   const ev = (id: string, f: Partial<Fact>): Fact =>
-    ({ id, origin: { kind: 'evidence', evidenceId: 'ev-domofon' }, subject: 'S2', predicate: 'arrival', polarity: 'affirmed', quote: 'opis', ...f }) as Fact;
+    ({
+      id,
+      origin: { kind: 'evidence', evidenceId: 'ev-domofon' },
+      subject: 'S2',
+      predicate: 'arrival',
+      polarity: 'affirmed',
+      quote: 'opis',
+      ...f,
+    }) as Fact;
 
   it('dwie osoby w tym samym miejscu w tej samej chwili jednego nagrania — spotkały się i widziały', () => {
     const out = withEvidenceMeetings(
-      [ev('e1', { subject: 'victim', place: 'galeria', time: { from: 1111, to: 1111 } }), ev('e2', { subject: 'S2', place: 'sala', time: { from: 1111, to: 1111 } })],
+      [
+        ev('e1', { subject: 'victim', place: 'galeria', time: { from: 1111, to: 1111 } }),
+        ev('e2', { subject: 'S2', place: 'sala', time: { from: 1111, to: 1111 } }),
+      ],
       REGISTRY
     );
     expect(out.filter((f) => f.predicate === 'contact')).toEqual([expect.objectContaining({ channel: 'meet' })]);
-    expect(out.filter((f) => f.predicate === 'sighting').map((f) => `${f.subject}>${f.object}`).sort()).toEqual(['S2>victim', 'victim>S2']);
+    expect(
+      out
+        .filter((f) => f.predicate === 'sighting')
+        .map((f) => `${f.subject}>${f.object}`)
+        .sort()
+    ).toEqual(['S2>victim', 'victim>S2']);
   });
 
   it('różne chwile albo różne miejsca — żadnego spotkania', () => {
-    const later = withEvidenceMeetings([ev('e1', { subject: 'victim', place: 'galeria', time: { from: 1111, to: 1111 } }), ev('e2', { place: 'galeria', time: { from: 1171, to: 1171 } })], REGISTRY);
-    const elsewhere = withEvidenceMeetings([ev('e1', { subject: 'victim', place: 'galeria', time: { from: 1111, to: 1111 } }), ev('e2', { place: 'kawiarnia', time: { from: 1111, to: 1111 } })], REGISTRY);
+    const later = withEvidenceMeetings(
+      [
+        ev('e1', { subject: 'victim', place: 'galeria', time: { from: 1111, to: 1111 } }),
+        ev('e2', { place: 'galeria', time: { from: 1171, to: 1171 } }),
+      ],
+      REGISTRY
+    );
+    const elsewhere = withEvidenceMeetings(
+      [
+        ev('e1', { subject: 'victim', place: 'galeria', time: { from: 1111, to: 1111 } }),
+        ev('e2', { place: 'kawiarnia', time: { from: 1111, to: 1111 } }),
+      ],
+      REGISTRY
+    );
     expect(later).toHaveLength(2);
     expect(elsewhere).toHaveLength(2);
   });
@@ -571,7 +949,14 @@ describe('fakty z akt — spotkanie z jednego dowodu i kompletność godzin', ()
 describe('pora dnia a godzina mówiona', () => {
   it('„kwadrans po dziewiątej" to w badanym wieczorze 21:15, nie poranek', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'arrival', place: 'dom:self', at: '21:15', polarity: 'affirmed', quote: 'Wróciłem ze spaceru kwadrans po dziewiątej' },
+      {
+        subject: 'self',
+        predicate: 'arrival',
+        place: 'dom:self',
+        at: '21:15',
+        polarity: 'affirmed',
+        quote: 'Wróciłem ze spaceru kwadrans po dziewiątej',
+      },
       0,
       ctxFor('Wróciłem ze spaceru kwadrans po dziewiątej.', '')
     );
@@ -580,7 +965,13 @@ describe('pora dnia a godzina mówiona', () => {
 
   it('pora z następnego członu zdania nie przechodzi na zaprzeczenie przed nim', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'sighting', object: 'victim', polarity: 'denied', quote: 'Z nim tamtego dnia się nie spotkałem' },
+      {
+        subject: 'self',
+        predicate: 'sighting',
+        object: 'victim',
+        polarity: 'denied',
+        quote: 'Z nim tamtego dnia się nie spotkałem',
+      },
       0,
       ctxFor('Z nim tamtego dnia się nie spotkałem, pisaliśmy tylko rano.', '')
     );
@@ -592,9 +983,25 @@ describe('przedmiot w fakcie z akt musi paść w zdaniu cytatu', () => {
   it('„drzwi wyważono od zewnątrz" nie jest czynnością na narzędziu wymienionym w innym zdaniu opisu', () => {
     const text = 'Miejsce zdarzenia. Ofiarę uderzono statuetką. Drzwi wyważono od zewnątrz.';
     const r = normalizeRawFact(
-      { subject: 'S1', predicate: 'action', actionType: 'conceal', object: 'statuetka', polarity: 'affirmed', quote: 'Drzwi wyważono od zewnątrz' },
+      {
+        subject: 'S1',
+        predicate: 'action',
+        actionType: 'conceal',
+        object: 'statuetka',
+        polarity: 'affirmed',
+        quote: 'Drzwi wyważono od zewnątrz',
+      },
       0,
-      { origin: { kind: 'evidence', evidenceId: 'ev-x' }, source: text, timeSource: text, placeSource: text, personSource: `${text} Adam Pierwszy`, caseData, registry: REGISTRY, idPrefix: 'ev:x' }
+      {
+        origin: { kind: 'evidence', evidenceId: 'ev-x' },
+        source: text,
+        timeSource: text,
+        placeSource: text,
+        personSource: `${text} Adam Pierwszy`,
+        caseData,
+        registry: REGISTRY,
+        idPrefix: 'ev:x',
+      }
     );
     expect('reason' in r).toBe(true);
   });
@@ -603,7 +1010,13 @@ describe('przedmiot w fakcie z akt musi paść w zdaniu cytatu', () => {
 describe('zaprzeczenie musi mieć przeczenie w cytacie; ruch to chwila', () => {
   it('cytat bez przeczenia nie daje faktu zaprzeczonego', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'departure', place: 'dom:self', polarity: 'denied', quote: 'Martwiłem się, że ktoś zauważy, że wyjechałem' },
+      {
+        subject: 'self',
+        predicate: 'departure',
+        place: 'dom:self',
+        polarity: 'denied',
+        quote: 'Martwiłem się, że ktoś zauważy, że wyjechałem',
+      },
       0,
       ctxFor('Martwiłem się, że ktoś zauważy, że wyjechałem.', '')
     );
@@ -612,7 +1025,15 @@ describe('zaprzeczenie musi mieć przeczenie w cytacie; ruch to chwila', () => {
 
   it('twierdzący ruch z przedziałem godzin (z pytania) zostaje bez godziny', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'departure', place: 'galeria', from: '21:00', to: '22:00', polarity: 'affirmed', quote: 'nie było mnie tam wtedy' },
+      {
+        subject: 'self',
+        predicate: 'departure',
+        place: 'galeria',
+        from: '21:00',
+        to: '22:00',
+        polarity: 'affirmed',
+        quote: 'nie było mnie tam wtedy',
+      },
       0,
       ctxFor('Powtarzam, nie było mnie tam wtedy.', 'Co Pan robił przy galerii między 21:00 a 22:00?')
     );
@@ -621,22 +1042,43 @@ describe('zaprzeczenie musi mieć przeczenie w cytacie; ruch to chwila', () => {
 });
 
 describe('niepewność, przytoczenie i nieobecność — reguły gramatyki', () => {
-  const norm = (answer: string, raw: Record<string, unknown>, question = '') => normalizeRawFact({ subject: 'self', ...raw }, 0, ctxFor(answer, question));
+  const norm = (answer: string, raw: Record<string, unknown>, question = '') =>
+    normalizeRawFact({ subject: 'self', ...raw }, 0, ctxFor(answer, question));
 
   it('„nie wiem, kiedy odjechał" to niepewność, a nie zaprzeczenie wyjazdu', () => {
-    const r = norm('Słyszałem silnik, ale nie wiem, kiedy odjechał.', { subject: 'S1', predicate: 'departure', polarity: 'denied', quote: 'nie wiem, kiedy odjechał' });
+    const r = norm('Słyszałem silnik, ale nie wiem, kiedy odjechał.', {
+      subject: 'S1',
+      predicate: 'departure',
+      polarity: 'denied',
+      quote: 'nie wiem, kiedy odjechał',
+    });
     expect('reason' in r).toBe(true);
   });
 
   it('przytoczenie własnych dawnych słów nie jest obecnym zaprzeczeniem; pewność wyrażona teraz — jest', () => {
-    const reported = norm('Wtedy powiedziałem, że nigdzie nie wyjeżdżałem, bo się wstydziłem.', { predicate: 'departure', place: 'dom:self', polarity: 'denied', quote: 'nigdzie nie wyjeżdżałem' });
+    const reported = norm('Wtedy powiedziałem, że nigdzie nie wyjeżdżałem, bo się wstydziłem.', {
+      predicate: 'departure',
+      place: 'dom:self',
+      polarity: 'denied',
+      quote: 'nigdzie nie wyjeżdżałem',
+    });
     expect('reason' in reported).toBe(true);
-    const now = norm('Wróciłem o 22:00 i jestem pewien, że potem nie wyjeżdżałem.', { predicate: 'departure', place: 'dom:self', polarity: 'denied', quote: 'potem nie wyjeżdżałem' });
+    const now = norm('Wróciłem o 22:00 i jestem pewien, że potem nie wyjeżdżałem.', {
+      predicate: 'departure',
+      place: 'dom:self',
+      polarity: 'denied',
+      quote: 'potem nie wyjeżdżałem',
+    });
     expect('fact' in now).toBe(true);
   });
 
   it('„nie było mnie na X" to zaprzeczony pobyt, a przedział z tego samego zdania jest jego czasem', () => {
-    const r = norm('Między dziewiątą a dziesiątą nie było mnie w galerii.', { predicate: 'departure', place: 'galeria', polarity: 'denied', quote: 'nie było mnie w galerii' });
+    const r = norm('Między dziewiątą a dziesiątą nie było mnie w galerii.', {
+      predicate: 'departure',
+      place: 'galeria',
+      polarity: 'denied',
+      quote: 'nie było mnie w galerii',
+    });
     expect('fact' in r && r.fact.predicate).toBe('presence');
     expect('fact' in r && r.fact.time).toEqual({ from: 21 * 60, to: 22 * 60 });
   });
@@ -645,7 +1087,13 @@ describe('niepewność, przytoczenie i nieobecność — reguły gramatyki', () 
 describe('ruch zaprzeczony w samym cytacie', () => {
   it('„przez całą noc nigdzie nie wyjeżdżałem z mieszkania" jest zaprzeczeniem, choćby model wpisał twierdzenie', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'departure', place: 'dom:self', polarity: 'affirmed', quote: 'Przez całą noc nigdzie nie wyjeżdżałem z mieszkania' },
+      {
+        subject: 'self',
+        predicate: 'departure',
+        place: 'dom:self',
+        polarity: 'affirmed',
+        quote: 'Przez całą noc nigdzie nie wyjeżdżałem z mieszkania',
+      },
       0,
       ctxFor('Przez całą noc nigdzie nie wyjeżdżałem z mieszkania.', '')
     );
@@ -654,13 +1102,25 @@ describe('ruch zaprzeczony w samym cytacie', () => {
 
   it('„nie byłem cały czas w mieszkaniu" i „wyszedłem, choć nie chciałem" zostają twierdzeniem', () => {
     const notAllTime = normalizeRawFact(
-      { subject: 'self', predicate: 'departure', place: 'dom:self', polarity: 'affirmed', quote: 'nie byłem cały czas w mieszkaniu' },
+      {
+        subject: 'self',
+        predicate: 'departure',
+        place: 'dom:self',
+        polarity: 'affirmed',
+        quote: 'nie byłem cały czas w mieszkaniu',
+      },
       0,
       ctxFor('Owszem, nie byłem cały czas w mieszkaniu.', '')
     );
     expect('fact' in notAllTime && notAllTime.fact.polarity).toBe('affirmed');
     const mixed = normalizeRawFact(
-      { subject: 'self', predicate: 'departure', place: 'dom:self', polarity: 'affirmed', quote: 'wyszedłem, choć nie chciałem' },
+      {
+        subject: 'self',
+        predicate: 'departure',
+        place: 'dom:self',
+        polarity: 'affirmed',
+        quote: 'wyszedłem, choć nie chciałem',
+      },
       0,
       ctxFor('Wyszedłem, choć nie chciałem.', '')
     );
@@ -669,7 +1129,13 @@ describe('ruch zaprzeczony w samym cytacie', () => {
 
   it('„mówiąc, że nigdzie nie wyjeżdżałem" to przytoczenie, nie obecne zaprzeczenie', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'departure', place: 'dom:self', polarity: 'denied', quote: 'nigdzie nie wyjeżdżałem' },
+      {
+        subject: 'self',
+        predicate: 'departure',
+        place: 'dom:self',
+        polarity: 'denied',
+        quote: 'nigdzie nie wyjeżdżałem',
+      },
       0,
       ctxFor('Mówiąc, że nigdzie nie wyjeżdżałem, miałem na myśli noc.', '')
     );
@@ -680,7 +1146,13 @@ describe('ruch zaprzeczony w samym cytacie', () => {
 describe('przeczenie częściowe', () => {
   it('„nie byłem cały czas w mieszkaniu" nie jest zaprzeczeniem pobytu w mieszkaniu', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'presence', place: 'dom:self', polarity: 'denied', quote: 'nie byłem cały czas w mieszkaniu' },
+      {
+        subject: 'self',
+        predicate: 'presence',
+        place: 'dom:self',
+        polarity: 'denied',
+        quote: 'nie byłem cały czas w mieszkaniu',
+      },
       0,
       ctxFor('Owszem, nie byłem cały czas w mieszkaniu.', '')
     );
@@ -689,7 +1161,13 @@ describe('przeczenie częściowe', () => {
 
   it('„przez całą noc nie wyjeżdżałem" pozostaje zaprzeczeniem', () => {
     const r = normalizeRawFact(
-      { subject: 'self', predicate: 'departure', place: 'dom:self', polarity: 'denied', quote: 'przez całą noc nie wyjeżdżałem z mieszkania' },
+      {
+        subject: 'self',
+        predicate: 'departure',
+        place: 'dom:self',
+        polarity: 'denied',
+        quote: 'przez całą noc nie wyjeżdżałem z mieszkania',
+      },
       0,
       ctxFor('Przez całą noc nie wyjeżdżałem z mieszkania.', '')
     );
@@ -699,7 +1177,10 @@ describe('przeczenie częściowe', () => {
 
 describe('spotkanie z nagrania wizyty w czyimś domu', () => {
   it('wejście gościa do domu osoby, którą nagranie wymienia, to spotkanie z tą osobą', () => {
-    const registry: CaseRegistry = { ...REGISTRY, places: [...REGISTRY.places, { key: 'dom_ofiary', name: 'dom ofiary', homeOf: ['victim'] }] };
+    const registry: CaseRegistry = {
+      ...REGISTRY,
+      places: [...REGISTRY.places, { key: 'dom_ofiary', name: 'dom ofiary', homeOf: ['victim'] }],
+    };
     const visit = {
       id: 'e1',
       origin: { kind: 'evidence', evidenceId: 'ev-domofon' },

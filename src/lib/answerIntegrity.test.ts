@@ -13,11 +13,21 @@ const said = (suspectId: string, text: string): Message => ({
 
 describe('sharesVerbatimRun', () => {
   it('wykrywa przepisane zdanie, także z inną interpunkcją i wielkością liter', () => {
-    expect(sharesVerbatimRun('Czy prawdą jest, że: pokłóciłem się z ojcem o pieniądze w gabinecie?', 'Pokłóciłem się z ojcem o pieniądze w gabinecie.')).toBe(true);
+    expect(
+      sharesVerbatimRun(
+        'Czy prawdą jest, że: pokłóciłem się z ojcem o pieniądze w gabinecie?',
+        'Pokłóciłem się z ojcem o pieniądze w gabinecie.'
+      )
+    ).toBe(true);
   });
 
   it('parafraza i krótka zbieżność przechodzą', () => {
-    expect(sharesVerbatimRun('Pan Grabowski twierdzi, że pokłócił się z ojcem.', 'Pokłóciłem się z ojcem o pieniądze w gabinecie.')).toBe(false);
+    expect(
+      sharesVerbatimRun(
+        'Pan Grabowski twierdzi, że pokłócił się z ojcem.',
+        'Pokłóciłem się z ojcem o pieniądze w gabinecie.'
+      )
+    ).toBe(false);
     expect(sharesVerbatimRun('byłam w biurze w piątek', 'w piątek byłem w biurze do późna')).toBe(false);
   });
 });
@@ -26,12 +36,18 @@ describe('answerIntegrityIssue', () => {
   const history = [said('S1', 'Uderzyłem go statuetką, to wymknęło się spod kontroli w gabinecie.')];
 
   it('odpowiedź Ewy powtarzająca słowa Kamila to cudzy cytat', () => {
-    const issue = answerIntegrityIssue('Tak, uderzyłem go statuetką, to wymknęło się spod kontroli.', { id: 'S2', gender: 'F' }, history);
+    const issue = answerIntegrityIssue(
+      'Tak, uderzyłem go statuetką, to wymknęło się spod kontroli.',
+      { id: 'S2', gender: 'F' },
+      history
+    );
     expect(issue).toEqual({ kind: 'foreign_quote', speakerId: 'S1' });
   });
 
   it('własne słowa świadka nie są cudzym cytatem', () => {
-    expect(answerIntegrityIssue('Uderzyłem go statuetką, to wymknęło się spod kontroli.', { id: 'S1', gender: 'M' }, history)).toBeNull();
+    expect(
+      answerIntegrityIssue('Uderzyłem go statuetką, to wymknęło się spod kontroli.', { id: 'S1', gender: 'M' }, history)
+    ).toBeNull();
   });
 
   it('kobieta mówiąca „byłem" — niezgodność płci', () => {

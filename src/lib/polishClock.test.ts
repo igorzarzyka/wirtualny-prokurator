@@ -101,7 +101,9 @@ describe('pełne liczebniki minut', () => {
 describe('clockMentions — miejsce wzmianki to początek całej konstrukcji', () => {
   it('„kwadrans po dziewiątej" zaczyna się od „kwadrans", więc „po" nie jest granicą czasu', () => {
     const text = 'Wróciłem ze spaceru kwadrans po dziewiątej.';
-    expect(clockMentions(text)).toEqual([{ minutes: 9 * 60 + 15, index: text.indexOf('kwadrans'), end: text.indexOf('.') }]);
+    expect(clockMentions(text)).toEqual([
+      { minutes: 9 * 60 + 15, index: text.indexOf('kwadrans'), end: text.indexOf('.') },
+    ]);
   });
 
   it('„wpół do" i „za kwadrans" — od pierwszego słowa konstrukcji', () => {

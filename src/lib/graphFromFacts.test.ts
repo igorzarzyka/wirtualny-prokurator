@@ -16,7 +16,13 @@ function caseWith(evidence: Array<{ id: string; label: string }>): CaseData {
   } as CaseData;
 }
 
-const answer = (suspectId: string, id: string): Message => ({ id, sender: 'suspect', text: 'x', timestamp: new Date(0), suspectId });
+const answer = (suspectId: string, id: string): Message => ({
+  id,
+  sender: 'suspect',
+  text: 'x',
+  timestamp: new Date(0),
+  suspectId,
+});
 const presented = (suspectId: string, evidenceId: string): Message => ({
   id: `q-${evidenceId}`,
   sender: 'prosecutor',
@@ -33,7 +39,9 @@ function build(claims: Fact[], evidenceFacts: Fact[], caseData: CaseData, messag
 
 describe('graphFromFacts — węzły z faktów', () => {
   it('bez odpowiedzi graf jest pusty', () => {
-    expect(graphFromFacts({ caseData: testCase(), claims: [], findings: EMPTY_FINDINGS, registry: REGISTRY, messages: [] })).toEqual({
+    expect(
+      graphFromFacts({ caseData: testCase(), claims: [], findings: EMPTY_FINDINGS, registry: REGISTRY, messages: [] })
+    ).toEqual({
       nodes: [],
       links: [],
     });
@@ -41,7 +49,12 @@ describe('graphFromFacts — węzły z faktów', () => {
 
   it('ten sam fakt od dwóch osób to JEDEN węzeł z dwoma źródłami; inne miejsce to inny węzeł', () => {
     const caseData = testCase();
-    const own = claim('S2', { place: 'restauracja', time: between('20:00', '23:00'), label: 'Kolacja w restauracji' }, 1, 'a1');
+    const own = claim(
+      'S2',
+      { place: 'restauracja', time: between('20:00', '23:00'), label: 'Kolacja w restauracji' },
+      1,
+      'a1'
+    );
     const other = claim('S1', { subject: 'S2', place: 'restauracja', time: at('21:00') }, 2, 'a2');
     const home = claim('S1', { place: 'dom:S1', time: at('22:00') }, 3, 'a3');
     const { nodes } = build([own, other, home], [], caseData, [answer('S2', 'a1'), answer('S1', 'a2')]);
@@ -57,14 +70,28 @@ describe('graphFromFacts — węzły z faktów', () => {
   it('zaprzeczenie ma znacznik i podpis z pól faktu — bez podwójnego przeczenia z podpisu modelu', () => {
     // Zaprzeczenie: przeczenie niesie tylko znacznik ✗.
     const caseData = testCase();
-    const denied = claim('S1', { predicate: 'contact', object: 'victim', polarity: 'denied', label: 'Brak kontaktu z ofiarą' }, 1, 'a1');
+    const denied = claim(
+      'S1',
+      { predicate: 'contact', object: 'victim', polarity: 'denied', label: 'Brak kontaktu z ofiarą' },
+      1,
+      'a1'
+    );
     const { nodes } = build([denied], [], caseData, [answer('S1', 'a1')]);
     expect(nodes.find((n) => n.id.startsWith('fact:'))!.label).toBe(`${DENIED_MARK}Kontakt — Jan Ofiara`);
   });
 
   it('podpis przepisany z odpowiedzi (długi dosłowny fragment) zastępuje podpis z pól faktu', () => {
     const caseData = testCase();
-    const f = claim('S1', { place: 'kawiarnia', quote: 'siedziałem sobie w tej kawiarni do późna', label: 'siedziałem sobie w tej kawiarni' }, 1, 'a1');
+    const f = claim(
+      'S1',
+      {
+        place: 'kawiarnia',
+        quote: 'siedziałem sobie w tej kawiarni do późna',
+        label: 'siedziałem sobie w tej kawiarni',
+      },
+      1,
+      'a1'
+    );
     const { nodes } = build([f], [], caseData, [answer('S1', 'a1')]);
     expect(nodes.find((n) => n.id.startsWith('fact:'))!.label).toBe('Pobyt — kawiarnia');
   });
@@ -99,7 +126,12 @@ describe('graphFromFacts — kolory z ustaleń', () => {
     const caseData = caseWith([{ id: 'ev-list', label: 'List' }]);
     const f = claim('S1', { place: 'kawiarnia', time: at('19:00') }, 1, 'a1');
     const { nodes, links } = build([f], [], caseData, [answer('S1', 'a1'), presented('S1', 'ev-list')]);
-    expect(nodeRole(nodes.find((n) => n.id === 'ev-list')!, caseData)).toBe('evidence');
+    expect(
+      nodeRole(
+        nodes.find((n) => n.id === 'ev-list')!,
+        caseData
+      )
+    ).toBe('evidence');
     expect(links).toContainEqual({ source: 'S1', target: 'ev-list', type: 'relates' });
   });
 
@@ -107,7 +139,10 @@ describe('graphFromFacts — kolory z ustaleń', () => {
     const caseData = testCase();
     const denied = claim('S1', { predicate: 'contact', object: 'victim', polarity: 'denied' }, 1, 'a1');
     const admitted = claim('S1', { predicate: 'contact', object: 'victim' }, 5, 'a5');
-    const { nodes, links, findings } = build([denied, admitted], [], caseData, [answer('S1', 'a1'), answer('S1', 'a5')]);
+    const { nodes, links, findings } = build([denied, admitted], [], caseData, [
+      answer('S1', 'a1'),
+      answer('S1', 'a5'),
+    ]);
     expect(findings.lies.map((l) => l.kind)).toEqual(['internal']);
     const deniedNode = nodes.find((n) => n.factIds?.includes(denied.id))!;
     const admittedNode = nodes.find((n) => n.factIds?.includes(admitted.id))!;
@@ -117,7 +152,19 @@ describe('graphFromFacts — kolory z ustaleń', () => {
 
   it('przyznanie (fakt z kategorią związku z przestępstwem) to gwiazda z zakresem i cytatem', () => {
     const caseData = testCase();
-    const took = claim('S3', { predicate: 'action', actionType: 'take', object: 'laptop', crimeLink: 'element', quote: 'zabrałem laptopa', label: 'Zabranie laptopa' }, 1, 'a1');
+    const took = claim(
+      'S3',
+      {
+        predicate: 'action',
+        actionType: 'take',
+        object: 'laptop',
+        crimeLink: 'element',
+        quote: 'zabrałem laptopa',
+        label: 'Zabranie laptopa',
+      },
+      1,
+      'a1'
+    );
     const { nodes } = build([took], [], caseData, [answer('S3', 'a1')]);
     const star = nodes.find((n) => n.admission)!;
     expect(nodeRole(star, caseData)).toBe('admission');
@@ -128,7 +175,12 @@ describe('graphFromFacts — kolory z ustaleń', () => {
     const caseData = testCase();
     const f = claim('S1', { place: 'dom:S1', time: between('20:00', '23:00'), label: 'Alibi — pobyt w domu' }, 1, 'a1');
     const { nodes } = build([f], [], caseData, [answer('S1', 'a1')]);
-    expect(nodeRole(nodes.find((n) => n.factIds?.includes(f.id))!, caseData)).toBe('parsed');
+    expect(
+      nodeRole(
+        nodes.find((n) => n.factIds?.includes(f.id))!,
+        caseData
+      )
+    ).toBe('parsed');
   });
 
   it('ten sam materiał w innej kolejności daje ten sam graf', () => {
@@ -183,8 +235,30 @@ describe('graphFromFacts — jeden węzeł na jedną rzecz', () => {
 
   it('ta sama czynność opisana dwa razy (ten sam podpis) to jeden węzeł, choćby przedmiot nazwano inaczej', () => {
     const caseData = testCase();
-    const first = claim('S2', { predicate: 'action', actionType: 'take', object: 'other:jego telefon', label: 'Zabranie telefonu', quote: 'zabrałam jego telefon' }, 1, 'j1');
-    const second = claim('S2', { predicate: 'action', actionType: 'take', object: 'other:telefon', label: 'Zabranie telefonu', quote: 'zabrałam z ławki telefon' }, 2, 'j2');
+    const first = claim(
+      'S2',
+      {
+        predicate: 'action',
+        actionType: 'take',
+        object: 'other:jego telefon',
+        label: 'Zabranie telefonu',
+        quote: 'zabrałam jego telefon',
+      },
+      1,
+      'j1'
+    );
+    const second = claim(
+      'S2',
+      {
+        predicate: 'action',
+        actionType: 'take',
+        object: 'other:telefon',
+        label: 'Zabranie telefonu',
+        quote: 'zabrałam z ławki telefon',
+      },
+      2,
+      'j2'
+    );
     const { nodes } = build([first, second], [], caseData, [answer('S2', 'j1'), answer('S2', 'j2')]);
     expect(nodes.filter((n) => n.id.startsWith('fact:'))).toHaveLength(1);
   });
@@ -204,8 +278,18 @@ describe('graphFromFacts — czytelność: jeden pobyt, jedna grupa czynności, 
 
   it('czynności jednego rodzaju na rzeczach związanych z czynem to jeden węzeł z listą przedmiotów', () => {
     const caseData = testCase();
-    const letters = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:listy', crimeLink: 'element' }, 1, 'a1');
-    const photos = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:zdjęcia', crimeLink: 'element' }, 2, 'a2');
+    const letters = claim(
+      'S1',
+      { predicate: 'action', actionType: 'conceal', object: 'other:listy', crimeLink: 'element' },
+      1,
+      'a1'
+    );
+    const photos = claim(
+      'S1',
+      { predicate: 'action', actionType: 'conceal', object: 'other:zdjęcia', crimeLink: 'element' },
+      2,
+      'a2'
+    );
     const { nodes } = build([letters, photos], [], caseData, [answer('S1', 'a1'), answer('S1', 'a2')]);
     const acts = nodes.filter((n) => n.id.startsWith('fact:'));
     expect(acts).toHaveLength(1);
@@ -222,7 +306,12 @@ describe('graphFromFacts — czytelność: jeden pobyt, jedna grupa czynności, 
   it('„nikt do mnie nie przychodził" to zdanie, a nie „✗ Kontakt — nikt"', () => {
     const caseData = testCase();
     const nobody = claim('S4', { predicate: 'sighting', object: '*', place: 'dom:S4', polarity: 'denied' }, 1, 'a1');
-    const { nodes } = build([nobody], [], { ...caseData, suspects: caseData.suspects.map((s) => (s.id === 'S4' ? { ...s, gender: 'F' } : s)) } as CaseData, [answer('S4', 'a1')]);
+    const { nodes } = build(
+      [nobody],
+      [],
+      { ...caseData, suspects: caseData.suspects.map((s) => (s.id === 'S4' ? { ...s, gender: 'F' } : s)) } as CaseData,
+      [answer('S4', 'a1')]
+    );
     expect(nodes.find((n) => n.id.startsWith('fact:'))?.label).toBe('Nikogo nie widziała — dom (Dorota Czwarta)');
   });
 });

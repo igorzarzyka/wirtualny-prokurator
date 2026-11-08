@@ -1,7 +1,4 @@
-/**
- * Stan zwinięcia legendy (graf, mapa, oś czasu) zapamiętany w przeglądarce. Za pierwszym razem legenda jest
- * rozwinięta, potem domyślnie zwinięta.
- */
+/** Stan zwinięcia legendy (graf, mapa, oś czasu) zapamiętany w przeglądarce. */
 
 import { useState } from 'react';
 

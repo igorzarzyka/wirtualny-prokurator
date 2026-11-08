@@ -1,7 +1,4 @@
-/**
- * Czy wzmianka o miejscu jest nazwą albo adresem: ma numer albo wielką literę nie na początku zdania. Musi też
- * paść dosłownie w odpowiedzi.
- */
+/** Czy wzmianka o miejscu jest nazwą albo adresem: ma numer albo wielką literę nie na początku zdania. */
 
 const SENTENCE_END = /[.!?…]/;
 

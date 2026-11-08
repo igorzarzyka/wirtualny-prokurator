@@ -1,0 +1,6 @@
+-r requirements.txt
+black>=24,<26
+flake8>=7,<8
+isort>=5.13,<7
+mypy>=1.10,<2
+types-requests>=2.31,<3

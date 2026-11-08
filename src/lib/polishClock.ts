@@ -1,14 +1,8 @@
-/**
- * Godziny podane słowami („o dziewiętnastej trzydzieści”, „za kwadrans siódma”, „kwadrans po ósmej”) zamieniane
- * na minuty. Godzina, której moduł nie rozpozna, dla silnika nie padła — fakt traci czas.
- */
+/** Godziny podane słowami („za kwadrans siódma”) zamieniane na minuty. */
 
 const LETTER = 'a-ząćęłńóśźż';
 
-/**
- * Przypadek liczebnika godziny: miejscownik/dopełniacz („o dziewiątej”), mianownik („za kwadrans siódma”) albo
- * narzędnik („przed dziewiątą”).
- */
+/** Przypadek liczebnika godziny („o dziewiątej”, „za kwadrans siódma”, „przed dziewiątą”). */
 type HourCase = 'loc' | 'nom' | 'ins';
 
 /** Liczebniki porządkowe 1–20 w trzech przypadkach; 21–24 to „dwudziest-” i jednostka. */
@@ -38,36 +32,91 @@ const UNIT_FORMS: Array<[number, string, string, string]> = [
 const CASE_INDEX: Record<HourCase, 1 | 2 | 3> = { loc: 1, nom: 2, ins: 3 };
 
 /** Wzorce godzin: najpierw złożone, potem proste (dłuższe dopasowanie wygrywa). */
-const HOUR_FORMS: Array<{ source: string; hour: number; kase: HourCase }> = (['loc', 'nom', 'ins'] as const).flatMap((kase) => {
-  const i = CASE_INDEX[kase];
-  const twenty = UNIT_FORMS[19][i];
-  return [
-    ...UNIT_FORMS.slice(0, 4).map((u) => ({ source: `${twenty}\\s+${u[i]}`, hour: 20 + u[0], kase })),
-    ...UNIT_FORMS.map((u) => ({ source: u[i], hour: u[0], kase })),
-  ];
-});
+const HOUR_FORMS: Array<{ source: string; hour: number; kase: HourCase }> = (['loc', 'nom', 'ins'] as const).flatMap(
+  (kase) => {
+    const i = CASE_INDEX[kase];
+    const twenty = UNIT_FORMS[19][i];
+    return [
+      ...UNIT_FORMS.slice(0, 4).map((u) => ({ source: `${twenty}\\s+${u[i]}`, hour: 20 + u[0], kase })),
+      ...UNIT_FORMS.map((u) => ({ source: u[i], hour: u[0], kase })),
+    ];
+  }
+);
 
 /** Liczebniki główne minut (1–59) w mianowniku i dopełniaczu, także złożone, z opcjonalnym „minut”. */
 const UNITS: Array<[string, number]> = [
-  ['jeden', 1], ['jedna', 1], ['dwa', 2], ['dwie', 2], ['trzy', 3], ['cztery', 4],
-  ['pięć', 5], ['sześć', 6], ['siedem', 7], ['osiem', 8], ['dziewięć', 9],
+  ['jeden', 1],
+  ['jedna', 1],
+  ['dwa', 2],
+  ['dwie', 2],
+  ['trzy', 3],
+  ['cztery', 4],
+  ['pięć', 5],
+  ['sześć', 6],
+  ['siedem', 7],
+  ['osiem', 8],
+  ['dziewięć', 9],
 ];
 const TEENS: Array<[string, number]> = [
-  ['dziesięć', 10], ['jedenaście', 11], ['dwanaście', 12], ['trzynaście', 13], ['czternaście', 14],
-  ['piętnaście', 15], ['szesnaście', 16], ['siedemnaście', 17], ['osiemnaście', 18], ['dziewiętnaście', 19],
+  ['dziesięć', 10],
+  ['jedenaście', 11],
+  ['dwanaście', 12],
+  ['trzynaście', 13],
+  ['czternaście', 14],
+  ['piętnaście', 15],
+  ['szesnaście', 16],
+  ['siedemnaście', 17],
+  ['osiemnaście', 18],
+  ['dziewiętnaście', 19],
 ];
-const TENS: Array<[string, number]> = [['dwadzieścia', 20], ['trzydzieści', 30], ['czterdzieści', 40], ['pięćdziesiąt', 50]];
+const TENS: Array<[string, number]> = [
+  ['dwadzieścia', 20],
+  ['trzydzieści', 30],
+  ['czterdzieści', 40],
+  ['pięćdziesiąt', 50],
+];
 const UNITS_GEN: Array<[string, number]> = [
-  ['jednej', 1], ['dwóch', 2], ['trzech', 3], ['czterech', 4], ['pięciu', 5], ['sześciu', 6], ['siedmiu', 7],
-  ['ośmiu', 8], ['dziewięciu', 9],
+  ['jednej', 1],
+  ['dwóch', 2],
+  ['trzech', 3],
+  ['czterech', 4],
+  ['pięciu', 5],
+  ['sześciu', 6],
+  ['siedmiu', 7],
+  ['ośmiu', 8],
+  ['dziewięciu', 9],
 ];
 const TEENS_GEN: Array<[string, number]> = [
-  ['dziesięciu', 10], ['jedenastu', 11], ['dwunastu', 12], ['trzynastu', 13], ['czternastu', 14], ['piętnastu', 15],
-  ['szesnastu', 16], ['siedemnastu', 17], ['osiemnastu', 18], ['dziewiętnastu', 19],
+  ['dziesięciu', 10],
+  ['jedenastu', 11],
+  ['dwunastu', 12],
+  ['trzynastu', 13],
+  ['czternastu', 14],
+  ['piętnastu', 15],
+  ['szesnastu', 16],
+  ['siedemnastu', 17],
+  ['osiemnastu', 18],
+  ['dziewiętnastu', 19],
 ];
-const TENS_GEN: Array<[string, number]> = [['dwudziestu', 20], ['trzydziestu', 30], ['czterdziestu', 40], ['pięćdziesięciu', 50]];
-const QUARTER: Array<[string, number]> = [['kwadransa', 15], ['kwadrans', 15]];
-const NUMBER_WORDS = new Map<string, number>([...UNITS, ...TEENS, ...TENS, ...UNITS_GEN, ...TEENS_GEN, ...TENS_GEN, ...QUARTER]);
+const TENS_GEN: Array<[string, number]> = [
+  ['dwudziestu', 20],
+  ['trzydziestu', 30],
+  ['czterdziestu', 40],
+  ['pięćdziesięciu', 50],
+];
+const QUARTER: Array<[string, number]> = [
+  ['kwadransa', 15],
+  ['kwadrans', 15],
+];
+const NUMBER_WORDS = new Map<string, number>([
+  ...UNITS,
+  ...TEENS,
+  ...TENS,
+  ...UNITS_GEN,
+  ...TEENS_GEN,
+  ...TENS_GEN,
+  ...QUARTER,
+]);
 
 const END = `(?![${LETTER}])`;
 const alt = (list: Array<[string, number]>) =>
@@ -85,7 +134,11 @@ const MINUTE_SOURCE = `${CARDINAL}(?:\\s+minut[aęy]?${END})?`;
 
 /** Wartość liczebnika minut; `null`, gdy to nie liczebnik. */
 function minuteValue(phrase: string): number | null {
-  const words = phrase.trim().toLowerCase().split(/\s+/).filter((w) => !/^minut[aęy]?$/.test(w));
+  const words = phrase
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => !/^minut[aęy]?$/.test(w));
   if (words.length === 0 || words.length > 2) return null;
   let total = 0;
   for (const w of words) {
@@ -97,7 +150,9 @@ function minuteValue(phrase: string): number | null {
 }
 
 /** Minuty po godzinie słownej („dwudziestej siedemnaście”). Sama jednostka (1–9) tylko na końcu frazy. */
-const TAIL_FULL = new RegExp(`^([\\s,]*(?:(?:${alt(TENS)})(?:\\s+(?:${alt(UNITS)}))?|${alt(TEENS)}|zero\\s+(?:${alt(UNITS)})))`);
+const TAIL_FULL = new RegExp(
+  `^([\\s,]*(?:(?:${alt(TENS)})(?:\\s+(?:${alt(UNITS)}))?|${alt(TEENS)}|zero\\s+(?:${alt(UNITS)})))`
+);
 const TAIL_UNIT = new RegExp(`^([\\s,]*(?:${alt(UNITS)}))(?=\\s*(?:[^\\s${LETTER}]|$))`);
 
 /** „wpół do dziewiątej” — pół godziny przed. */
@@ -114,10 +169,7 @@ const NOM_BEFORE = new RegExp(
 const INS_BEFORE = new RegExp(
   `(?<![${LETTER}])(?:przed|między|pomiędzy)\\s*$|(?<![${LETTER}])(?:między|pomiędzy)\\s+[${LETTER}]+(?:\\s+[${LETTER}]+)?\\s+a\\s*$`
 );
-/**
- * Po narzędniku w roli przymiotnika stoi rzeczownik („przed drugą rozmową”); w roli godziny — koniec zdania,
- * minuty albo słowo z tej klasy.
- */
+/** Narzędnik przed rzeczownikiem to przymiotnik („przed drugą rozmową”), a nie godzina. */
 const AFTER_HOUR_OK = new RegExp(
   `^\\s*(?:[^\\s${LETTER}]|$)|^\\s+(?:a|i|lub|albo|czy|w|we|rano|wieczorem|po|przed|do|jak|kiedy|gdy|już)(?![${LETTER}])`
 );
@@ -134,15 +186,15 @@ function clock(hour: number, minutes: number): string {
 function tailMinutes(tail: string): { minutes: number; length: number } {
   const hit = TAIL_FULL.exec(tail) ?? TAIL_UNIT.exec(tail);
   if (!hit) return { minutes: 0, length: 0 };
-  const words = hit[1].replace(/^[\s,]+/, '').split(/\s+/).filter((w) => w !== 'zero');
+  const words = hit[1]
+    .replace(/^[\s,]+/, '')
+    .split(/\s+/)
+    .filter((w) => w !== 'zero');
   const minutes = minuteValue(words.join(' '));
   return minutes === null ? { minutes: 0, length: 0 } : { minutes, length: hit[1].length };
 }
 
-/**
- * Godziny podane słowami jako „HH:MM”, w kolejności w tekście. Bierzemy najdłuższe niezachodzące dopasowania
- * („dwudziestej drugiej” to jedna godzina).
- */
+/** Godziny podane słowami jako „HH:MM”, w kolejności w tekście. */
 export function spelledClockTimes(text: string): string[] {
   const out: string[] = [];
   for (const m of spelledClockMentions(text)) if (!out.includes(m.time)) out.push(m.time);
@@ -230,11 +282,17 @@ function mixedClockMentions(text: string): Array<{ time: string; index: number; 
   const source = (text ?? '').toLowerCase();
   for (const m of source.matchAll(PAST_DIGIT)) {
     const minutes = minuteValue(m[1]);
-    if (minutes !== null) out.push({ time: clock(parseInt(m[2], 10), minutes), index: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
+    if (minutes !== null)
+      out.push({ time: clock(parseInt(m[2], 10), minutes), index: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
   }
   for (const m of source.matchAll(TO_DIGIT)) {
     const minutes = minuteValue(m[1]);
-    if (minutes !== null) out.push({ time: clock(parseInt(m[2], 10) - 1, 60 - minutes), index: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
+    if (minutes !== null)
+      out.push({
+        time: clock(parseInt(m[2], 10) - 1, 60 - minutes),
+        index: m.index ?? 0,
+        end: (m.index ?? 0) + m[0].length,
+      });
   }
   return out.sort((a, b) => a.index - b.index);
 }
@@ -286,8 +344,10 @@ export function clockMentions(text: string): Array<{ minutes: number; index: num
     const [h, mm] = m[0].split(':');
     add(parseInt(h, 10) * 60 + parseInt(mm, 10), m.index ?? 0, (m.index ?? 0) + m[0].length);
   }
-  for (const m of source.matchAll(DOTTED_CLOCK)) add(parseInt(m[1], 10) * 60 + parseInt(m[2], 10), m.index ?? 0, (m.index ?? 0) + m[0].length);
-  for (const m of source.matchAll(BARE_HOUR)) add(parseInt(m[1], 10) * 60, (m.index ?? 0) + m[0].length - m[1].length, (m.index ?? 0) + m[0].length);
+  for (const m of source.matchAll(DOTTED_CLOCK))
+    add(parseInt(m[1], 10) * 60 + parseInt(m[2], 10), m.index ?? 0, (m.index ?? 0) + m[0].length);
+  for (const m of source.matchAll(BARE_HOUR))
+    add(parseInt(m[1], 10) * 60, (m.index ?? 0) + m[0].length - m[1].length, (m.index ?? 0) + m[0].length);
   for (const m of [...spelledClockMentions(source), ...mixedClockMentions(source)]) {
     const [h, mm] = m.time.split(':');
     add(parseInt(h, 10) * 60 + parseInt(mm, 10), m.index, m.end);

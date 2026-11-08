@@ -43,7 +43,12 @@ Odpowiadaj WYŁĄCZNIE surowym JSON:
 
   try {
     const parsed = await callLLMJson<{ category?: string; reason?: string }>(
-      system, 'Oceń odpowiedź.', 0.1, 150, MODEL_FAST, {}
+      system,
+      'Oceń odpowiedź.',
+      0.1,
+      150,
+      MODEL_FAST,
+      {}
     );
     const cat = parsed.category;
     if (cat === 'insult' || cat === 'gibberish' || cat === 'irrelevant' || cat === 'serious' || cat === 'refusal') {

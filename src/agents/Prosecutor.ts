@@ -21,6 +21,7 @@ import { buildCaseContextBlock } from './caseContext';
 import { alignNameForms } from '../lib/nameCases';
 import { FollowUpFocus, focusInstruction, pickFollowUpFocus, resolveFocus } from './followUpTargeting';
 import { secondLook } from './QuestionCheck';
+import { formalAddress } from '../lib/personNames';
 
 /** Pytanie razem z podjętym tematem — zapisywanym na wiadomości, żeby nie wracać do tego samego wątku. */
 export interface ProsecutorQuestionResult {
@@ -54,16 +55,6 @@ interface ProsecutorQuestionContext {
   forcedFocus?: { kind: FocusKind; ref: string };
   /** Ustalenia z akt, którym pytanie nie może przeczyć. */
   established?: string;
-}
-
-function extractLastName(fullName: string): string {
-  const parts = fullName.trim().split(/\s+/);
-  return parts[parts.length - 1];
-}
-
-function buildAddressing(suspect: CharacterBrief): string {
-  const lastName = extractLastName(suspect.fullName);
-  return suspect.gender === 'F' ? `Pani ${lastName}` : `Panie ${lastName}`;
 }
 
 interface FactCoverage {
@@ -131,12 +122,13 @@ function looksLikePreviousQuestion(question: string, prevQuestions: string[]): {
   return { loop: false };
 }
 
-/**
- * Pytanie o ten sam dowód i tę samą godzinę, o które osoba była już pytana. Wyjątek: dociśnięcie nowej
- * sprzeczności albo przyznania. Zwraca powtórzone pytanie.
- */
-export function repeatedEvidenceQuestion(question: string, ctx: Pick<ProsecutorQuestionContext, 'messages' | 'caseData' | 'target' | 'citedEvidence' | 'forcedFocus'>): string | null {
-  if (ctx.forcedFocus && (ctx.forcedFocus.kind === 'contradiction' || ctx.forcedFocus.kind === 'admission_gap')) return null;
+/** Pytanie o ten sam dowód i tę samą godzinę, o które osoba była już pytana. */
+export function repeatedEvidenceQuestion(
+  question: string,
+  ctx: Pick<ProsecutorQuestionContext, 'messages' | 'caseData' | 'target' | 'citedEvidence' | 'forcedFocus'>
+): string | null {
+  if (ctx.forcedFocus && (ctx.forcedFocus.kind === 'contradiction' || ctx.forcedFocus.kind === 'admission_gap'))
+    return null;
   const people = [...ctx.caseData.suspects.map((s) => s.fullName), ctx.caseData.victim?.fullName ?? ''];
   const personStems = new Set(people.flatMap((n) => [...contentTokens(n, 5)]));
   const stems = (t: string) => new Set([...contentTokens(t, 5)].filter((x) => !personStems.has(x) && !/^\d/.test(x)));
@@ -202,20 +194,17 @@ export function looksMisformed(text: string): boolean {
   return /[a-ząćęłńóśźż]*(ł[a-ząćęłńóśźż])\1[a-ząćęłńóśźż]*/i.test(text ?? '');
 }
 
-/**
- * Sklejone fragmenty bez spacji: mała litera przed wielką, cudzysłów zamykający przed literą albo litera przed
- * cudzysłowem otwierającym.
- */
+/** Sklejone fragmenty bez spacji, np. mała litera tuż przed wielką. */
 export function looksGlued(text: string): boolean {
   const t = text ?? '';
-  return /[a-ząćęłńóśźż][A-ZĄĆĘŁŃÓŚŹŻ]/.test(t) || /["”][A-Za-ząćęłńóśźżĄĆĘŁŃÓŚŹŻ]/.test(t) || /[A-Za-ząćęłńóśźżĄĆĘŁŃÓŚŹŻ]„/.test(t);
+  return (
+    /[a-ząćęłńóśźż][A-ZĄĆĘŁŃÓŚŹŻ]/.test(t) ||
+    /["”][A-Za-ząćęłńóśźżĄĆĘŁŃÓŚŹŻ]/.test(t) ||
+    /[A-Za-ząćęłńóśźżĄĆĘŁŃÓŚŹŻ]„/.test(t)
+  );
 }
 
-/**
- * Czy pytanie przypisuje cytat osobie, która go nie wypowiedziała. Kto powiedział cytat, wiemy z protokołu:
- * zdanie z cytatem nie może wymieniać innej osoby sprawy bez wymienienia autora. Zwrot do adresata się nie
- * liczy.
- */
+/** Czy pytanie przypisuje cytat osobie, która go nie wypowiedziała. */
 export function misattributedQuote(text: string, ctx: ProsecutorQuestionContext): string | null {
   const people = ctx.caseData?.suspects ?? [];
   const everyone: MentionablePerson[] = [...people, ...(ctx.caseData?.victim ? [ctx.caseData.victim] : [])];
@@ -247,7 +236,8 @@ function validateQuestion(
     .replace(/^\*\*|\*\*$/g, '')
     .replace(/^["»«„]+|["»«„]+$/g, '')
     .trim();
-  if (looksBroken(trimmed) || looksGlued(trimmed) || looksMisformed(trimmed)) return { ok: false, fail: { reason: 'garbled' } };
+  if (looksBroken(trimmed) || looksGlued(trimmed) || looksMisformed(trimmed))
+    return { ok: false, fail: { reason: 'garbled' } };
   if (trimmed.length < 30 || trimmed.length > 500) return { ok: false, fail: { reason: 'length' } };
 
   // Formę grzecznościową sprawdza osobny walidator — zwykły regex odrzucałby odmiany „Pana”, „Panu”, „Panią”.
@@ -268,8 +258,7 @@ function validateQuestion(
     }
   }
 
-  // Dosłowny cytat z zeznań innej osoby jest niedozwolony; streszczenie w trzeciej osobie tak. Odpada też cytat
-  // podpisany nazwiskiem kogoś, kto go nie wypowiedział.
+  // Dosłowny cytat z zeznań innej osoby jest niedozwolony; streszczenie w trzeciej osobie tak.
   const misattributed = misattributedQuote(trimmed, ctx);
   if (misattributed) return { ok: false, fail: { reason: 'wrong_attribution', hits: [misattributed] } };
 
@@ -293,8 +282,7 @@ function validateQuestion(
     ...foreignSpelledTimes(trimmed, ctx.caseData, ctx.messages ?? []),
   ];
   if (times.length > 0) return { ok: false, fail: { reason: 'foreign_time', hits: times } };
-  // Godzina podana tylko przez inną osobę nie może być przypisana przesłuchiwanemu (chyba że autor jest w tym
-  // samym zdaniu).
+  // Godziny podanej przez inną osobę nie przypisujemy przesłuchiwanemu.
   const othersTimes = timesFromOthers(trimmed, ctx.caseData, ctx.messages ?? [], ctx.target.id);
   if (othersTimes.length > 0) return { ok: false, fail: { reason: 'others_time', hits: othersTimes } };
   // Pytanie o domysł — świadek mówi o tym, co widział, słyszał i wie.
@@ -309,13 +297,13 @@ function validateQuestion(
   if (sameEvidence) return { ok: false, fail: { reason: 'loop', matchedPrev: sameEvidence } };
 
   // Imię i nazwisko w jednym przypadku.
-  return { ok: true, text: alignNameForms(trimmed, [...ctx.caseData.suspects, ...(ctx.caseData.victim ? [ctx.caseData.victim] : [])]) };
+  return {
+    ok: true,
+    text: alignNameForms(trimmed, [...ctx.caseData.suspects, ...(ctx.caseData.victim ? [ctx.caseData.victim] : [])]),
+  };
 }
 
-/**
- * Bramka pytania: reguły kodu (`validateQuestion`), potem `QuestionCheck` — forma na „ty” i powtórzone pytanie.
- * Powtórzenie sprawdzamy tylko przy wolnym wyborze tematu.
- */
+/** Bramka pytania: reguły kodu (`validateQuestion`), potem `QuestionCheck` — forma na „ty” i powtórzone pytanie. */
 async function acceptQuestion(
   raw: string,
   ctx: ProsecutorQuestionContext
@@ -338,10 +326,7 @@ async function acceptQuestion(
 /** Tyle kolejnych słów z czyjejś odpowiedzi poza cudzysłowem to przepisane zeznanie. */
 const UNQUOTED_RUN_WORDS = 5;
 
-/**
- * Fragment pytania poza cudzysłowem, który powtarza co najmniej pięć kolejnych słów z czyjejś odpowiedzi, albo
- * `null`.
- */
+/** Fragment pytania bez cudzysłowu, który powtarza pięć słów z czyjejś odpowiedzi. */
 export function unquotedCitation(text: string, ctx: ProsecutorQuestionContext): string | null {
   const outside = splitQuotes(text)
     .filter((part) => !part.quoted)
@@ -368,7 +353,11 @@ export function unquotedCitation(text: string, ctx: ProsecutorQuestionContext): 
 export function unsourcedQuote(text: string, ctx: ProsecutorQuestionContext): string | null {
   const sources = [
     ...(ctx.messages ?? []).filter((m) => m.sender === 'suspect').map((m) => m.text),
-    ...(ctx.caseData?.keyEvidence ?? []).flatMap((e) => [e.label ?? '', e.description ?? '', e.confrontation?.text ?? '']),
+    ...(ctx.caseData?.keyEvidence ?? []).flatMap((e) => [
+      e.label ?? '',
+      e.description ?? '',
+      e.confrontation?.text ?? '',
+    ]),
     ctx.caseData?.synopsis ?? '',
   ];
   for (const part of splitQuotes(text)) {
@@ -378,10 +367,7 @@ export function unsourcedQuote(text: string, ctx: ProsecutorQuestionContext): st
   return null;
 }
 
-/**
- * Zasady pytania wspólne dla wszystkich promptów prokuratora: bez domysłów, bez przypuszczeń prokuratora, bez
- * przypisywania wrażeń i bez powtarzania „czy ktoś może to potwierdzić”.
- */
+/** Zasady pytania wspólne dla wszystkich promptów prokuratora. */
 export const QUESTION_DISCIPLINE = `- Pytaj o to, co świadek WIDZIAŁ, SŁYSZAŁ, ZROBIŁ albo WIE z własnej obserwacji — NIE o jego domysły,
   przypuszczenia ani opinie o innych osobach.
 - Opieraj pytanie WYŁĄCZNIE na tym, co padło w protokole albo jest w materiale sprawy — nie na własnych
@@ -412,12 +398,8 @@ function pickDeepeningOptions(ctx: ProsecutorQuestionContext): string[] {
   ];
 }
 
-function buildSystemPrompt(
-  ctx: ProsecutorQuestionContext,
-  coverage: FactCoverage,
-  hardWarning?: string
-): string {
-  const addressing = buildAddressing(ctx.target);
+function buildSystemPrompt(ctx: ProsecutorQuestionContext, coverage: FactCoverage, hardWarning?: string): string {
+  const addressing = formalAddress(ctx.target);
   const genderHint = ctx.target.gender === 'F' ? 'kobieca' : 'męska';
   const deepenings = pickDeepeningOptions(ctx);
   const prevQuestions = previousProsecutorQuestions(ctx.messages, ctx.target.id);
@@ -464,8 +446,10 @@ ${deepenings.map((d, i) => `  ${i + 1}. ${d}`).join('\n')}
 Następujące sprzeczności zostały wykryte między wypowiedziami świadków:
 ${ctx.crossWitnessContradictions
   .map((c, i) => {
-    const nameA = ctx.caseData.suspects.find((s) => s.id === c.statementA.suspectId)?.fullName ?? c.statementA.suspectId;
-    const nameB = ctx.caseData.suspects.find((s) => s.id === c.statementB.suspectId)?.fullName ?? c.statementB.suspectId;
+    const nameA =
+      ctx.caseData.suspects.find((s) => s.id === c.statementA.suspectId)?.fullName ?? c.statementA.suspectId;
+    const nameB =
+      ctx.caseData.suspects.find((s) => s.id === c.statementB.suspectId)?.fullName ?? c.statementB.suspectId;
     return `  ${i + 1}. [${c.severity.toUpperCase()}] ${c.topic}:\n     ${nameA}: "${c.statementA.text}"\n     ${nameB}: "${c.statementB.text}"\n     Konflikt: ${c.reasoning}`;
   })
   .join('\n')}
@@ -520,20 +504,20 @@ Sama treść pytania — bez wstępu, bez komentarza, bez wyjaśnień.`;
   }
   if (fail.reason === 'no_addressing') {
     return `═══ W POPRZEDNIEJ PRÓBIE ZABRAKŁO ZWROTU DO ŚWIADKA ═══
-Pytanie MUSI zawierać bezpośredni zwrot do świadka: "${buildAddressing(ctx.target)}".`;
+Pytanie MUSI zawierać bezpośredni zwrot do świadka: "${formalAddress(ctx.target)}".`;
   }
   if (fail.reason === 'informal') {
     const hits = fail.hits && fail.hits.length > 0 ? ` Użyte formy nieformalne: ${fail.hits.join(', ')}.` : '';
     return `═══ POPRZEDNIA PRÓBA BYŁA NA „TY" ═══
 Prokurator w polskim procesie karnym NIGDY nie zwraca się do przesłuchiwanego na „ty".${hits}
-Przepisz pytanie w formie grzecznościowej: "${buildAddressing(ctx.target)}", "czy ${ctx.target.gender === 'F' ? 'Pani' : 'Pan'} pamięta", "proszę wyjaśnić".
+Przepisz pytanie w formie grzecznościowej: "${formalAddress(ctx.target)}", "czy ${ctx.target.gender === 'F' ? 'Pani' : 'Pan'} pamięta", "proszę wyjaśnić".
 ZAKAZ słów: Ty, Ciebie, Tobie, Twój, Twoja, "powiedz", "wyjaśnij mi", "pamiętasz".`;
   }
   if (fail.reason === 'foreign_quote') {
     const who = fail.hits?.[0] ?? 'inna osoba';
     return `═══ POPRZEDNIA PRÓBA PRZEPISAŁA DOSŁOWNIE ZEZNANIE INNEJ OSOBY (${who}) ═══
 NIE cytuj cudzych zeznań słowo w słowo. Streść je jednym zdaniem w trzeciej osobie („${who} zeznał(a), że…")
-i zapytaj ${buildAddressing(ctx.target)} o JEGO/JEJ własną wiedzę na ten temat.`;
+i zapytaj ${formalAddress(ctx.target)} o JEGO/JEJ własną wiedzę na ten temat.`;
   }
   if (fail.reason === 'cross_evidence') {
     return `═══ POPRZEDNIA PRÓBA POWOŁAŁA SIĘ NA NIEWŁAŚCIWY DOWÓD ═══
@@ -557,7 +541,7 @@ Godziny podawaj wyłącznie tak, jak padły w protokole albo stoją w aktach.`;
   }
   if (fail.reason === 'others_time') {
     return `═══ POPRZEDNIA PRÓBA PRZYPISAŁA ŚWIADKOWI CUDZĄ GODZINĘ (${(fail.hits ?? []).join(', ')}) ═══
-Tę godzinę podała inna osoba, nie ${buildAddressing(ctx.target)}. Godziny o samym świadku podawaj tak, jak ON je
+Tę godzinę podała inna osoba, nie ${formalAddress(ctx.target)}. Godziny o samym świadku podawaj tak, jak ON je
 podał albo jak stoją w aktach. Cudzą godzinę wolno przytoczyć tylko razem z jej autorem („X zeznał, że o …").`;
   }
   if (fail.reason === 'speculative') {
@@ -584,10 +568,7 @@ function findLastSubstantiveAnswer(messages: Message[], targetId: string): strin
   return null;
 }
 
-/**
- * Wybiera temat pytania. Fakty nieustalone wymagają FactJudge, więc liczymy je dopiero wtedy, gdy wyższe
- * priorytety nic nie dały.
- */
+/** Wybiera temat pytania. */
 async function chooseFocus(ctx: ProsecutorQuestionContext): Promise<FollowUpFocus | null> {
   if (ctx.forcedFocus) {
     const forced = resolveFocus(
@@ -621,10 +602,8 @@ async function chooseFocus(ctx: ProsecutorQuestionContext): Promise<FollowUpFocu
 }
 
 /** Pytanie pogłębiające na podstawie swobodnej wypowiedzi. */
-async function generateExtractedFollowUp(
-  ctx: ProsecutorQuestionContext
-): Promise<ProsecutorQuestionResult | null> {
-  const addressing = buildAddressing(ctx.target);
+async function generateExtractedFollowUp(ctx: ProsecutorQuestionContext): Promise<ProsecutorQuestionResult | null> {
+  const addressing = formalAddress(ctx.target);
   const swobodnaText = findLastSubstantiveAnswer(ctx.messages, ctx.target.id);
 
   if (!swobodnaText) return null;
@@ -635,8 +614,7 @@ async function generateExtractedFollowUp(
       ? `\nTwoje wcześniejsze pytania do ${ctx.target.fullName} (NIE powtarzaj):\n${prevQuestions.map((q, i) => `  ${i + 1}. "${q}"`).join('\n')}\n`
       : '';
 
-  // Temat wybiera ranking tego, co niewyjaśnione: nieprzedstawiony dowód, niepodjęta sprzeczność, relacja z
-  // ofiarą. Ogólnikowość jest ostatnią opcją.
+  // Temat wybiera ranking tego, co niewyjaśnione: nieprzedstawiony dowód, niepodjęta sprzeczność, relacja z ofiarą.
   const focus = await chooseFocus(ctx);
   const focusBlock = focus ? focusInstruction(focus, ctx.caseData, ctx.target) : '';
   const tracker: Pick<ProsecutorQuestionResult, 'focusKind' | 'focusRef'> = focus
@@ -710,10 +688,7 @@ ODPOWIEDZ TYLKO TREŚCIĄ PYTANIA. Bez prefiksu, bez cudzysłowów, bez komentar
   }
 }
 
-/**
- * Pytanie weryfikacyjne: czy wiedza `target` potwierdza albo podważa wersję osoby `accused` (to nie oznacza, że
- * jest sprawcą). Pytanie opiera się tylko na `linkReason`.
- */
+/** Pytanie weryfikacyjne: czy wiedza `target` potwierdza albo podważa wersję `accused`. */
 export async function generateVerificationQuestion(
   accused: CharacterBrief,
   target: CharacterBrief,
@@ -733,7 +708,7 @@ export async function generateVerificationQuestion(
     .join('\n');
   if (!accusedStatements) return null;
 
-  const addressing = buildAddressing(target);
+  const addressing = formalAddress(target);
   const prevQuestions = previousProsecutorQuestions(messages, target.id);
   const prevBlock =
     prevQuestions.length > 0

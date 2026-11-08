@@ -1,7 +1,4 @@
-/**
- * Odpowiedź wymijająca: pytanie żądało konkretu, odpowiedź go nie podała i nie jest odmową wyjaśnień. Kategorie
- * nadaje model. To powód do dopytania, a nie podstawa zarzutu.
- */
+/** Odpowiedź wymijająca: pytanie żądało konkretu, odpowiedź go nie podała i nie jest odmową wyjaśnień. */
 
 import { speculativeAsk } from './questionScope';
 

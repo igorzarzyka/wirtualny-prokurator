@@ -1,7 +1,4 @@
-/**
- * Sprawdzanie formy grzecznościowej w pytaniach prokuratora: odmiany „Pan/Pani” są poprawne, a zwroty na „ty” —
- * nie.
- */
+/** Forma grzecznościowa w pytaniach: „Pan/Pani” jest poprawne, zwroty na „ty” nie. */
 
 export interface RegisterCheck {
   ok: boolean;
@@ -35,11 +32,7 @@ const IMPERATIVE_RE = new RegExp(
   'gi'
 );
 
-/**
- * Kandydaci na rozkaźnik: wyraz na początku członu z „się”, „sobie”, „mi” albo „nam” po nim i końcówką typową
- * dla rozkaźnika. Ten sam kształt mają niektóre rzeczowniki, więc rozstrzyga `QuestionCheck` (poza
- * `certainImperatives`).
- */
+/** Kandydaci na rozkaźnik na „ty”; ostatecznie rozstrzyga `QuestionCheck`. */
 const CLAUSE_START = '(?:(?:^|[.!?;:,—–-])\\s*(?:(?:i|a|oraz|ale)\\s+)?|\\s(?:i|oraz)\\s+)';
 const IMPERATIVE_SHAPE = new RegExp(`${CLAUSE_START}([${LETTER}]{3,})\\s+(?:się|sobie|mi|nam)(?![${LETTER}])`, 'gi');
 /** Rozkaźnik przed zdaniem zależnym: „powiedz, co…”, „wyjaśnij, dlaczego…”. */
@@ -51,9 +44,34 @@ const IMPERATIVE_CLAUSE = new RegExp(
 const VOCATIVE = /^\s*(?:Panie|Pani|Panowie|Państwo)(?:\s+[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż-]+){1,2}\s*,\s*/;
 const IMPERATIVE_ENDING = /(?:aj|ij|yj|uj|ój|ś|ź|ż|dź|dz|cz|rz|sz|ń|ów|ób|up)$/;
 const FUNCTION_WORDS = new Set([
-  'już', 'też', 'aż', 'tuż', 'przecież', 'gdyż', 'chociaż', 'również', 'zaś', 'lecz',
-  'coś', 'ktoś', 'gdzieś', 'kiedyś', 'dziś', 'czegoś', 'jakiś', 'czyjś', 'komuś', 'czymś', 'kimś',
-  'dzisiaj', 'wczoraj', 'tutaj', 'mój', 'swój', 'twój', 'czyj',
+  'już',
+  'też',
+  'aż',
+  'tuż',
+  'przecież',
+  'gdyż',
+  'chociaż',
+  'również',
+  'zaś',
+  'lecz',
+  'coś',
+  'ktoś',
+  'gdzieś',
+  'kiedyś',
+  'dziś',
+  'czegoś',
+  'jakiś',
+  'czyjś',
+  'komuś',
+  'czymś',
+  'kimś',
+  'dzisiaj',
+  'wczoraj',
+  'tutaj',
+  'mój',
+  'swój',
+  'twój',
+  'czyj',
 ]);
 
 function imperativeHits(text: string): Array<{ hit: string; word: string; index: number }> {
@@ -62,7 +80,11 @@ function imperativeHits(text: string): Array<{ hit: string; word: string; index:
     for (const m of (text ?? '').matchAll(re)) {
       const word = m[1].toLowerCase();
       if (FUNCTION_WORDS.has(word) || !IMPERATIVE_ENDING.test(word)) continue;
-      out.push({ hit: m[0].replace(/^[.!?;:,—–-]\s*/, '').trim(), word, index: (m.index ?? 0) + m[0].toLowerCase().indexOf(word) });
+      out.push({
+        hit: m[0].replace(/^[.!?;:,—–-]\s*/, '').trim(),
+        word,
+        index: (m.index ?? 0) + m[0].toLowerCase().indexOf(word),
+      });
     }
   }
   return out.sort((a, b) => a.index - b.index);
@@ -107,7 +129,11 @@ function dedupeHits(words: string[]): string[] {
 /** Czy pytanie trzyma formę „Pan/Pani”. Zwrot na „ty” sprawdzamy przed brakiem zwrotu, bo wymaga innej podpowiedzi. */
 export function checkFormalRegister(text: string): RegisterCheck {
   const trimmed = (text || '').trim();
-  const hits = dedupeHits([...collectHits(trimmed, INFORMAL_RE), ...collectHits(trimmed, IMPERATIVE_RE), ...certainImperatives(trimmed)]);
+  const hits = dedupeHits([
+    ...collectHits(trimmed, INFORMAL_RE),
+    ...collectHits(trimmed, IMPERATIVE_RE),
+    ...certainImperatives(trimmed),
+  ]);
   if (hits.length > 0) return { ok: false, reason: 'informal', hits };
   if (!FORMAL_RE.test(trimmed)) return { ok: false, reason: 'no_formal_address' };
   return { ok: true };

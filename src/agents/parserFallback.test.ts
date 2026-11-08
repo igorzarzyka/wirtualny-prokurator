@@ -1,7 +1,4 @@
-/**
- * Długa odpowiedź bez poprawnego JSON-a: tryb skrócony, potem czytanie częściami, a na końcu oznaczenie „nie
- * wyodrębniono faktów”.
- */
+/** Długa odpowiedź bez poprawnego JSON-a: tryb skrócony, potem odczyt częściami. */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CaseData } from '../types';
@@ -41,19 +38,38 @@ describe('runParser — odczyt odporny na urwaną odpowiedź modelu', () => {
   beforeEach(() => callLLMJson.mockReset());
 
   it('gdy pełny i skrócony odczyt zawiodą, odpowiedź jest czytana częściami — przyznanie się nie gubi', async () => {
-    callLLMJson.mockImplementation(async (_sys: string, user: string, _t: number, _max: number, _model: string, fallback: unknown) => {
-      if (!String(user).includes('FAKTY WYPISZ WYŁĄCZNIE Z TEGO FRAGMENTU')) return fallback; // urwany JSON
-      if ((String(user).split('FRAGMENTU:')[1] ?? '').includes('Uderzyłem go pięścią')) {
+    callLLMJson.mockImplementation(
+      async (_sys: string, user: string, _t: number, _max: number, _model: string, fallback: unknown) => {
+        if (!String(user).includes('FAKTY WYPISZ WYŁĄCZNIE Z TEGO FRAGMENTU')) return fallback; // urwany JSON
+        if ((String(user).split('FRAGMENTU:')[1] ?? '').includes('Uderzyłem go pięścią')) {
+          return {
+            claims: [
+              {
+                subject: 'self',
+                predicate: 'violence',
+                object: 'victim',
+                polarity: 'affirmed',
+                quote: 'Uderzyłem go pięścią w twarz',
+              },
+            ],
+            answerSpecifics: 'some',
+          };
+        }
         return {
-          claims: [{ subject: 'self', predicate: 'violence', object: 'victim', polarity: 'affirmed', quote: 'Uderzyłem go pięścią w twarz' }],
+          claims: [
+            {
+              subject: 'self',
+              predicate: 'arrival',
+              place: 'galeria',
+              at: '21:00',
+              polarity: 'affirmed',
+              quote: 'Przyszedłem do galerii około 21:00',
+            },
+          ],
           answerSpecifics: 'some',
         };
       }
-      return {
-        claims: [{ subject: 'self', predicate: 'arrival', place: 'galeria', at: '21:00', polarity: 'affirmed', quote: 'Przyszedłem do galerii około 21:00' }],
-        answerSpecifics: 'some',
-      };
-    });
+    );
     const r = await runParser(answer, 'S1', caseData, 'Co się stało?', facts, neverVeto);
     expect(r.admissions?.map((a) => a.scope)).toEqual(['act']);
     expect(r.claims?.some((c) => c.predicate === 'arrival')).toBe(true);
@@ -92,7 +108,11 @@ describe('runParser — limit faktów osiągnięty: pominięte zdania czytane je
       predicate: 'presence',
       place: 'galeria',
       polarity: 'affirmed',
-      quote: ['Przyszedłem do galerii około 21:00', 'Rozmawialiśmy przy oknie o pieniądzach', 'Kłóciliśmy się coraz głośniej przy biurku'][i % 3],
+      quote: [
+        'Przyszedłem do galerii około 21:00',
+        'Rozmawialiśmy przy oknie o pieniądzach',
+        'Kłóciliśmy się coraz głośniej przy biurku',
+      ][i % 3],
       label: `pobyt ${i}`,
     }));
     const fragments: string[] = [];
@@ -101,7 +121,17 @@ describe('runParser — limit faktów osiągnięty: pominięte zdania czytane je
       if (fragment === undefined) return { claims: many, answerSpecifics: 'some' };
       fragments.push(fragment.trim());
       return {
-        claims: [{ subject: 'self', predicate: 'action', actionType: 'conceal', object: 'victim', crimeLink: 'element', polarity: 'affirmed', quote: 'przeniosłem go do piwnicy' }],
+        claims: [
+          {
+            subject: 'self',
+            predicate: 'action',
+            actionType: 'conceal',
+            object: 'victim',
+            crimeLink: 'element',
+            polarity: 'affirmed',
+            quote: 'przeniosłem go do piwnicy',
+          },
+        ],
         answerSpecifics: 'some',
       };
     });
@@ -115,7 +145,16 @@ describe('runParser — limit faktów osiągnięty: pominięte zdania czytane je
 
   it('poniżej limitu nie ma dodatkowego wywołania', async () => {
     callLLMJson.mockImplementation(async () => ({
-      claims: [{ subject: 'self', predicate: 'arrival', place: 'galeria', at: '21:00', polarity: 'affirmed', quote: 'Przyszedłem do galerii około 21:00' }],
+      claims: [
+        {
+          subject: 'self',
+          predicate: 'arrival',
+          place: 'galeria',
+          at: '21:00',
+          polarity: 'affirmed',
+          quote: 'Przyszedłem do galerii około 21:00',
+        },
+      ],
       answerSpecifics: 'some',
     }));
     await runParser(answer, 'S1', caseData, 'Co się stało?', facts, neverVeto);
@@ -131,11 +170,31 @@ describe('runParser — pominięte zaprzeczenie mówiącego o sobie jest czytane
     callLLMJson.mockImplementation(async (_sys: string, user: string) => {
       if (String(user).includes('FAKTY WYPISZ WYŁĄCZNIE Z TEGO FRAGMENTU')) {
         return {
-          claims: [{ subject: 'self', predicate: 'departure', place: 'dom:self', polarity: 'denied', quote: 'Do rana nigdzie nie wyjeżdżałem z mieszkania' }],
+          claims: [
+            {
+              subject: 'self',
+              predicate: 'departure',
+              place: 'dom:self',
+              polarity: 'denied',
+              quote: 'Do rana nigdzie nie wyjeżdżałem z mieszkania',
+            },
+          ],
           answerSpecifics: 'some',
         };
       }
-      return { claims: [{ subject: 'self', predicate: 'arrival', place: 'dom:self', at: '22:00', polarity: 'affirmed', quote: 'Wróciłem do mieszkania o 22:00' }], answerSpecifics: 'some' };
+      return {
+        claims: [
+          {
+            subject: 'self',
+            predicate: 'arrival',
+            place: 'dom:self',
+            at: '22:00',
+            polarity: 'affirmed',
+            quote: 'Wróciłem do mieszkania o 22:00',
+          },
+        ],
+        answerSpecifics: 'some',
+      };
     });
     const r = await runParser(text, 'S1', caseData, 'Co Pan robił?', facts, neverVeto);
     expect(r.claims?.some((c) => c.predicate === 'departure' && c.polarity === 'denied')).toBe(true);

@@ -18,7 +18,14 @@ function caseData(evidence: Partial<CaseData['keyEvidence'][number]>[] = []): Ca
       { id: 'S1', fullName: 'Adam Pierwszy' },
       { id: 'S2', fullName: 'Bogdan Drugi' },
     ],
-    keyEvidence: evidence.map((e, i) => ({ id: `ev${i + 1}`, label: '', type: 'evidence', description: '', suspectIds: [], ...e })),
+    keyEvidence: evidence.map((e, i) => ({
+      id: `ev${i + 1}`,
+      label: '',
+      type: 'evidence',
+      description: '',
+      suspectIds: [],
+      ...e,
+    })),
     szczegolowePerSuspect: {},
     confrontationSequence: [],
     verificationQuestions: [],
@@ -28,7 +35,11 @@ function caseData(evidence: Partial<CaseData['keyEvidence'][number]>[] = []): Ca
 }
 
 const data = caseData([
-  { label: 'Nagranie z kamery', description: 'Kamera przy wejściu do galerii rejestruje Adama Pierwszego wchodzącego o 21:35.', time: '21:35' },
+  {
+    label: 'Nagranie z kamery',
+    description: 'Kamera przy wejściu do galerii rejestruje Adama Pierwszego wchodzącego o 21:35.',
+    time: '21:35',
+  },
   { label: 'Miejsce zdarzenia', description: 'Ciało ujawniono w sali głównej galerii.', kind: 'scene' },
 ]);
 
@@ -38,7 +49,10 @@ const registryRaw = {
     { key: 'sala główna', name: 'sala główna', within: 'galeria' },
     { key: 'pętla', name: 'pętla', within: 'pętla' },
   ],
-  objects: [{ key: 'statuetka', name: 'statuetka', role: 'weapon' }, { key: 'klucz', name: 'klucz', role: 'coś' }],
+  objects: [
+    { key: 'statuetka', name: 'statuetka', role: 'weapon' },
+    { key: 'klucz', name: 'klucz', role: 'coś' },
+  ],
   scenePlace: 'sala główna',
 };
 
@@ -48,7 +62,10 @@ describe('normalizeRegistry', () => {
     expect(r.places.map((p) => p.key)).toEqual(['galeria', 'sala_główna', 'pętla']);
     expect(r.places.find((p) => p.key === 'sala_główna')?.within).toBe('galeria');
     expect(r.places.find((p) => p.key === 'pętla')?.within).toBeUndefined();
-    expect(r.objects).toEqual([{ key: 'statuetka', name: 'statuetka', role: 'weapon' }, { key: 'klucz', name: 'klucz' }]);
+    expect(r.objects).toEqual([
+      { key: 'statuetka', name: 'statuetka', role: 'weapon' },
+      { key: 'klucz', name: 'klucz' },
+    ]);
     expect(r.scenePlaces).toEqual(['sala_główna']);
   });
 
@@ -101,13 +118,29 @@ describe('normalizeEvidenceFacts — każdy slot sprawdzony w opisie dowodu', ()
     const kept = normalizeEvidenceFacts({ ...registryRaw, facts: [{ ...good, at: '20:00' }] }, data).facts;
     expect(kept).toHaveLength(1);
     expect(kept[0].time).toEqual({ from: 21 * 60 + 35, to: 21 * 60 + 35 });
-    const denied = normalizeEvidenceFacts({ ...registryRaw, facts: [{ ...good, at: '20:00', polarity: 'denied' }] }, data).facts;
+    const denied = normalizeEvidenceFacts(
+      { ...registryRaw, facts: [{ ...good, at: '20:00', polarity: 'denied' }] },
+      data
+    ).facts;
     expect(denied).toEqual([]);
   });
 
   it('osoba po nazwisku → id; ofiara → victim; miejsce po nazwie z rejestru → klucz', () => {
     const { facts } = normalizeEvidenceFacts(
-      { ...registryRaw, facts: [{ ...good, subject: 'Adam Pierwszy', place: 'Galeria' }, { evidenceId: 'ev2', subject: 'Jan Ofiara', predicate: 'presence', place: 'sala główna', polarity: 'affirmed', quote: 'Ciało ujawniono w sali głównej galerii' }] },
+      {
+        ...registryRaw,
+        facts: [
+          { ...good, subject: 'Adam Pierwszy', place: 'Galeria' },
+          {
+            evidenceId: 'ev2',
+            subject: 'Jan Ofiara',
+            predicate: 'presence',
+            place: 'sala główna',
+            polarity: 'affirmed',
+            quote: 'Ciało ujawniono w sali głównej galerii',
+          },
+        ],
+      },
       data
     );
     expect(facts.map((f) => [f.subject, f.place])).toEqual([
@@ -117,14 +150,19 @@ describe('normalizeEvidenceFacts — każdy slot sprawdzony w opisie dowodu', ()
   });
 
   it('miejsce spoza rejestru, którego nazwa nie padła w opisie, jest pomijane', () => {
-    const { facts } = normalizeEvidenceFacts({ ...registryRaw, facts: [{ ...good, place: 'parking podziemny' }] }, data);
+    const { facts } = normalizeEvidenceFacts(
+      { ...registryRaw, facts: [{ ...good, place: 'parking podziemny' }] },
+      data
+    );
     expect(facts[0].place).toBeUndefined();
   });
 });
 
 describe('godziny w źródle', () => {
   it('rozpoznaje zapis cyfrowy, z kropką, samą godzinę po przyimku i słowny', () => {
-    expect(mentionedClockMinutes('wyszedłem o 21, wróciłem 22.15')).toEqual(expect.arrayContaining([21 * 60, 22 * 60 + 15]));
+    expect(mentionedClockMinutes('wyszedłem o 21, wróciłem 22.15')).toEqual(
+      expect.arrayContaining([21 * 60, 22 * 60 + 15])
+    );
     expect(clockMentioned(22 * 60 + 5, 'o dwudziestej drugiej pięć')).toBe(true);
     expect(clockMentioned(20 * 60, 'byłem tam od ósmej')).toBe(true);
     expect(clockMentioned(20 * 60, 'byłem tam cały wieczór')).toBe(false);
@@ -181,7 +219,9 @@ describe('normalizeEvidenceFacts — brak wartości zapisany słowem', () => {
       },
       data
     );
-    expect(facts).toEqual([expect.objectContaining({ predicate: 'arrival', time: { from: 21 * 60 + 35, to: 21 * 60 + 35 } })]);
+    expect(facts).toEqual([
+      expect.objectContaining({ predicate: 'arrival', time: { from: 21 * 60 + 35, to: 21 * 60 + 35 } }),
+    ]);
     expect(facts[0].object).toBeUndefined();
   });
 });

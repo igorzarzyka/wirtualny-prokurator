@@ -11,10 +11,20 @@ const caseData = testCase();
 describe('timelineFromFacts — pasma pobytów', () => {
   it('ten sam pobyt u dwóch świadków to JEDEN pasek z wersją godzin każdego — niezależnie od nazwy', () => {
     const own = claim('S2', { place: 'restauracja', time: between('20:00', '23:00'), label: 'Kolacja' }, 1);
-    const other = claim('S1', { subject: 'S2', place: 'restauracja', time: between('20:30', '22:30'), label: 'Wieczór w lokalu' }, 2);
+    const other = claim(
+      'S1',
+      { subject: 'S2', place: 'restauracja', time: between('20:30', '22:30'), label: 'Wieczór w lokalu' },
+      2
+    );
     const { ranges } = timelineFromFacts([own, other], caseData, REGISTRY);
     expect(ranges).toHaveLength(1);
-    expect(ranges[0]).toMatchObject({ startTime: '20:00', endTime: '23:00', suspectId: 'S2', witnesses: ['S2', 'S1'], selfTimesDiffer: true });
+    expect(ranges[0]).toMatchObject({
+      startTime: '20:00',
+      endTime: '23:00',
+      suspectId: 'S2',
+      witnesses: ['S2', 'S1'],
+      selfTimesDiffer: true,
+    });
     expect(ranges[0].variants).toEqual([
       { suspectId: 'S2', startTime: '20:00', endTime: '23:00' },
       { suspectId: 'S1', startTime: '20:30', endTime: '22:30' },
@@ -43,12 +53,20 @@ describe('timelineFromFacts — pasma pobytów', () => {
     const { ranges, events } = timelineFromFacts([open], caseData, REGISTRY);
     expect(events).toEqual([]);
     expect(ranges.map((r) => [r.startTime, r.endTime])).toEqual([['20:30', '02:00']]);
-    const closed = timelineFromFacts([open, claim('S3', { predicate: 'arrival', place: 'kawiarnia', time: at('22:00') }, 2)], caseData, REGISTRY);
+    const closed = timelineFromFacts(
+      [open, claim('S3', { predicate: 'arrival', place: 'kawiarnia', time: at('22:00') }, 2)],
+      caseData,
+      REGISTRY
+    );
     expect(closed.ranges.map((r) => [r.startTime, r.endTime])).toEqual([['20:30', '22:00']]);
   });
 
   it('ta sama chwila opisana z osobą i bez niej („rozmowa z Henrykiem" / „rozmowa w galerii") to jedna kropka', () => {
-    const a = claim('S1', { predicate: 'contact', object: 'victim', time: at('20:00'), label: 'Rozmowa z Henrykiem' }, 1);
+    const a = claim(
+      'S1',
+      { predicate: 'contact', object: 'victim', time: at('20:00'), label: 'Rozmowa z Henrykiem' },
+      1
+    );
     const b = claim('S1', { predicate: 'contact', place: 'galeria', time: at('20:05'), label: 'Rozmowa w galerii' }, 2);
     const c = claim('S1', { predicate: 'contact', object: 'S2', time: at('20:05'), label: 'Rozmowa z Bogdanem' }, 3);
     const { events } = timelineFromFacts([a, b, c], caseData, REGISTRY);
@@ -110,7 +128,10 @@ describe('refutationOf — po identyfikatorach faktów, nie po podobieństwie et
         },
       ],
     };
-    const data = { ...caseData, keyEvidence: [{ id: 'ev-x', label: 'Nagranie', type: 'evidence', description: '', suspectIds: [] }] } as typeof caseData;
+    const data = {
+      ...caseData,
+      keyEvidence: [{ id: 'ev-x', label: 'Nagranie', type: 'evidence', description: '', suspectIds: [] }],
+    } as typeof caseData;
     expect(refutationOf(['c-1'], findings, data)).toEqual({ kind: 'refuted', reason: 'obalone: dowód „Nagranie"' });
     expect(refutationOf(['c-3'], findings, data)?.kind).toBe('disputed');
     expect(refutationOf(['c-9'], findings, data)).toBeNull();
@@ -120,22 +141,44 @@ describe('refutationOf — po identyfikatorach faktów, nie po podobieństwie et
 
 describe('timelineFromFacts — co trafia na oś (pola faktu, nie słowa)', () => {
   it('czynności osób trzecich, wiedza i posiadanie nie są wpisami osi', () => {
-    const guard = claim('S2', { subject: 'other:ochroniarz', predicate: 'sighting', object: 'S2', time: at('19:45'), label: 'Widzenie przez ochroniarza' }, 1);
+    const guard = claim(
+      'S2',
+      {
+        subject: 'other:ochroniarz',
+        predicate: 'sighting',
+        object: 'S2',
+        time: at('19:45'),
+        label: 'Widzenie przez ochroniarza',
+      },
+      1
+    );
     const knows = claim('S1', { predicate: 'knowledge', object: 'klucz', time: at('20:00') }, 2);
     const has = claim('S1', { predicate: 'possession', object: 'klucz', time: at('20:10') }, 3);
-    const errand = claim('S4', { predicate: 'action', actionType: 'use', object: 'other:rachunek', time: at('21:15'), label: 'Użycie rachunku' }, 4);
+    const errand = claim(
+      'S4',
+      { predicate: 'action', actionType: 'use', object: 'other:rachunek', time: at('21:15'), label: 'Użycie rachunku' },
+      4
+    );
     expect(timelineFromFacts([guard, knows, has, errand], caseData, REGISTRY)).toEqual({ ranges: [], events: [] });
   });
 
   it('czynność związana z czynem albo na przedmiocie sprawy — jest wpisem', () => {
-    const took = claim('S1', { predicate: 'action', actionType: 'take', object: 'other:obraz', crimeLink: 'element', time: at('22:10') }, 1);
+    const took = claim(
+      'S1',
+      { predicate: 'action', actionType: 'take', object: 'other:obraz', crimeLink: 'element', time: at('22:10') },
+      1
+    );
     const key = claim('S2', { predicate: 'action', actionType: 'return', object: 'klucz', time: at('20:10') }, 2);
     expect(timelineFromFacts([took, key], caseData, REGISTRY).events).toHaveLength(2);
   });
 
   it('położenie podpisane polami faktu; wpis o innej osobie mówi, o kim jest', () => {
     const came = claim('S1', { predicate: 'arrival', place: 'galeria', time: at('20:00'), label: 'Galeria' }, 1);
-    const victimThere = claim('S2', { subject: 'victim', predicate: 'presence', place: 'galeria', time: at('20:10'), label: 'Stan zdrowia' }, 2);
+    const victimThere = claim(
+      'S2',
+      { subject: 'victim', predicate: 'presence', place: 'galeria', time: at('20:10'), label: 'Stan zdrowia' },
+      2
+    );
     const { events } = timelineFromFacts([came, victimThere], caseData, REGISTRY);
     expect(events.map((e) => e.label)).toEqual(['→ Przyjście — galeria', 'Jan Ofiara: pobyt — galeria']);
   });
@@ -162,10 +205,19 @@ describe('mergeConfirmedMoments — zeznanie potwierdzone dowodem o tej porze to
       factIds,
       description: 'wszedłem o 21:35',
     });
-    const cam: TimelineEvent = { id: 'ev-kamera', time: '21:35', label: 'Nagranie z kamery', color: 'cyan', source: 'evidence', description: 'Wejście.' };
+    const cam: TimelineEvent = {
+      id: 'ev-kamera',
+      time: '21:35',
+      label: 'Nagranie z kamery',
+      color: 'cyan',
+      source: 'evidence',
+      description: 'Wejście.',
+    };
     const findings = {
       ...EMPTY_FINDINGS,
-      confirmations: [{ suspectId: 'S1' as const, evidenceId: 'ev-kamera', claimId: 'c-1', evidenceFactId: 'e-1', alibi: false }],
+      confirmations: [
+        { suspectId: 'S1' as const, evidenceId: 'ev-kamera', claimId: 'c-1', evidenceFactId: 'e-1', alibi: false },
+      ],
     };
     const out = mergeConfirmedMoments([fe('fe:1', '21:40', ['c-1']), fe('fe:2', '19:00', ['c-2'])], [cam], findings);
     expect(out.map((e) => e.id)).toEqual(['fe:2', 'ev-kamera']);
@@ -197,7 +249,10 @@ describe('timelineFromFacts — zwyczaj i koniec osi', () => {
 
   it('pobyt „do końca wieczoru" kończy się na godzinie końca osi, nie minutę wcześniej', () => {
     const late = claim('S2', { place: 'dom:S2', time: between('23:00', '01:59'), untilEnd: true }, 1);
-    expect(timelineFromFacts([late], caseData, REGISTRY).ranges[0]).toMatchObject({ startTime: '23:00', endTime: '02:00' });
+    expect(timelineFromFacts([late], caseData, REGISTRY).ranges[0]).toMatchObject({
+      startTime: '23:00',
+      endTime: '02:00',
+    });
   });
 });
 
@@ -217,7 +272,9 @@ describe('timelineFromFacts — granice wyliczone i koniec osi', () => {
     const left = claim('S1', { predicate: 'departure', place: 'galeria', time: at('19:12') }, 1);
     const until = claim('S1', { place: 'restauracja', time: between(undefined, '22:55') }, 2);
     const stated = claim('S1', { place: 'restauracja', time: between('21:00', '23:00') }, 3);
-    const r = timelineFromFacts([left, until, stated], caseData, REGISTRY).ranges.find((x) => x.label.includes('restauracja'))!;
+    const r = timelineFromFacts([left, until, stated], caseData, REGISTRY).ranges.find((x) =>
+      x.label.includes('restauracja')
+    )!;
     expect(r.selfTimesDiffer).toBeFalsy();
     const late = claim('S2', { place: 'dom:S2', time: between('23:00', '01:59') }, 1);
     expect(timelineFromFacts([late], caseData, REGISTRY).ranges[0].endTime).toBe('02:00');
@@ -249,7 +306,12 @@ describe('timelineFromFacts — pobyt bez miejsca i wersje godzin', () => {
   });
 
   it('atak ma podpis z pól faktu, a nie „Zdarzenie"', () => {
-    const blow = claim('S2', { predicate: 'violence', object: 'victim', time: at('22:25'), quote: 'uderzyłem go' }, 1, 'j');
+    const blow = claim(
+      'S2',
+      { predicate: 'violence', object: 'victim', time: at('22:25'), quote: 'uderzyłem go' },
+      1,
+      'j'
+    );
     const { events } = timelineFromFacts([blow], caseData, REGISTRY);
     expect(events[0].label).toBe('Atak — Jan Ofiara');
   });
@@ -260,7 +322,9 @@ describe('timelineFromFacts — godzina wyjazdu nie jest początkiem pobytu gdzi
     const left = claim('S1', { predicate: 'departure', place: 'galeria', time: at('20:30') }, 2, 'b');
     const sat = claim('S1', { place: 'restauracja', time: between('20:30', '23:00') }, 2, 'b');
     const stated = claim('S1', { place: 'restauracja', time: between('21:00', '23:00') }, 1, 'a');
-    const r = timelineFromFacts([stated, left, sat], caseData, REGISTRY).ranges.find((x) => x.label.includes('restauracja'))!;
+    const r = timelineFromFacts([stated, left, sat], caseData, REGISTRY).ranges.find((x) =>
+      x.label.includes('restauracja')
+    )!;
     expect(r.selfTimesDiffer).toBeFalsy();
   });
 });
@@ -277,7 +341,12 @@ describe('„⚠ różne godziny" tylko z godzin podanych przy samym pobycie', (
 
   it('godzina pożyczona z innego zdania nie jest inną wersją godzin pobytu', () => {
     const stated = claim('S1', { place: 'restauracja', time: between('19:40', '22:20') }, 1, 'a1');
-    const borrowed = claim('S1', { place: 'restauracja', time: between('18:55', '22:20'), timeBorrowed: true }, 2, 'a2');
+    const borrowed = claim(
+      'S1',
+      { place: 'restauracja', time: between('18:55', '22:20'), timeBorrowed: true },
+      2,
+      'a2'
+    );
     const { ranges } = timelineFromFacts([stated, borrowed], caseData, REGISTRY);
     expect(ranges[0].selfTimesDiffer).toBeUndefined();
   });
@@ -288,61 +357,146 @@ describe('krawędź pasma — godzina podana przy pobycie wygrywa z wyliczoną',
     const left = claim('S1', { predicate: 'departure', place: 'galeria', time: at('19:12') }, 1, 'a1');
     const fromDeparture = claim('S1', { place: 'restauracja', time: between('19:12', '22:55') }, 2, 'a2');
     const stated = claim('S1', { place: 'restauracja', time: between('21:03', '22:55') }, 3, 'a3');
-    const dinner = timelineFromFacts([left, fromDeparture, stated], caseData, REGISTRY).ranges.find((r) => r.label.includes('restauracja'))!;
+    const dinner = timelineFromFacts([left, fromDeparture, stated], caseData, REGISTRY).ranges.find((r) =>
+      r.label.includes('restauracja')
+    )!;
     expect(dinner).toMatchObject({ startTime: '21:03', endTime: '22:55' });
   });
 
   it('gdy podanej godziny brak, pasmo rysuje granica wyliczona', () => {
     const left = claim('S1', { predicate: 'departure', place: 'galeria', time: at('19:12') }, 1, 'a1');
     const until = claim('S1', { place: 'restauracja', time: between(undefined, '22:55') }, 1, 'a1');
-    const dinner = timelineFromFacts([left, until], caseData, REGISTRY).ranges.find((r) => r.label.includes('restauracja'))!;
+    const dinner = timelineFromFacts([left, until], caseData, REGISTRY).ranges.find((r) =>
+      r.label.includes('restauracja')
+    )!;
     expect(dinner).toMatchObject({ startTime: '19:12', endTime: '22:55' });
   });
 
   it('„reszta wieczoru" na osi zaczyna się tak samo jak w silniku ustaleń — po czynności opisanej „jak zawsze"', () => {
     const meeting = claim('S3', { place: 'sala', time: between('18:10', '19:05'), pos: 0 }, 1, 'm');
-    const lock = claim('S3', { predicate: 'action', actionType: 'use', object: 'other:zamek', time: at('19:35'), habitual: true, pos: 40 }, 1, 'm');
+    const lock = claim(
+      'S3',
+      { predicate: 'action', actionType: 'use', object: 'other:zamek', time: at('19:35'), habitual: true, pos: 40 },
+      1,
+      'm'
+    );
     const rest = claim('S3', { place: 'dom:S3', time: between(undefined, '01:59'), untilEnd: true, pos: 90 }, 1, 'm');
-    const home = timelineFromFacts([meeting, lock, rest], caseData, REGISTRY).ranges.find((r) => r.factIds?.includes(rest.id))!;
+    const home = timelineFromFacts([meeting, lock, rest], caseData, REGISTRY).ranges.find((r) =>
+      r.factIds?.includes(rest.id)
+    )!;
     expect(home.startTime).toBe('19:35');
   });
 });
 
 describe('oś czasu — czynności jednej chwili razem, czas z miejsca albo ze zdania', () => {
   it('czynności z jednego zdania to jeden wpis z podpisem z rodzajów i przedmiotów', () => {
-    const letters = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:listy', crimeLink: 'element', time: at('22:05'), pos: 8, sentenceAt: 0 }, 5, 'a5');
-    const photos = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:zdjęcia', crimeLink: 'element', pos: 30, sentenceAt: 0 }, 5, 'a5');
-    const folder = claim('S1', { predicate: 'action', actionType: 'take', object: 'other:teczka', crimeLink: 'element', pos: 50, sentenceAt: 0 }, 5, 'a5');
+    const letters = claim(
+      'S1',
+      {
+        predicate: 'action',
+        actionType: 'conceal',
+        object: 'other:listy',
+        crimeLink: 'element',
+        time: at('22:05'),
+        pos: 8,
+        sentenceAt: 0,
+      },
+      5,
+      'a5'
+    );
+    const photos = claim(
+      'S1',
+      {
+        predicate: 'action',
+        actionType: 'conceal',
+        object: 'other:zdjęcia',
+        crimeLink: 'element',
+        pos: 30,
+        sentenceAt: 0,
+      },
+      5,
+      'a5'
+    );
+    const folder = claim(
+      'S1',
+      { predicate: 'action', actionType: 'take', object: 'other:teczka', crimeLink: 'element', pos: 50, sentenceAt: 0 },
+      5,
+      'a5'
+    );
     const { events } = timelineFromFacts([letters, photos, folder], caseData, REGISTRY);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ time: '22:05', label: 'Zacieranie śladów — listy, zdjęcia; zabranie — teczka' });
   });
 
   it('ta sama czynność na różnych przedmiotach o tej samej porze — jeden wpis', () => {
-    const letters = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:listy', crimeLink: 'element', time: at('22:15') }, 5, 'a5');
-    const photos = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:zdjęcia', crimeLink: 'element', time: at('22:17') }, 6, 'a6');
+    const letters = claim(
+      'S1',
+      { predicate: 'action', actionType: 'conceal', object: 'other:listy', crimeLink: 'element', time: at('22:15') },
+      5,
+      'a5'
+    );
+    const photos = claim(
+      'S1',
+      { predicate: 'action', actionType: 'conceal', object: 'other:zdjęcia', crimeLink: 'element', time: at('22:17') },
+      6,
+      'a6'
+    );
     const { events } = timelineFromFacts([letters, photos], caseData, REGISTRY);
     expect(events.map((e) => e.label)).toEqual(['Zacieranie śladów — listy, zdjęcia']);
   });
 
   it('czynność bez godziny w miejscu, w którym akta stawiają osobę, stoi w czasie tego pobytu', () => {
-    const threw = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:koperta', crimeLink: 'element', place: 'kawiarnia' }, 5, 'a5');
-    const camera = evid('ev-kamera', { subject: 'S1', predicate: 'presence', place: 'kawiarnia', time: between('22:10', '22:14') });
+    const threw = claim(
+      'S1',
+      { predicate: 'action', actionType: 'conceal', object: 'other:koperta', crimeLink: 'element', place: 'kawiarnia' },
+      5,
+      'a5'
+    );
+    const camera = evid('ev-kamera', {
+      subject: 'S1',
+      predicate: 'presence',
+      place: 'kawiarnia',
+      time: between('22:10', '22:14'),
+    });
     const { events } = timelineFromFacts([threw], caseData, REGISTRY, { evidenceFacts: [camera] });
     expect(events).toEqual([expect.objectContaining({ time: '22:10' })]);
   });
 
   it('wersja porzucona po przyznaniu nie trafia na oś', () => {
     const story = claim('S1', { subject: 'S2', predicate: 'departure', place: 'galeria', time: at('22:30') }, 1, 'a1');
-    const { events } = timelineFromFacts([story], caseData, REGISTRY, { findings: { ...EMPTY_FINDINGS, withdrawn: [story.id] } });
+    const { events } = timelineFromFacts([story], caseData, REGISTRY, {
+      findings: { ...EMPTY_FINDINGS, withdrawn: [story.id] },
+    });
     expect(events).toEqual([]);
   });
 
   it('obalony pobyt „całą noc w mieszkaniu" stoi osobno obok prawdziwego pobytu', () => {
-    const claimed = claim('S1', { place: 'dom:S1', time: between('20:15', '23:59'), quote: 'całą noc byłem w mieszkaniu' }, 1, 'a1');
-    const real = claim('S1', { place: 'dom:S1', time: between('20:15', '22:40'), quote: 'byłem w mieszkaniu do 22:40' }, 5, 'a5');
-    const lie = { suspectId: 'S1' as const, claimId: claimed.id, messageId: 'a1', statement: claimed.quote, evidenceId: 'ev-kamera', basis: 'wyjście 22:40', basisFactId: 'e', relevance: 'charge' as const, kind: 'evidence' as const };
-    const { ranges } = timelineFromFacts([claimed, real], caseData, REGISTRY, { findings: { ...EMPTY_FINDINGS, lies: [lie] } });
+    const claimed = claim(
+      'S1',
+      { place: 'dom:S1', time: between('20:15', '23:59'), quote: 'całą noc byłem w mieszkaniu' },
+      1,
+      'a1'
+    );
+    const real = claim(
+      'S1',
+      { place: 'dom:S1', time: between('20:15', '22:40'), quote: 'byłem w mieszkaniu do 22:40' },
+      5,
+      'a5'
+    );
+    const lie = {
+      suspectId: 'S1' as const,
+      claimId: claimed.id,
+      messageId: 'a1',
+      statement: claimed.quote,
+      evidenceId: 'ev-kamera',
+      basis: 'wyjście 22:40',
+      basisFactId: 'e',
+      relevance: 'charge' as const,
+      kind: 'evidence' as const,
+    };
+    const { ranges } = timelineFromFacts([claimed, real], caseData, REGISTRY, {
+      findings: { ...EMPTY_FINDINGS, lies: [lie] },
+    });
     expect(ranges).toHaveLength(2);
   });
 
@@ -357,14 +511,29 @@ describe('oś czasu — czynności jednej chwili razem, czas z miejsca albo ze z
 
 describe('oś czasu — czynność w domu nie dostaje godziny wyjazdu, a czynności z różnych chwil się nie zlewają', () => {
   it('czynność bez godziny w domu zostaje poza osią (pobyt w domu nie mówi, kiedy to było)', () => {
-    const took = claim('S1', { predicate: 'action', actionType: 'use', object: 'other:rower', place: 'dom:S1' }, 2, 'a2');
+    const took = claim(
+      'S1',
+      { predicate: 'action', actionType: 'use', object: 'other:rower', place: 'dom:S1' },
+      2,
+      'a2'
+    );
     const left = evid('ev-kamera', { subject: 'S1', predicate: 'departure', place: 'dom:S1', time: at('22:40') });
     expect(timelineFromFacts([took], caseData, REGISTRY, { evidenceFacts: [left] }).events).toEqual([]);
   });
 
   it('ukrycie o 22:05 i ukrycie o 22:40 z różnych odpowiedzi to dwa wpisy', () => {
-    const a = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:listy', crimeLink: 'element', time: at('22:05') }, 5, 'a5');
-    const b = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:koperta', crimeLink: 'element', time: at('22:40') }, 6, 'a6');
+    const a = claim(
+      'S1',
+      { predicate: 'action', actionType: 'conceal', object: 'other:listy', crimeLink: 'element', time: at('22:05') },
+      5,
+      'a5'
+    );
+    const b = claim(
+      'S1',
+      { predicate: 'action', actionType: 'conceal', object: 'other:koperta', crimeLink: 'element', time: at('22:40') },
+      6,
+      'a6'
+    );
     expect(timelineFromFacts([a, b], caseData, REGISTRY).events).toHaveLength(2);
   });
 });

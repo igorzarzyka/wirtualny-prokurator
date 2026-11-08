@@ -1,4 +1,13 @@
-import { ActCircumstance, AdmissionFinding, CaseData, MotiveKind, ParseResult, RetractionFinding, SuspectId } from '../types';
+import {
+  ActCircumstance,
+  AdmissionFinding,
+  CaseData,
+  MotiveKind,
+  ParseResult,
+  RetractionFinding,
+  SuspectId,
+  UntrustedJson,
+} from '../types';
 import { callLLMJson, MODEL_REASONING } from './llmClient';
 import { asReading, readsAsOwnAct, type AdmissionReader } from './AdmissionCheck';
 import { acceptEvasive } from '../lib/evasiveness';
@@ -13,11 +22,7 @@ import { sentenceIndexOf, sentencesOf } from '../lib/sentences';
 import { clockMentions } from '../lib/polishClock';
 import { ownWords } from '../lib/reportedSpeech';
 
-/**
- * Parser zeznań: model zapisuje odpowiedź jako fakty w zamkniętych kategoriach, a kod sprawdza każdy z nich
- * (cytat padł, godzina padła, kategoria jest ze słownika). Z faktów powstają relacje z dowodami, przyznania, oś
- * czasu i graf.
- */
+/** Parser zeznań: model zapisuje odpowiedź jako fakty, a kod sprawdza każdy z nich. */
 
 /** Najwięcej faktów z jednej odpowiedzi przy pierwszym odczycie. Pominięte zdania czyta jeszcze raz `readUncovered`. */
 const CLAIMS_PER_ANSWER = 14;
@@ -33,17 +38,19 @@ function claimPriority(c: Fact): number {
 
 const MOTIVE_KINDS: readonly MotiveKind[] = ['conflict', 'reason'];
 
-/**
- * Fakty z odpowiedzi, sprawdzone w `factNormalize.ts`. Fakty odrzucone przez drugie odczytanie przyznania nie
- * wracają.
- */
+/** Fakty z odpowiedzi, sprawdzone w `factNormalize.ts`. */
 export function normalizeClaims(raw: unknown, ctx: ParseContext): Fact[] {
   if (!ctx.facts) return [];
   const { answerText, suspectId, caseData, lastQuestion } = ctx;
   const claims = normalizeRawFacts(
     raw,
     {
-      origin: { kind: 'testimony', messageId: ctx.facts.messageId, speakerId: suspectId as SuspectId, seq: ctx.facts.seq },
+      origin: {
+        kind: 'testimony',
+        messageId: ctx.facts.messageId,
+        speakerId: suspectId as SuspectId,
+        seq: ctx.facts.seq,
+      },
       source: answerText,
       // Godziny także z pytania („mnie tam wtedy nie było”).
       timeSource: `${answerText} ${lastQuestion ?? ''}`,
@@ -71,8 +78,7 @@ export function normalizeClaims(raw: unknown, ctx: ParseContext): Fact[] {
   const cleaned = kept.map((c) => {
     const withoutManner = noManner.has(c.id) ? { ...c, manner: undefined, mannerQuote: undefined } : c;
     if (!notElement.has(c.id)) return withoutManner;
-    // Drugie odczytanie uznało czynność za coś innego niż ukrycie czy zabranie — fakt zostaje, ale nie jest
-    // elementem czynu.
+    // Czynność inna niż ukrycie czy zabranie zostaje, ale nie jest elementem czynu.
     const { crimeLink: _link, ...rest } = withoutManner;
     void _link;
     return { ...rest, actionType: 'other' as const };
@@ -83,16 +89,20 @@ export function normalizeClaims(raw: unknown, ctx: ParseContext): Fact[] {
 /** Czynność, której cytat mieści się w opisie ataku, to powtórzony opis ataku, a nie osobny element czynu. */
 export function withoutAttackEchoes(claims: Fact[]): Fact[] {
   const attacks = claims.filter((c) => describesAttack(c) && c.polarity === 'affirmed');
-  const norm = (t: string) => t.toLowerCase().replace(/[^a-ząćęłńóśźż0-9]+/g, ' ').trim();
+  const norm = (t: string) =>
+    t
+      .toLowerCase()
+      .replace(/[^a-ząćęłńóśźż0-9]+/g, ' ')
+      .trim();
   return claims.filter(
-    (c) => c.predicate !== 'action' || describesAttack(c) || !attacks.some((a) => a !== c && a.subject === c.subject && norm(a.quote).includes(norm(c.quote)))
+    (c) =>
+      c.predicate !== 'action' ||
+      describesAttack(c) ||
+      !attacks.some((a) => a !== c && a.subject === c.subject && norm(a.quote).includes(norm(c.quote)))
   );
 }
 
-/**
- * Godzina w zdaniu z kilkoma faktami należy do faktu, przy którym stoi. Cytat obejmujący cytaty innych faktów
- * nie wygrywa. Fakt bez godziny zostaje bez niej.
- */
+/** Godzina w zdaniu z kilkoma faktami należy do faktu, przy którym stoi. */
 export function ownSentenceClock(claims: Fact[], answerText: string): Fact[] {
   const sentences = sentencesOf(answerText);
   const groups = new Map<string, Fact[]>();
@@ -116,7 +126,8 @@ export function ownSentenceClock(claims: Fact[], answerText: string): Fact[] {
       continue;
     }
     // Dwa ruchy do tego samego miejsca to parafrazy jednego przyjścia.
-    if (group.every((g) => LOCATION_PREDICATES.has(g.predicate)) && new Set(group.map((g) => g.place ?? '')).size < 2) continue;
+    if (group.every((g) => LOCATION_PREDICATES.has(g.predicate)) && new Set(group.map((g) => g.place ?? '')).size < 2)
+      continue;
     const [si, minutes] = key.split('|').map(Number);
     const sentence = sentences[si] ?? '';
     const hits = clockMentions(sentence).filter((m) => m.minutes % 720 === minutes % 720);
@@ -148,10 +159,7 @@ export function ownSentenceClock(claims: Fact[], answerText: string): Fact[] {
   });
 }
 
-/**
- * Czy godzina stoi przy innym członie niż cytat: nie pada w cytacie, a między nimi jest przecinek, średnik,
- * myślnik albo spójnik współrzędny.
- */
+/** Czy godzina należy do innego członu zdania niż cytat. */
 export function clockOfOtherClause(sentence: string, clock: { index: number; end: number }, quote: string): boolean {
   const lower = sentence.toLowerCase();
   const lo = lower.indexOf((quote ?? '').toLowerCase());
@@ -162,10 +170,7 @@ export function clockOfOtherClause(sentence: string, clock: { index: number; end
   return /[,;—–]|(?<![a-ząćęłńóśźż])(?:i|a|oraz|potem|następnie|po czym)(?![a-ząćęłńóśźż])/.test(between);
 }
 
-/**
- * Odwołana treść w przyznaniu się do kłamstwa: od „że”/„iż” do końca cytatu (albo do myślnika, średnika,
- * dwukropka). Bez spójnika — nic.
- */
+/** Odwołana treść w przyznaniu się do kłamstwa: od „że” albo „iż” do końca cytatu. */
 export function retractedSpan(lyingQuote: string | null, answerText: string): { from: number; to: number } | null {
   if (!lyingQuote) return null;
   const at = answerText.indexOf(lyingQuote);
@@ -182,7 +187,9 @@ function admissionsFromClaims(claims: Fact[], ctx: ParseContext): AdmissionFindi
   if (!ctx.facts || claims.length === 0) return [];
   const rctx = relationContext(ctx.caseData, ctx.facts.registry);
   const actAdmitted = !!ctx.facts.priorAct || claims.some((c) => admissionFromFact(c, rctx)?.scope === 'act');
-  const found = claims.map((c) => admissionFromFact(c, rctx, actAdmitted)).filter((a): a is NonNullable<typeof a> => !!a);
+  const found = claims
+    .map((c) => admissionFromFact(c, rctx, actAdmitted))
+    .filter((a): a is NonNullable<typeof a> => !!a);
   const out: AdmissionFinding[] = [];
   for (const scope of ['act', 'element'] as const) {
     const a = found.find((x) => x.scope === scope);
@@ -191,21 +198,24 @@ function admissionsFromClaims(claims: Fact[], ctx: ParseContext): AdmissionFindi
   return out;
 }
 
-/**
- * Cytat o okolicznościach ataku musi stać przy jego opisie: w tym samym zdaniu albo najwyżej dwa zdania dalej,
- * i nie w zdaniu z innym faktem.
- */
+/** Cytat o okolicznościach ataku musi stać blisko opisu ataku. */
 export function mannerNearAct(violence: Fact, claims: Fact[], answerText: string): boolean {
   const vi = sentenceIndexOf(violence.quote, answerText);
   const mi = sentenceIndexOf(violence.mannerQuote ?? '', answerText);
   if (vi < 0 || mi < 0 || Math.abs(vi - mi) > 2) return false;
   if (mi === vi) return true;
-  return !claims.some((c) => c !== violence && c.predicate !== 'violence' && sentenceIndexOf(c.quote, answerText) === mi);
+  return !claims.some(
+    (c) => c !== violence && c.predicate !== 'violence' && sentenceIndexOf(c.quote, answerText) === mi
+  );
 }
 
 /** Cytat „okoliczności”, który tylko powtarza opis ataku. */
 export function restatesAct(mannerQuote: string, actQuote: string): boolean {
-  const norm = (t: string) => t.toLowerCase().replace(/[^a-ząćęłńóśźż0-9]+/g, ' ').trim();
+  const norm = (t: string) =>
+    t
+      .toLowerCase()
+      .replace(/[^a-ząćęłńóśźż0-9]+/g, ' ')
+      .trim();
   const m = norm(mannerQuote);
   const a = norm(actQuote);
   if (!m || !a) return false;
@@ -216,21 +226,35 @@ export function restatesAct(mannerQuote: string, actQuote: string): boolean {
 /** Cytat pola odpowiedzi (`{quote}` albo tekst), zakotwiczony w odpowiedzi. */
 function anchoredField(raw: unknown, answerText: string): string | null {
   const text =
-    typeof raw === 'string' ? raw.trim() : raw && typeof raw === 'object' ? String((raw as any).quote ?? '').trim() : '';
+    typeof raw === 'string'
+      ? raw.trim()
+      : raw && typeof raw === 'object'
+        ? String((raw as { quote?: unknown }).quote ?? '').trim()
+        : '';
   if (!text) return null;
   return anchorQuote(text, answerText)?.text.slice(0, 220) ?? null;
 }
 
-function buildSystem(caseData: CaseData, suspectId: string, lastQuestion: string | undefined, registry: CaseRegistry): string {
+function buildSystem(
+  caseData: CaseData,
+  suspectId: string,
+  lastQuestion: string | undefined,
+  registry: CaseRegistry
+): string {
   const placeList =
     registry.places
-      .map((p) => `  ${p.key}: ${p.name}${p.within ? ` (w: ${p.within})` : ''}${(p.homeOf ?? []).length > 0 ? ` (dom: ${(p.homeOf ?? []).join(', ')})` : ''}`)
+      .map(
+        (p) =>
+          `  ${p.key}: ${p.name}${p.within ? ` (w: ${p.within})` : ''}${(p.homeOf ?? []).length > 0 ? ` (dom: ${(p.homeOf ?? []).join(', ')})` : ''}`
+      )
       .join('\n') || '  (brak)';
   const objectList = registry.objects.map((o) => `  ${o.key}: ${o.name}`).join('\n') || '  (brak)';
   // Rola z akt przy każdej osobie — odpowiedzi często nazywają ludzi rolą.
   const roleOf = (role: string | undefined) => (role?.trim() ? ` — ${role.trim()}` : '');
   const people = [
-    ...caseData.suspects.map((s) => `  ${s.id}: ${s.fullName}${roleOf(s.role)}${s.id === suspectId ? ' (MÓWIĄCY)' : ''}`),
+    ...caseData.suspects.map(
+      (s) => `  ${s.id}: ${s.fullName}${roleOf(s.role)}${s.id === suspectId ? ' (MÓWIĄCY)' : ''}`
+    ),
     `  victim: ${caseData.victim?.fullName ?? 'ofiara'}${roleOf(caseData.victim?.role)}`,
   ].join('\n');
 
@@ -428,7 +452,7 @@ UWAGA: poprzednia próba była za długa i się urwała. Wypisz NAJWYŻEJ 8 fakt
 ofiary i elementy czynu (zabranie rzeczy, ukrycie, zacieranie śladów), potem położenie z godzinami.
 Cytaty krótkie (do 12 słów). Pole "label" pomiń.`;
 
-function failed(parsed: any): boolean {
+function failed(parsed: UntrustedJson): boolean {
   return !parsed || parsed.__parseFailed === true;
 }
 
@@ -450,7 +474,7 @@ export async function runParser(
   const userContent = `PODEJRZANY: ${suspectId}\nZEZNANIE: ${answerText}`;
   const ctx: ParseContext = { answerText, suspectId, caseData, lastQuestion, facts };
   const call = (sys: string, user: string, temperature: number) =>
-    callLLMJson<any>(sys, user, temperature, PARSER_MAX_TOKENS, MODEL_REASONING, FAILED).catch((e) => {
+    callLLMJson<UntrustedJson>(sys, user, temperature, PARSER_MAX_TOKENS, MODEL_REASONING, FAILED).catch((e) => {
       console.warn('[Parser] odczyt nieudany:', e?.message ?? e);
       return FAILED;
     });
@@ -487,7 +511,8 @@ export async function runParser(
 }
 
 /** Zaprzeczony czasownik w 1. osobie czasu przeszłego. */
-const OWN_DENIAL = /(?<![a-ząćęłńóśźż])nie\s+(?:[a-ząćęłńóśźż]+\s+){0,2}?[a-ząćęłńóśźż]+(?:łem|łam|liśmy|łyśmy)(?![a-ząćęłńóśźż])/i;
+const OWN_DENIAL =
+  /(?<![a-ząćęłńóśźż])nie\s+(?:[a-ząćęłńóśźż]+\s+){0,2}?[a-ząćęłńóśźż]+(?:łem|łam|liśmy|łyśmy)(?![a-ząćęłńóśźż])/i;
 
 /** Zdania odpowiedzi (co najmniej trzy słowa), z których nie powstał fakt. */
 export function uncoveredSentences(answerText: string, claims: Fact[]): string[] {
@@ -501,7 +526,7 @@ async function readUncovered(
   ctx: ParseContext,
   system: string,
   reader: AdmissionReader,
-  call: (sys: string, user: string, temperature: number) => Promise<any>,
+  call: (sys: string, user: string, temperature: number) => Promise<UntrustedJson>,
   rawCount = 0
 ): Promise<ParseResult> {
   const claims = result.claims ?? [];
@@ -511,7 +536,9 @@ async function readUncovered(
   // Zaprzeczenie mówiącego o sobie bez faktu czytamy jeszcze raz także poniżej limitu.
   const rest = hitLimit ? uncovered : uncovered.filter((s) => OWN_DENIAL.test(s));
   if (rest.length === 0) return result;
-  console.warn(`[Parser] ${hitLimit ? 'limit faktów osiągnięty' : 'zaprzeczenie bez faktu'} — czytam jeszcze ${rest.length} zdań`);
+  console.warn(
+    `[Parser] ${hitLimit ? 'limit faktów osiągnięty' : 'zaprzeczenie bez faktu'} — czytam jeszcze ${rest.length} zdań`
+  );
   const user = `PODEJRZANY: ${ctx.suspectId}\nCAŁA ODPOWIEDŹ (kontekst): ${ctx.answerText}\nFAKTY WYPISZ WYŁĄCZNIE Z TEGO FRAGMENTU: ${rest.join(' ')}`;
   const raw = await call(`${system}${COMPACT_NUDGE}`, user, 0.15);
   if (failed(raw)) return result;
@@ -524,7 +551,9 @@ async function readUncovered(
   const circumstances = [...(result.circumstances ?? []), ...(extra.circumstances ?? [])].filter(
     (c, i, all) => all.findIndex((x) => x.quote === c.quote) === i
   );
-  const motives = [...(result.motives ?? []), ...(extra.motives ?? [])].filter((m, i, all) => all.findIndex((x) => x.quote === m.quote) === i);
+  const motives = [...(result.motives ?? []), ...(extra.motives ?? [])].filter(
+    (m, i, all) => all.findIndex((x) => x.quote === m.quote) === i
+  );
   return {
     ...result,
     claims: merged,
@@ -534,21 +563,21 @@ async function readUncovered(
   };
 }
 
-/**
- * Odczyt długiej odpowiedzi częściami. Każda część dostaje własne id faktów, a przyznania liczymy z połączonych
- * faktów. Bez żadnego faktu odpowiedź jest oznaczona.
- */
+/** Odczyt długiej odpowiedzi częściami. */
 async function parseInParts(
   answerText: string,
   ctx: ParseContext,
   system: string,
   reader: AdmissionReader,
-  call: (sys: string, user: string, temperature: number) => Promise<any>
+  call: (sys: string, user: string, temperature: number) => Promise<UntrustedJson>
 ): Promise<ParseResult> {
   const sentences = sentencesOf(answerText);
   const parts: Array<{ text: string; offset: number }> = [];
   for (let i = 0; i < sentences.length; i += PART_SENTENCES) {
-    parts.push({ text: sentences.slice(i, i + PART_SENTENCES).join(' '), offset: Math.max(0, answerText.indexOf(sentences[i])) });
+    parts.push({
+      text: sentences.slice(i, i + PART_SENTENCES).join(' '),
+      offset: Math.max(0, answerText.indexOf(sentences[i])),
+    });
   }
   const results = await Promise.all(
     parts.map(async (part, index) => {
@@ -578,15 +607,16 @@ async function parseInParts(
 }
 
 /** Model ocenił, że odpowiedź ma konkret, ale nie przyszedł żaden poprawny fakt. */
-function extractionGap(parsed: any, ctx: ParseContext): boolean {
+function extractionGap(parsed: UntrustedJson, ctx: ParseContext): boolean {
   return parsed?.answerSpecifics === 'some' && normalizeClaims(parsed?.claims, ctx).length === 0;
 }
 
-/**
- * Każde przyznanie przechodzi przez drugie odczytanie (`AdmissionCheck`). Fakt, któremu ono przeczy, odpada
- * razem z przyznaniem; przy awarii zostaje pierwsze odczytanie. W tym samym etapie sprawdzamy zamiar i motyw.
- */
-export async function confirmAdmissions(parsed: any, ctx: ParseContext, reader: AdmissionReader): Promise<ParseResult> {
+/** Każde przyznanie przechodzi przez drugie odczytanie (`AdmissionCheck`). */
+export async function confirmAdmissions(
+  parsed: UntrustedJson,
+  ctx: ParseContext,
+  reader: AdmissionReader
+): Promise<ParseResult> {
   const first = normalizeParseResult(parsed, ctx);
   if (!ctx.facts) return first;
   const rctx = relationContext(ctx.caseData, ctx.facts.registry);
@@ -597,13 +627,17 @@ export async function confirmAdmissions(parsed: any, ctx: ParseContext, reader: 
     .map((c) => ({ c, adm: admissionFromFact(c, rctx, actAdmitted) }))
     .filter((x): x is { c: Fact; adm: NonNullable<ReturnType<typeof admissionFromFact>> } => !!x.adm);
   // Parser wskazał zdanie o zamiarze („intent” albo sposób działania „no_intent”).
-  const intentHinted = !!anchoredField(parsed?.intent, ctx.answerText) || claims.some((c) => c.manner === 'no_intent' && !!c.mannerQuote);
+  const intentHinted =
+    !!anchoredField(parsed?.intent, ctx.answerText) || claims.some((c) => c.manner === 'no_intent' && !!c.mannerQuote);
   // O zamiar pytamy przy przyznaniu do ataku w tej albo we wcześniejszej odpowiedzi.
   const askIntent = actHere || (actAdmitted && intentHinted);
-  // Rodzaj każdego zabrania i ukrycia sprawdzamy od razu — może stać się elementem czynu po późniejszym
-  // przyznaniu.
+  // Rodzaj każdego zabrania i ukrycia sprawdzamy od razu — może stać się elementem czynu po późniejszym przyznaniu.
   const kindTargets = claims.filter(
-    (c) => c.predicate === 'action' && (c.actionType === 'take' || c.actionType === 'conceal') && c.polarity === 'affirmed' && c.subject === ctx.suspectId
+    (c) =>
+      c.predicate === 'action' &&
+      (c.actionType === 'take' || c.actionType === 'conceal') &&
+      c.polarity === 'affirmed' &&
+      c.subject === ctx.suspectId
   );
   if (candidates.length === 0 && kindTargets.length === 0 && !askIntent) return first;
   const speakerName = ctx.caseData.suspects.find((s) => s.id === ctx.suspectId)?.fullName ?? ctx.suspectId;
@@ -628,8 +662,7 @@ export async function confirmAdmissions(parsed: any, ctx: ParseContext, reader: 
       })
     )
   ).map(asReading);
-  // Odrzucone przyznanie do czynu czytamy jeszcze raz z dłuższym kontekstem (zaimek bywa rozwiązany kilka zdań
-  // wcześniej).
+  // Odrzucone przyznanie do czynu czytamy jeszcze raz z dłuższym kontekstem.
   await Promise.all(
     candidates.map(async ({ c, adm }, i) => {
       if (adm.scope !== 'act' || readings[i].admits !== false) return;
@@ -653,8 +686,7 @@ export async function confirmAdmissions(parsed: any, ctx: ParseContext, reader: 
   for (const x of candidates.filter((y) => rejected.includes(y.c.id))) {
     console.warn('[Parser] drugie odczytanie nie potwierdziło przyznania — fakt odrzucony:', x.c.quote);
   }
-  // Rodzaj czynności (ukrycie, zabranie) sprawdza osobne krótkie pytanie. Bez odpowiedzi zostaje kategoria
-  // Parsera.
+  // Rodzaj czynności (ukrycie, zabranie) sprawdza osobne krótkie pytanie.
   const kinds = await Promise.all(
     kindTargets.map(async (c) => {
       if (rejected.includes(c.id)) return null;
@@ -675,7 +707,10 @@ export async function confirmAdmissions(parsed: any, ctx: ParseContext, reader: 
   );
   const notElement = kindTargets.filter((_c, i) => kinds[i] === 'other').map((c) => c.id);
   for (const c of kindTargets.filter((y) => notElement.includes(y.id))) {
-    console.warn('[Parser] drugie odczytanie: czynność nie jest ukryciem ani zabraniem — nie jest elementem czynu:', c.quote);
+    console.warn(
+      '[Parser] drugie odczytanie: czynność nie jest ukryciem ani zabraniem — nie jest elementem czynu:',
+      c.quote
+    );
   }
   const noManner = candidates.filter((_x, i) => readings[i].mannerAtAct === false).map((x) => x.c.id);
   for (const x of candidates.filter((_x, i) => readings[i].mannerAtAct === false)) {
@@ -685,8 +720,10 @@ export async function confirmAdmissions(parsed: any, ctx: ParseContext, reader: 
   const confirmedManner = candidates.filter((_x, i) => readings[i].mannerAtAct === true).map((x) => x.c.id);
   // Przyznanie do ataku odrzucone — pytanie o zamiar odpada.
   const actStands = !actHere || candidates.some((x) => x.adm.scope === 'act' && !rejected.includes(x.c.id));
-  const intentQuotes = askIntent && actStands ? await readIntent(ctx, reader, { speakerName, victimName, question }) : [];
-  const changed = rejected.length + noManner.length + confirmedManner.length + intentQuotes.length + notElement.length > 0;
+  const intentQuotes =
+    askIntent && actStands ? await readIntent(ctx, reader, { speakerName, victimName, question }) : [];
+  const changed =
+    rejected.length + noManner.length + confirmedManner.length + intentQuotes.length + notElement.length > 0;
   return !changed
     ? first
     : normalizeParseResult(parsed, {
@@ -707,7 +744,13 @@ interface Who {
 
 /** Brak zamiaru: fragment wskazany osobnym pytaniem do modelu. Cytat musi paść dosłownie. */
 async function readIntent(ctx: ParseContext, reader: AdmissionReader, who: Who): Promise<string[]> {
-  const base = { question: who.question, speakerName: who.speakerName, victimName: who.victimName, claim: '', answer: ctx.answerText };
+  const base = {
+    question: who.question,
+    speakerName: who.speakerName,
+    victimName: who.victimName,
+    claim: '',
+    answer: ctx.answerText,
+  };
   const found = asReading(await reader({ ...base, sentence: '', scope: 'intent' })).noIntent;
   const anchored = found ? anchorQuote(found, ctx.answerText)?.text.slice(0, 220) : undefined;
   return anchored ? [anchored] : [];
@@ -736,11 +779,8 @@ export interface ParseContext {
   posOffset?: number;
 }
 
-/**
- * Doprowadza surową odpowiedź modelu do bezpiecznej postaci: kategorie tylko ze słownika, cytaty tylko
- * dosłowne. Eksportowane do testów.
- */
-export function normalizeParseResult(parsed: any, ctx: ParseContext): ParseResult {
+/** Doprowadza surową odpowiedź modelu do bezpiecznej postaci: kategorie tylko ze słownika, cytaty tylko dosłowne. */
+export function normalizeParseResult(parsed: UntrustedJson, ctx: ParseContext): ParseResult {
   const p = parsed && typeof parsed === 'object' ? parsed : {};
   const { answerText, suspectId, caseData, lastQuestion } = ctx;
 
@@ -754,10 +794,12 @@ export function normalizeParseResult(parsed: any, ctx: ParseContext): ParseResul
   const admissions = admissionsFromClaims(claims, ctx);
   const plannedQuote = anchoredField(p.planned, answerText);
 
-  // Motyw: cytat musi paść, a kategoria musi być powodem. Opis stanu przy ataku nie jest motywem. Cudze słowa
-  // (w cudzysłowie albo w mowie zależnej) odcinamy.
+  // Motyw: cytat musi paść, a kategoria musi być powodem.
   const mannerSentences = new Set(
-    claims.filter((c) => c.mannerQuote).map((c) => sentenceIndexOf(c.mannerQuote!, answerText)).filter((i) => i >= 0)
+    claims
+      .filter((c) => c.mannerQuote)
+      .map((c) => sentenceIndexOf(c.mannerQuote!, answerText))
+      .filter((i) => i >= 0)
   );
   const quotedParts = splitQuotes(answerText)
     .filter((part) => part.quoted)
@@ -767,7 +809,8 @@ export function normalizeParseResult(parsed: any, ctx: ParseContext): ParseResul
     const anchoredQuote = anchoredField(raw, answerText);
     const quote = anchoredQuote ? ownWords(anchoredQuote, answerText) : null;
     const kind = raw && typeof raw === 'object' ? (raw.kind as MotiveKind) : undefined;
-    if (anchoredQuote && !quote) console.warn('[Parser] motyw to przytoczone słowa innej osoby — pominięty:', anchoredQuote);
+    if (anchoredQuote && !quote)
+      console.warn('[Parser] motyw to przytoczone słowa innej osoby — pominięty:', anchoredQuote);
     if (!quote || !kind || !MOTIVE_KINDS.includes(kind)) continue;
     if (mannerSentences.has(sentenceIndexOf(quote, answerText))) continue;
     // Planowanie czynu to okoliczność, a nie motyw.
@@ -797,7 +840,9 @@ export function normalizeParseResult(parsed: any, ctx: ParseContext): ParseResul
     circumstances.push({ quote: plannedQuote, kind: 'planned' });
   }
   // Brak zamiaru potwierdzony drugim odczytaniem — osobna okoliczność obok emocji.
-  const actQuotes = claims.filter((c) => c.subject === suspectId && c.polarity === 'affirmed' && describesAttack(c)).map((c) => c.quote);
+  const actQuotes = claims
+    .filter((c) => c.subject === suspectId && c.polarity === 'affirmed' && describesAttack(c))
+    .map((c) => c.quote);
   for (const quote of ctx.intentQuotes ?? []) {
     if (circumstances.some((c) => c.quote === quote) || actQuotes.some((a) => restatesAct(quote, a))) continue;
     circumstances.push({ quote, kind: 'no_intent' });
@@ -812,7 +857,7 @@ export function normalizeParseResult(parsed: any, ctx: ParseContext): ParseResul
   const knownNorm = knownNames.map((name) => ({ name, n: normLoc(name) }));
   const extractedLocations: string[] = (Array.isArray(p.extractedLocations) ? p.extractedLocations : [])
     .slice(0, 6)
-    .map((l: any) => String(l ?? '').trim())
+    .map((l: UntrustedJson) => String(l ?? '').trim())
     .filter((raw: string) => raw.length >= 4 && raw.length <= 60)
     // Do mapy trafia tylko nazwa albo adres, które padły w odpowiedzi — ogólnik dałby przypadkową pinezkę.
     .filter((raw: string) => knownNorm.some((k) => k.n === normLoc(raw)) || isNamedPlace(raw, answerText))
@@ -829,7 +874,12 @@ export function normalizeParseResult(parsed: any, ctx: ParseContext): ParseResul
     extractedEntities: [],
     extractedLocations,
     detectedContradiction: null,
-    evasive: acceptEvasive({ question: lastQuestion, answer: answerText, questionAsks: p.questionAsks, answerSpecifics: p.answerSpecifics }),
+    evasive: acceptEvasive({
+      question: lastQuestion,
+      answer: answerText,
+      questionAsks: p.questionAsks,
+      answerSpecifics: p.answerSpecifics,
+    }),
     ...(claims.length > 0 ? { claims } : {}),
     ...(admissions.length > 0 ? { admissions } : {}),
     ...(motives.length > 0 ? { motives } : {}),

@@ -1,8 +1,4 @@
-/**
- * Czy tekst wymienia osobę w dowolnym przypadku — np. żeby wykryć, że osoba „potwierdza” samą siebie. Rdzenie
- * liczymy z form z `polishNames`. Samo nazwisko albo imię liczy się tylko wtedy, gdy nikt inny w sprawie go nie
- * nosi.
- */
+/** Czy tekst wymienia osobę w dowolnym przypadku — np. żeby wykryć, że osoba „potwierdza” samą siebie. */
 
 import { accusativeOf, genitiveOf, suggestGender } from './polishNames';
 import { sameWordForm } from './facts';
@@ -47,7 +43,8 @@ function stemsOf(person: MentionablePerson): Stems | null {
   const gender = person.gender ?? suggestGender(person.fullName) ?? 'M';
   const gen = genitiveOf(person.fullName, gender)?.split(/\s+/) ?? [];
   const acc = accusativeOf(person.fullName, gender)?.split(/\s+/) ?? [];
-  const at = (list: string[], fromEnd: number) => (list.length === tokens.length ? list[list.length - fromEnd] : undefined);
+  const at = (list: string[], fromEnd: number) =>
+    list.length === tokens.length ? list[list.length - fromEnd] : undefined;
   const firstForms = [tokens[tokens.length - 2], at(gen, 2), at(acc, 2)];
   const lastForms = [tokens[tokens.length - 1], at(gen, 1), at(acc, 1)];
   return {

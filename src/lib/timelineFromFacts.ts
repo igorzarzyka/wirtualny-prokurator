@@ -1,7 +1,4 @@
-/**
- * Oś czasu budowana z faktów. Pobyty scalamy po polach faktu (ta sama osoba, to samo miejsce, nakładający się
- * czas), a nie po nazwach. Na oś trafia tylko to, gdzie była i co robiła osoba sprawy albo ofiara.
- */
+/** Oś czasu budowana z faktów. */
 
 import type { TimelineEvent } from '../components/timeline/CaseTimeline';
 import { inQuotes } from './quoteParts';
@@ -54,11 +51,7 @@ function isCasePerson(id: string | undefined, caseData: CaseData): boolean {
   return !!id && (id === 'victim' || isSuspect(id, caseData));
 }
 
-/**
- * Czy fakt należy do przebiegu zdarzeń: podmiotem jest osoba sprawy albo ofiara; położenie, kontakt i przemoc
- * zawsze; widzenie — tylko osoby sprawy; czynność — gdy dotyczy czynu albo przedmiotu lub osoby sprawy. Wiedza,
- * posiadanie i relacja nie są zdarzeniami.
- */
+/** Czy fakt należy do przebiegu zdarzeń; wiedza, posiadanie i relacja nimi nie są. */
 export function onTimeline(f: Fact, caseData: CaseData, registry: CaseRegistry): boolean {
   if (!isCasePerson(f.subject, caseData)) return false;
   // Zwyczaj nie jest zdarzeniem z badanego czasu.
@@ -78,12 +71,11 @@ export function onTimeline(f: Fact, caseData: CaseData, registry: CaseRegistry):
 /** Kierunek ruchu — wejście i wyjście o tej samej godzinie muszą się różnić. */
 const MOVE_MARK: Partial<Record<Fact['predicate'], string>> = { arrival: '→ ', departure: '← ' };
 
-/**
- * Podpis wpisu osi. Położenie zawsze z pól faktu („Przyjście — biuro”). Gdy wpis dotyczy kogoś innego niż
- * świadek, podpis mówi o kim.
- */
+/** Podpis wpisu osi. */
 function entryLabel(f: Fact, speakers: string[], registry: CaseRegistry, caseData: CaseData): string {
-  const slots = LOCATION_PREDICATES.has(f.predicate) ? factLabel({ ...f, label: undefined }, registry, caseData) : factLabel(f, registry, caseData);
+  const slots = LOCATION_PREDICATES.has(f.predicate)
+    ? factLabel({ ...f, label: undefined }, registry, caseData)
+    : factLabel(f, registry, caseData);
   const base = `${MOVE_MARK[f.predicate] ?? ''}${slots}`;
   if (speakers.includes(f.subject)) return base;
   const who = personName(f.subject, caseData);
@@ -111,7 +103,7 @@ function compatibleObject(a: Fact, b: Fact): boolean {
   return a.object === b.object;
 }
 
-const unique = <T,>(items: T[]) => Array.from(new Set(items));
+const unique = <T>(items: T[]) => Array.from(new Set(items));
 
 interface Cluster {
   facts: Testimony[];
@@ -125,20 +117,26 @@ export interface TimelineOptions {
   evidenceFacts?: Fact[];
 }
 
-export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registry: CaseRegistry, options: TimelineOptions = {}): FactTimeline {
+export function timelineFromFacts(
+  rawClaims: Fact[],
+  caseData: CaseData,
+  registry: CaseRegistry,
+  options: TimelineOptions = {}
+): FactTimeline {
   const axis = timeAxis(caseData);
   const toClock = (m: number) => minutesToTime(axis.start + m);
   const hidden = new Set(options.findings?.withdrawn ?? []);
   const claims = rawClaims.filter((f) => !hidden.has(f.id));
   // Obalone albo odwołane pobyty stoją osobno, przekreślone.
   const refuted = new Set<string>([
-    ...(options.findings?.lies ?? []).filter((l) => l.kind !== 'inconsistency').flatMap((l) => [l.claimId, ...(l.kind === 'evidence' ? l.factIds ?? [] : [])]),
+    ...(options.findings?.lies ?? [])
+      .filter((l) => l.kind !== 'inconsistency')
+      .flatMap((l) => [l.claimId, ...(l.kind === 'evidence' ? (l.factIds ?? []) : [])]),
     ...(options.findings?.retracted ?? []),
   ]);
   // Te same reguły pobytu co w silniku ustaleń.
   const anchored = anchorStays(claims, relationContext(caseData, registry));
-  // Pobyt podany jednym końcem trwa do najbliższej chwili tej osoby w innym miejscu. Granice liczymy z pełnej
-  // listy faktów, tak jak silnik ustaleń.
+  // Pobyt podany jednym końcem trwa do najbliższej chwili tej osoby w innym miejscu.
   const closed = closeOpenStays(
     anchored.filter((f): f is Testimony => f.origin.kind === 'testimony'),
     relationContext(caseData, registry)
@@ -168,17 +166,21 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
     visits.push({ ...arr, predicate: 'presence', time: { from: arr.time!.from, to: dep.time!.from ?? dep.time!.to } });
   }
 
-  // ── Pasma: pobyty ── Pobyt podany jednym końcem, którego nic nie domknęło, rysujemy z otwartym końcem
-  // (`openStart`/`openEnd`).
+  // Pobyt z jednym końcem, którego nic nie domknęło, rysujemy z otwartym końcem.
   const stays = [...facts.filter((f) => f.predicate === 'presence' && !isPoint(spanOf(f, axis)!)), ...visits];
   const clusters: Cluster[] = [];
-  // Najpierw pobyty z miejscem, potem bez miejsca — te dołączają do pobytu tej osoby w tym czasie
-  // (`stayHostIndex`).
+  // Najpierw pobyty z miejscem, potem bez miejsca (dołączają do pobytu w tym czasie).
   for (const f of [...stays.filter((x) => !!x.place), ...stays.filter((x) => !x.place)]) {
     const span = spanOf(f, axis)!;
     if (!f.place) {
-      const hosts = clusters.filter((c) => c.facts[0].subject === f.subject && !!c.facts[0].place && refuted.has(c.facts[0].id) === refuted.has(f.id));
-      const i = stayHostIndex(span, hosts.map((c) => c.span));
+      const hosts = clusters.filter(
+        (c) =>
+          c.facts[0].subject === f.subject && !!c.facts[0].place && refuted.has(c.facts[0].id) === refuted.has(f.id)
+      );
+      const i = stayHostIndex(
+        span,
+        hosts.map((c) => c.span)
+      );
       if (i >= 0) {
         hosts[i].facts.push(f);
         hosts[i].span = { lo: Math.min(hosts[i].span.lo, span.lo), hi: Math.max(hosts[i].span.hi, span.hi) };
@@ -203,9 +205,11 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
   }
 
   const given = (list: Testimony[], end: 'from' | 'to') =>
-    list.map((f) => f.time?.[end]).filter((m): m is number => m !== undefined).map((m) => onAxis(m, axis));
-  // Wersje godzin to tylko godziny podane w różnych odpowiedziach. Granice wyliczone przez silnik i godzina
-  // wyjazdu z innego miejsca nie są godziną przyjścia.
+    list
+      .map((f) => f.time?.[end])
+      .filter((m): m is number => m !== undefined)
+      .map((m) => onAxis(m, axis));
+  // Wersje godzin to tylko godziny podane w różnych odpowiedziach.
   const departureTimeElsewhere = (f: Testimony) =>
     f.time?.from !== undefined &&
     anchored.some(
@@ -227,9 +231,16 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
     const list = outer.filter((f) => !visitIds.has(f.id) || outer.every((g) => visitIds.has(g.id)));
     const values = list
       // Godzina pożyczona z innego zdania (`timeBorrowed`) nie jest wersją godzin pobytu.
-      .filter((f) => !f.timeBorrowed && !(end === 'from' ? f.derivedFrom || departureTimeElsewhere(f) : f.derivedTo) && f.time?.[end] !== undefined)
+      .filter(
+        (f) =>
+          !f.timeBorrowed &&
+          !(end === 'from' ? f.derivedFrom || departureTimeElsewhere(f) : f.derivedTo) &&
+          f.time?.[end] !== undefined
+      )
       .map((f) => ({ at: onAxis(f.time![end]!, axis), answer: f.origin.messageId }));
-    return values.some((a, i) => values.some((b, j) => j > i && a.answer !== b.answer && Math.abs(a.at - b.at) > TIME_DISCREPANCY_MIN));
+    return values.some((a, i) =>
+      values.some((b, j) => j > i && a.answer !== b.answer && Math.abs(a.at - b.at) > TIME_DISCREPANCY_MIN)
+    );
   };
 
   const ranges: TimelineRange[] = clusters.map((c) => {
@@ -243,12 +254,13 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
     const differ = versionsDiffer(c.facts, 'from') || versionsDiffer(c.facts, 'to');
     const openStart = given(c.facts, 'from').length === 0;
     const openEnd = given(c.facts, 'to').length === 0;
-    // Krawędź pasma z godziny podanej przy pobycie; godzina wyliczona albo pożyczona tylko wtedy, gdy podanej
-    // brak.
+    // Krawędź pasma z godziny podanej przy pobycie; godzina wyliczona albo pożyczona tylko wtedy, gdy podanej brak.
     const statedFrom = c.facts
       .filter((f) => f.time?.from !== undefined && !f.timeBorrowed && !f.derivedFrom && !departureTimeElsewhere(f))
       .map((f) => spanOf(f, axis)!.lo);
-    const statedTo = c.facts.filter((f) => f.time?.to !== undefined && !f.timeBorrowed && !f.derivedTo).map((f) => spanOf(f, axis)!.hi);
+    const statedTo = c.facts
+      .filter((f) => f.time?.to !== undefined && !f.timeBorrowed && !f.derivedTo)
+      .map((f) => spanOf(f, axis)!.hi);
     const lo = statedFrom.length > 0 ? Math.min(...statedFrom) : c.span.lo;
     const hi = statedTo.length > 0 ? Math.max(...statedTo) : c.span.hi;
     const band = lo < hi ? { lo, hi } : c.span;
@@ -263,7 +275,13 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
       suspectId: (isSuspect(first.subject, caseData) ? first.subject : speakers[0]) as SuspectId,
       witnesses: speakers as SuspectId[],
       ...(speakers.length > 1
-        ? { variants: perSpeaker.map((p) => ({ suspectId: p.suspectId as SuspectId, startTime: toClock(p.lo), endTime: toClock(p.hi) })) }
+        ? {
+            variants: perSpeaker.map((p) => ({
+              suspectId: p.suspectId as SuspectId,
+              startTime: toClock(p.lo),
+              endTime: toClock(p.hi),
+            })),
+          }
         : {}),
       ...(differ ? { selfTimesDiffer: true } : {}),
       ...(openStart ? { openStart: true } : {}),
@@ -285,8 +303,7 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
         at <= c.span.hi + COVER_TOLERANCE_MIN
     );
   const groups: Array<{ facts: Testimony[]; at: number }> = [];
-  // Czynności tej samej osoby w tej samej chwili (to samo zdanie albo ta sama pora) to jeden wpis osi. Ta sama
-  // czynność opowiedziana w innej odpowiedzi też do niego dołącza.
+  // Czynności tej samej osoby w tej samej chwili (to samo zdanie albo ta sama pora) to jeden wpis osi.
   const sameActionMoment = (g: { facts: Testimony[]; at: number }, f: Testimony, at: number) =>
     g.facts.every((x) => x.predicate === 'action') &&
     g.facts[0].subject === f.subject &&
@@ -301,7 +318,10 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
           (f.crimeLink ?? 'none') !== 'none' &&
           Math.abs(g.at - at) <= SAME_MINUTE) ||
         // Ta sama czynność na tym samym przedmiocie, opowiedziana jeszcze raz.
-        (x.actionType === f.actionType && (x.actionType !== 'other' || x.verb === f.verb) && sameObject(x.object, f.object, registry) && Math.abs(g.at - at) <= SAME_MOMENT_TOL)
+        (x.actionType === f.actionType &&
+          (x.actionType !== 'other' || x.verb === f.verb) &&
+          sameObject(x.object, f.object, registry) &&
+          Math.abs(g.at - at) <= SAME_MOMENT_TOL)
     );
   for (const f of moments) {
     const s = spanOf(f, axis)!;
@@ -331,13 +351,20 @@ export function timelineFromFacts(rawClaims: Fact[], caseData: CaseData, registr
     return {
       id: `fe:${first.id}`,
       time: toClock(g.at),
-      label: actions ? withSubjectName(actionGroupLabel(g.facts, registry, caseData), first, speakers, caseData) : entryLabel(first, speakers, registry, caseData),
+      label: actions
+        ? withSubjectName(actionGroupLabel(g.facts, registry, caseData), first, speakers, caseData)
+        : entryLabel(first, speakers, registry, caseData),
       color: colorFor(first.subject, speakers, caseData),
       description: unique(g.facts.map((f) => f.quote)).join(' / '),
       witnesses: speakers,
       ...(isSuspect(first.subject, caseData) && !speakers.includes(first.subject) ? { people: [first.subject] } : {}),
       ...(speakers.length > 1
-        ? { variants: speakers.map((sp) => ({ witness: sp, time: toClock(at(g.facts.find((f) => f.origin.speakerId === sp)!)) })) }
+        ? {
+            variants: speakers.map((sp) => ({
+              witness: sp,
+              time: toClock(at(g.facts.find((f) => f.origin.speakerId === sp)!)),
+            })),
+          }
         : {}),
       source: 'testimony' as const,
       factIds: g.facts.map((f) => f.id),
@@ -377,10 +404,7 @@ function clockDistance(a: string, b: string): number | null {
   return Math.min(d, 1440 - d);
 }
 
-/**
- * Chwila z zeznania potwierdzona dowodem o tej samej porze to jedna kropka dowodu z dopisanym zeznaniem
- * (`findings.confirmations`).
- */
+/** Chwila z zeznania potwierdzona dowodem o tej samej porze to jedna kropka dowodu. */
 export function mergeConfirmedMoments(
   factEvents: TimelineEvent[],
   evidenceEvents: TimelineEvent[],
@@ -425,7 +449,10 @@ export function refutationOf(factIds: string[] | undefined, findings: Findings, 
   }
   if (lie) {
     const label = caseData.keyEvidence.find((e) => e.id === lie.evidenceId)?.label;
-    return { kind: 'refuted', reason: lie.kind === 'evidence' && label ? `obalone: dowód ${inQuotes(label)}` : 'odwołane przez samą osobę' };
+    return {
+      kind: 'refuted',
+      reason: lie.kind === 'evidence' && label ? `obalone: dowód ${inQuotes(label)}` : 'odwołane przez samą osobę',
+    };
   }
   // Dwie wykluczające się wersje tej samej osoby — sporne.
   const versions = findings.lies.find(
@@ -447,7 +474,8 @@ function actionGroupLabel(facts: Fact[], registry: CaseRegistry, caseData: CaseD
       const name = factObjectName(f, registry, caseData);
       if (name && !names.some((n) => sameObject(`other:${n}`, `other:${name}`, registry))) names.push(name);
     }
-    const noun = i === 0 ? ACTION_NOUN[type] : ACTION_NOUN[type].charAt(0).toLocaleLowerCase('pl-PL') + ACTION_NOUN[type].slice(1);
+    const noun =
+      i === 0 ? ACTION_NOUN[type] : ACTION_NOUN[type].charAt(0).toLocaleLowerCase('pl-PL') + ACTION_NOUN[type].slice(1);
     return names.length > 0 ? `${noun} — ${names.slice(0, 3).join(', ')}` : noun;
   });
   return parts.join('; ');
@@ -457,7 +485,9 @@ function factObjectName(f: Fact, registry: CaseRegistry, caseData: CaseData): st
   if (!f.object || f.object === '*') return '';
   if (f.object === 'victim') return personName('victim', caseData);
   if (f.object.startsWith('other:')) return f.object.slice(6);
-  return registry.objects.some((o) => o.key === f.object) ? spokenObjectName(f, registry) : personName(f.object, caseData);
+  return registry.objects.some((o) => o.key === f.object)
+    ? spokenObjectName(f, registry)
+    : personName(f.object, caseData);
 }
 
 /** Podpis z nazwiskiem, gdy wpis dotyczy kogoś innego niż świadek. */
@@ -467,13 +497,22 @@ function withSubjectName(label: string, f: Fact, speakers: string[], caseData: C
   return who ? `${who}: ${label.charAt(0).toLowerCase()}${label.slice(1)}` : label;
 }
 
-/**
- * Czynność bez godziny dostaje czas pobytu tej osoby w miejscu czynności albo chwilę z tego samego zdania. Taka
- * godzina jest oznaczona jako pożyczona.
- */
-function placeUntimedActions<T extends Fact>(claims: T[], evidenceFacts: Fact[], registry: CaseRegistry, axis: ReturnType<typeof timeAxis>): T[] {
+/** Czynność bez godziny dostaje czas pobytu tej osoby w miejscu czynności albo chwilę z tego samego zdania. */
+function placeUntimedActions<T extends Fact>(
+  claims: T[],
+  evidenceFacts: Fact[],
+  registry: CaseRegistry,
+  axis: ReturnType<typeof timeAxis>
+): T[] {
   const located = [...claims, ...evidenceFacts].filter((g) => {
-    if (g.predicate !== 'presence' || g.polarity !== 'affirmed' || g.habitual || !g.place || isHomePlace(g.place, registry)) return false;
+    if (
+      g.predicate !== 'presence' ||
+      g.polarity !== 'affirmed' ||
+      g.habitual ||
+      !g.place ||
+      isHomePlace(g.place, registry)
+    )
+      return false;
     const s = spanOf(g, axis);
     return !!s && s.hi > s.lo && s.hi - s.lo <= SHORT_STAY_MIN;
   });
@@ -484,12 +523,22 @@ function placeUntimedActions<T extends Fact>(claims: T[], evidenceFacts: Fact[],
         .filter((g) => g.subject === f.subject && placeRelation(g.place, f.place, registry) === 'same')
         .map((g) => ({ g, s: spanOf(g, axis) }))
         .filter((x): x is { g: Fact; s: Span } => !!x.s)
-        .sort((x, y) => (x.g.origin.kind === 'evidence' ? 0 : 1) - (y.g.origin.kind === 'evidence' ? 0 : 1) || x.s.lo - y.s.lo)[0];
+        .sort(
+          (x, y) =>
+            (x.g.origin.kind === 'evidence' ? 0 : 1) - (y.g.origin.kind === 'evidence' ? 0 : 1) || x.s.lo - y.s.lo
+        )[0];
       const at = stay?.g.time?.from ?? stay?.g.time?.to;
       if (at !== undefined) return { ...f, time: { from: at, to: at }, timeBorrowed: true };
     }
     const anchor = claims
-      .filter((g) => g !== f && g.origin.kind === 'testimony' && f.origin.kind === 'testimony' && g.origin.messageId === f.origin.messageId && sameSentence(g, f))
+      .filter(
+        (g) =>
+          g !== f &&
+          g.origin.kind === 'testimony' &&
+          f.origin.kind === 'testimony' &&
+          g.origin.messageId === f.origin.messageId &&
+          sameSentence(g, f)
+      )
       .filter((g) => g.time?.from !== undefined && (g.pos ?? 0) <= (f.pos ?? 0))
       .sort((x, y) => (y.pos ?? 0) - (x.pos ?? 0))[0];
     if (anchor) return { ...f, time: { from: anchor.time!.from, to: anchor.time!.from }, timeBorrowed: true };

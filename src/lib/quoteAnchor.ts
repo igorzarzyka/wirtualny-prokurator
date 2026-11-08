@@ -1,7 +1,4 @@
-/**
- * Cytat sprowadzony do dosłownego brzmienia z protokołu: ciągły fragment jednej odpowiedzi. Gdy nie da się go
- * znaleźć dosłownie, bierzemy najbliższe zdanie protokołu.
- */
+/** Cytat sprowadzony do dosłownego brzmienia z protokołu: ciągły fragment jednej odpowiedzi. */
 
 import { sentencesOf } from './sentences';
 import { sharedTokenCount } from './textLabels';

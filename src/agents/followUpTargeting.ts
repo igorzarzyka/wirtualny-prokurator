@@ -5,10 +5,7 @@ import type { EngineLie } from '../lib/findings';
 import { sessionFindings } from './sessionFacts';
 import { hasRelationshipContext } from './caseContext';
 
-/**
- * Temat pytania pogłębiającego. Ranking według tego, co niewyjaśnione — najpierw kłamstwa i sprzeczności, a nie
- * ogólnikowe szczegóły.
- */
+/** Temat pytania pogłębiającego. */
 export type FollowUpFocus =
   | { kind: 'cross_witness'; ref: string; contradiction: CrossWitnessContradiction }
   | { kind: 'evidence'; ref: string; evidence: CaseData['keyEvidence'][number] }
@@ -60,10 +57,7 @@ function evasiveFocus(messages: Message[], answer: Message): FollowUpFocus {
   return { kind: 'evasive', ref: answer.id, question: precedingQuestion(messages, answer), answer: answer.text };
 }
 
-/**
- * Sprzeczność odsłonięta przez odpowiedź, z ustaleń silnika. Najpierw dowód okazany w pytaniu, potem inny
- * dowód, na końcu zmiana własnej wersji.
- */
+/** Sprzeczność odsłonięta przez odpowiedź, z ustaleń silnika. */
 export function contradictionInAnswer(
   messages: Message[],
   caseData: CaseData,
@@ -117,8 +111,7 @@ export function pickFollowUpFocus(input: FollowUpInput): FollowUpFocus | null {
       ? undefined
       : confrontableEvidence(caseData).find(
           (e) =>
-            !cited.has(e.id) &&
-            (e.suspectIds.includes(target.id) || e.confrontation?.targetSuspectId === target.id)
+            !cited.has(e.id) && (e.suspectIds.includes(target.id) || e.confrontation?.targetSuspectId === target.id)
         );
   if (pending) return { kind: 'evidence', ref: pending.id, evidence: pending };
 
@@ -148,10 +141,7 @@ export function pickFollowUpFocus(input: FollowUpInput): FollowUpFocus | null {
   return { kind: 'vague_detail', ref: `${target.id}-vague` };
 }
 
-/**
- * Odtwarza temat z `focusKind` i `focusRef` wskazanych przez maszynę stanów, żeby prokurator podjął właśnie ten
- * wątek. `null`, gdy się nie da.
- */
+/** Odtwarza temat wskazany przez maszynę stanów (`focusKind`, `focusRef`). */
 export function resolveFocus(
   kind: FocusKind,
   ref: string,

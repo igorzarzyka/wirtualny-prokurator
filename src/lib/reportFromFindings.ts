@@ -1,7 +1,4 @@
-/**
- * Części faktyczne raportu składane z ustaleń silnika: ustalone fakty, tok rozumowania i opisy osób. Liczą z
- * tej samej listy co liczniki. Model odpowiada tylko za ocenę: wskazanie, kwalifikację i uzasadnienie.
- */
+/** Części faktyczne raportu składane z ustaleń silnika: ustalone fakty, tok rozumowania i opisy osób. */
 
 import type { CaseData, SuspectId, VerdictReasoning } from '../types';
 import { quotedWithClock } from './findings';
@@ -41,10 +38,7 @@ function evidenceLabel(id: string, caseData: CaseData): string {
   return caseData.keyEvidence.find((e) => e.id === id)?.label ?? id;
 }
 
-/**
- * Ustalone fakty — cytaty z akt według znaczenia: najpierw obalające wersję o czyn, potem pozostałe obalające,
- * potwierdzające i reszta faktów o osobach sprawy. Każdy z dowodem źródłowym.
- */
+/** Ustalone fakty — cytaty z akt w kolejności znaczenia, każdy z dowodem źródłowym. */
 export function establishedFactsFrom(
   findings: Findings | undefined,
   evidenceFacts: Fact[] = [],
@@ -132,7 +126,15 @@ export function scenePlaceName(caseData: CaseData, registry?: CaseRegistry): str
 }
 
 /** Tok rozumowania — każdy krok to jedno ustalenie z cytatem. */
-export function logicalChainFrom({ findings, admissions, accusedId, caseData, registry, interrogated = [], retractions = [] }: ChainInput): string[] {
+export function logicalChainFrom({
+  findings,
+  admissions,
+  accusedId,
+  caseData,
+  registry,
+  interrogated = [],
+  retractions = [],
+}: ChainInput): string[] {
   const steps: string[] = [];
   const deathTime = caseData.victim?.deathTime?.trim();
   const scene = scenePlaceName(caseData, registry);
@@ -142,7 +144,9 @@ export function logicalChainFrom({ findings, admissions, accusedId, caseData, re
 
   const lies = findings?.lies ?? [];
   // Łańcuch dotyczy tylko wskazanej osoby. Bez wskazania obejmuje każdego z ustaleniami przeciwko sobie.
-  const liars = Array.from(new Set([...lies.map((l) => l.suspectId), ...retractions.map((r) => r.suspectId as SuspectId)]));
+  const liars = Array.from(
+    new Set([...lies.map((l) => l.suspectId), ...retractions.map((r) => r.suspectId as SuspectId)])
+  );
   const focus = accusedId ? [accusedId] : liars;
   const mentioned = new Set<string>();
   let accusedMaterial = 0;
@@ -150,11 +154,17 @@ export function logicalChainFrom({ findings, admissions, accusedId, caseData, re
     const f = isFemale(who, caseData);
     const before = steps.length;
     for (const a of admissions.filter((x) => x.suspectId === who).slice(0, 1)) {
-      steps.push(`${nameOf(who, caseData)} ${f ? 'przyznała' : 'przyznał'} się ${a.scope === 'element' ? 'do elementu czynu' : 'do czynu'}: „${a.statement}".`);
+      steps.push(
+        `${nameOf(who, caseData)} ${f ? 'przyznała' : 'przyznał'} się ${a.scope === 'element' ? 'do elementu czynu' : 'do czynu'}: „${a.statement}".`
+      );
       // Przyznanie potwierdzone niezależnymi dowodami.
-      const confirming = Array.from(new Set((findings?.corroborations ?? []).filter((c) => c.suspectId === who).map((c) => c.evidenceId)));
+      const confirming = Array.from(
+        new Set((findings?.corroborations ?? []).filter((c) => c.suspectId === who).map((c) => c.evidenceId))
+      );
       if (confirming.length > 0) {
-        steps.push(`Przyznanie potwierdzają dowody: ${confirming.map((id) => inQuotes(evidenceLabel(id, caseData))).join(', ')}.`);
+        steps.push(
+          `Przyznanie potwierdzają dowody: ${confirming.map((id) => inQuotes(evidenceLabel(id, caseData))).join(', ')}.`
+        );
       }
     }
     const own = lies.filter((l) => l.suspectId === who);
@@ -169,7 +179,9 @@ export function logicalChainFrom({ findings, admissions, accusedId, caseData, re
       );
     }
     for (const r of retractions.filter((x) => x.suspectId === who).slice(0, 1)) {
-      steps.push(`${nameOf(who, caseData)} ${f ? 'sama przyznała' : 'sam przyznał'}, że wcześniej nie ${f ? 'mówiła' : 'mówił'} prawdy: „${cleanQuote(r.quote)}".`);
+      steps.push(
+        `${nameOf(who, caseData)} ${f ? 'sama przyznała' : 'sam przyznał'}, że wcześniej nie ${f ? 'mówiła' : 'mówił'} prawdy: „${cleanQuote(r.quote)}".`
+      );
     }
     if (steps.length > before) mentioned.add(who);
     if (who === accusedId) accusedMaterial = steps.length - before;
@@ -185,7 +197,7 @@ export function logicalChainFrom({ findings, admissions, accusedId, caseData, re
         : `${nameOf(c.suspectId, caseData)}: wersję potwierdza dowód ${inQuotes(evidenceLabel(c.evidenceId, caseData))}.`
     );
   }
-  for (const w of accusedId ? [] : findings?.witnessSupport ?? []) {
+  for (const w of accusedId ? [] : (findings?.witnessSupport ?? [])) {
     if (mentioned.has(w.suspectId)) continue;
     mentioned.add(w.suspectId);
     steps.push(`${nameOf(w.suspectId, caseData)}: wersję potwierdza zeznanie — ${nameOf(w.confirmedBy, caseData)}.`);
@@ -210,7 +222,9 @@ export function logicalChainFrom({ findings, admissions, accusedId, caseData, re
     steps.push(`${nameOf(who, caseData)}: w protokole brak ustaleń obciążających i potwierdzających.`);
   }
   if (accusedId && accusedMaterial === 0) {
-    steps.push(`${nameOf(accusedId, caseData)}: w protokole brak przyznania, twierdzeń obalonych dowodem i sprzeczności.`);
+    steps.push(
+      `${nameOf(accusedId, caseData)}: w protokole brak przyznania, twierdzeń obalonych dowodem i sprzeczności.`
+    );
   }
 
   // Wskazanie bez żadnego ustalenia jest nazwane oceną bez podstawy w protokole.
@@ -240,16 +254,23 @@ export function summaryFor(
   ).length;
   const own = admissions.filter((a) => a.suspectId === suspectId);
   const own_confirmations = (findings?.confirmations ?? []).filter((c) => c.suspectId === suspectId);
-  const alibiBy = Array.from(new Set(own_confirmations.filter((c) => c.alibi).map((c) => `${inQuotes(evidenceLabel(c.evidenceId, caseData))}`)));
+  const alibiBy = Array.from(
+    new Set(own_confirmations.filter((c) => c.alibi).map((c) => `${inQuotes(evidenceLabel(c.evidenceId, caseData))}`))
+  );
   const confirmedBy = Array.from(
     new Set(own_confirmations.filter((c) => !c.alibi).map((c) => `${inQuotes(evidenceLabel(c.evidenceId, caseData))}`))
   );
   const witnesses = Array.from(
-    new Set((findings?.witnessSupport ?? []).filter((w) => w.suspectId === suspectId).map((w) => nameOf(w.confirmedBy, caseData)))
+    new Set(
+      (findings?.witnessSupport ?? [])
+        .filter((w) => w.suspectId === suspectId)
+        .map((w) => nameOf(w.confirmedBy, caseData))
+    )
   );
 
   const against: string[] = [];
-  if (own.length > 0) against.push(`przyznanie się ${own.some((a) => a.scope !== 'element') ? 'do czynu' : 'do elementu czynu'}`);
+  if (own.length > 0)
+    against.push(`przyznanie się ${own.some((a) => a.scope !== 'element') ? 'do czynu' : 'do elementu czynu'}`);
   if (chargeLies > 0) against.push(`kłamstwa dotyczące czynu: ${chargeLies}`);
   if (sideLies > 0) against.push(`kłamstwa w sprawach ubocznych: ${sideLies}`);
   if (changes > 0) against.push(`zmiany wersji: ${changes}`);
@@ -285,11 +306,7 @@ export interface MaterialInput {
   caseData: CaseData;
 }
 
-/**
- * Materiał obciążający osobę — zdania z cytatami, każde z jednego ustalenia: przyznania, twierdzenia obalone
- * dowodem, zmiany wersji, przyznanie do nieprawdy, rozbieżności z innymi świadkami. Pusta lista oznacza brak
- * takiego materiału.
- */
+/** Materiał obciążający osobę — zdania z cytatami, każde z jednego ustalenia. */
 export function materialAgainst({ suspectId, findings, admissions, retractions, caseData }: MaterialInput): string[] {
   const name = nameOf(suspectId, caseData);
   const f = isFemale(suspectId, caseData);
@@ -298,28 +315,44 @@ export function materialAgainst({ suspectId, findings, admissions, retractions, 
   const act = own.find((a) => a.scope !== 'element');
   const element = own.find((a) => a.scope === 'element');
   if (act) out.push(`${name} ${f ? 'przyznała' : 'przyznał'} się do czynu: „${cleanQuote(act.statement)}".`);
-  if (element) out.push(`${name} ${f ? 'przyznała' : 'przyznał'} się do elementu czynu: „${cleanQuote(element.statement)}".`);
+  if (element)
+    out.push(`${name} ${f ? 'przyznała' : 'przyznał'} się do elementu czynu: „${cleanQuote(element.statement)}".`);
   const lies = (findings?.lies ?? []).filter((l) => l.suspectId === suspectId);
-  const evidenceLies = [...lies.filter((l) => l.kind === 'evidence' && l.relevance === 'charge'), ...lies.filter((l) => l.kind === 'evidence' && l.relevance !== 'charge')];
+  const evidenceLies = [
+    ...lies.filter((l) => l.kind === 'evidence' && l.relevance === 'charge'),
+    ...lies.filter((l) => l.kind === 'evidence' && l.relevance !== 'charge'),
+  ];
   for (const l of evidenceLies.slice(0, 3)) {
-    out.push(`Twierdzeniu ${quotedWithClock(l.statement, l.statementClock)} przeczy dowód ${inQuotes(evidenceLabel(l.evidenceId, caseData))}${l.relevance === 'charge' ? ' (dotyczy czynu)' : ''}.`);
+    out.push(
+      `Twierdzeniu ${quotedWithClock(l.statement, l.statementClock)} przeczy dowód ${inQuotes(evidenceLabel(l.evidenceId, caseData))}${l.relevance === 'charge' ? ' (dotyczy czynu)' : ''}.`
+    );
   }
   for (const l of lies.filter((x) => x.kind === 'internal').slice(0, 2)) {
-    out.push(`Zmiana wersji: ${quotedWithClock(l.statement, l.statementClock)} → ${quotedWithClock(l.basis, l.basisClock)}.`);
+    out.push(
+      `Zmiana wersji: ${quotedWithClock(l.statement, l.statementClock)} → ${quotedWithClock(l.basis, l.basisClock)}.`
+    );
   }
   for (const l of lies.filter((x) => x.kind === 'inconsistency').slice(0, 2)) {
-    out.push(`Dwie wykluczające się wersje: ${quotedWithClock(l.statement, l.statementClock)} oraz ${quotedWithClock(l.basis, l.basisClock)}.`);
+    out.push(
+      `Dwie wykluczające się wersje: ${quotedWithClock(l.statement, l.statementClock)} oraz ${quotedWithClock(l.basis, l.basisClock)}.`
+    );
   }
   for (const r of (retractions ?? []).filter((x) => x.suspectId === suspectId).slice(0, 1)) {
-    out.push(`${name} ${f ? 'sama przyznała' : 'sam przyznał'}, że wcześniej nie ${f ? 'mówiła' : 'mówił'} prawdy: „${cleanQuote(r.quote)}".`);
+    out.push(
+      `${name} ${f ? 'sama przyznała' : 'sam przyznał'}, że wcześniej nie ${f ? 'mówiła' : 'mówił'} prawdy: „${cleanQuote(r.quote)}".`
+    );
   }
   // Do podstawy wskazania trafiają tylko rozbieżności dotyczące czynu.
   for (const c of (findings?.crossWitness ?? [])
-    .filter((x) => (x.statementA.suspectId === suspectId || x.statementB.suspectId === suspectId) && x.severity === 'high')
+    .filter(
+      (x) => (x.statementA.suspectId === suspectId || x.statementB.suspectId === suspectId) && x.severity === 'high'
+    )
     .slice(0, 2)) {
     const mine = c.statementA.suspectId === suspectId ? c.statementA : c.statementB;
     const other = c.statementA.suspectId === suspectId ? c.statementB : c.statementA;
-    out.push(`Rozbieżność z zeznaniem: ${nameOf(other.suspectId, caseData)} — „${cleanQuote(mine.text)}" wobec „${cleanQuote(other.text)}".`);
+    out.push(
+      `Rozbieżność z zeznaniem: ${nameOf(other.suspectId, caseData)} — „${cleanQuote(mine.text)}" wobec „${cleanQuote(other.text)}".`
+    );
   }
   return out;
 }

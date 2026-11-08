@@ -1,14 +1,8 @@
-/**
- * Cytat do dokumentu formalnego — bez didaskaliów („(głos się łamie)”, „*wzdycha*”) i gwiazdek. Nawias z
- * treścią (godzina, liczba, nazwa własna) zostaje.
- */
+/** Cytat do dokumentu formalnego — bez didaskaliów („(głos się łamie)”, „*wzdycha*”) i gwiazdek. */
 
 const EMPHASIS = /[*_`]/g;
 
-/**
- * Czy wtrącenie to didaskalia: krótkie, bez liczb i nazw własnych. W nawiasie wystarczy jedno słowo, w
- * gwiazdkach potrzebne są dwa (pojedyncze słowo to zwykłe wyróżnienie).
- */
+/** Czy wtrącenie to didaskalia: krótkie, bez liczb i nazw własnych. */
 function looksLikeStageDirection(inner: string, minWords = 1): boolean {
   const text = inner.trim();
   if (!text || text.length > 60) return false;

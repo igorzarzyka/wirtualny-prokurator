@@ -1,8 +1,4 @@
-/**
- * Rozkład etykiet osi czasu na pasy. Etykiety są wyśrodkowane na kropkach, a szerokość liczona osobno dla
- * każdej. Gdy pasów brakuje, zdarzenie trafia do klastra sąsiada. Kolizje liczymy w pikselach; liczbę pasów
- * podaje `laneGeometry`.
- */
+/** Rozkład etykiet osi czasu na pasy. */
 
 /** Czy godzina jest w oknie osi (także przez północ, np. 18:00→05:00). */
 export function isInRange(time: string, startHour: number, endHour: number): boolean {
@@ -26,7 +22,9 @@ export function clampToRange(time: string, startHour: number, endHour: number): 
     const afterEnd = minutes - endHour * 60;
     const beforeStart = startHour * 60 - minutes;
     if (afterEnd >= 0 && beforeStart > 0) {
-      return afterEnd <= beforeStart ? `${String(endHour).padStart(2, '0')}:00` : `${String(startHour).padStart(2, '0')}:00`;
+      return afterEnd <= beforeStart
+        ? `${String(endHour).padStart(2, '0')}:00`
+        : `${String(startHour).padStart(2, '0')}:00`;
     }
     return `${String(endHour).padStart(2, '0')}:00`;
   }
@@ -61,10 +59,7 @@ export interface LaneAssignment {
   clusterAnchorId?: string;
   /** Na kotwicy: ile zdarzeń reprezentuje (z nią samą). */
   clusterSize?: number;
-  /**
-   * Lewa krawędź etykiety w pikselach — ten sam prostokąt, dla którego liczono kolizje (przy krawędzi panelu
-   * przesunięty do środka).
-   */
+  /** Lewa krawędź etykiety w pikselach, ta sama co przy liczeniu kolizji. */
   labelLeftPx?: number;
   /** Szerokość prostokąta; u kotwicy klastra z miejscem na „+N zdarzeń”. */
   labelWidthPx?: number;
@@ -100,10 +95,7 @@ function buildLaneOrder(laneCount: number): number[] {
   return lanes;
 }
 
-/**
- * Rozmieszcza zdarzenia na pasach bez nakładania się etykiet. Wynik jest posortowany po `xPercent` i ma tyle
- * pozycji co wejście. Remisy rozstrzyga kolejność wejściowa.
- */
+/** Rozmieszcza zdarzenia na pasach bez nakładania się etykiet. */
 export function assignLanes(events: LaneInput[], opts: LaneOptions): LaneAssignment[] {
   const { startHour, endHour } = opts;
   const laneCount = opts.laneCount ?? opts.lanes?.length ?? 2;
@@ -138,7 +130,13 @@ export function assignLanes(events: LaneInput[], opts: LaneOptions): LaneAssignm
   const anchors: Array<{ id: string; xPx: number; left: number; right: number; assignment: LaneAssignment }> = [];
   const out: LaneAssignment[] = [];
 
-  const place = (id: string, xPercent: number, xPx: number, rect: { left: number; right: number }, lane: number): void => {
+  const place = (
+    id: string,
+    xPercent: number,
+    xPx: number,
+    rect: { left: number; right: number },
+    lane: number
+  ): void => {
     const assignment: LaneAssignment = {
       id,
       xPercent,
@@ -274,10 +272,7 @@ export function laneGeometry(opts: LaneGeometryOptions): LaneGeometry {
   };
 }
 
-/**
- * Rzędy podpisów przedziałów, przydzielane po nakładaniu się pasków. Podpis jest przycinany do paska; pasek bez
- * rzędu dostaje `null`.
- */
+/** Rzędy podpisów przedziałów, przydzielane po nakładaniu się pasków. */
 export function assignRangeRows(
   bars: Array<{ id: string; startPx: number; endPx: number; priority?: number }>,
   maxRows: number,
@@ -334,10 +329,7 @@ export function edgeLabelWidthPx(text: string): number {
   return (text ?? '').length * EDGE_CHAR_PX + EDGE_CHROME_PX;
 }
 
-/**
- * Godziny krańców podświetlonych przedziałów bez nakładania się. Krótki pasek dostaje jedną etykietę zakresu;
- * pozostałe idą od lewej i zostają tylko, gdy nie wchodzą na poprzednią.
- */
+/** Godziny krańców podświetlonych przedziałów bez nakładania się. */
 export function placeRangeEdgeLabels(ranges: RangeEdgeInput[]): Map<string, RangeEdgePlacement> {
   type Candidate = { id: string; part: keyof RangeEdgePlacement; left: number; width: number; order: number };
   const candidates: Candidate[] = [];
@@ -353,8 +345,10 @@ export function placeRangeEdgeLabels(ranges: RangeEdgeInput[]): Map<string, Rang
       const width = edgeLabelWidthPx(`${r.startText}–${r.endText}`);
       candidates.push({ id: r.id, part: 'combined', left: (r.startPx + r.endPx) / 2 - width / 2, width, order: 0 });
     } else {
-      if (r.startText) candidates.push({ id: r.id, part: 'start', left: r.startPx - startWidth / 2, width: startWidth, order: 0 });
-      if (r.endText) candidates.push({ id: r.id, part: 'end', left: r.endPx - endWidth / 2, width: endWidth, order: 1 });
+      if (r.startText)
+        candidates.push({ id: r.id, part: 'start', left: r.startPx - startWidth / 2, width: startWidth, order: 0 });
+      if (r.endText)
+        candidates.push({ id: r.id, part: 'end', left: r.endPx - endWidth / 2, width: endWidth, order: 1 });
     }
   }
   candidates.sort((a, b) => a.left - b.left || a.id.localeCompare(b.id) || a.order - b.order);

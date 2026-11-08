@@ -81,7 +81,7 @@ describe('confrontableEvidence', () => {
 
   it('nie wywraca się na sprawie bez tablicy dowodów', () => {
     const data = caseWith([]);
-    delete (data as any).keyEvidence;
+    delete (data as Partial<CaseData>).keyEvidence;
     expect(confrontableEvidence(data)).toEqual([]);
   });
 });

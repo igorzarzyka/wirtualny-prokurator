@@ -13,8 +13,8 @@ export function EmptyStateOverlay({ children, variant = 'subtle' }: EmptyStateOv
       <p
         className={
           variant === 'pill'
-            ? 'text-[11px] font-mono text-slate-500 uppercase tracking-widest bg-slate-950/80 px-3 py-1 rounded'
-            : 'text-[11px] font-mono text-slate-600 uppercase tracking-widest'
+            ? 'text-[12px] text-slate-500 bg-slate-950/80 px-3 py-1 rounded'
+            : 'text-[12px] text-slate-600'
         }
       >
         {children}

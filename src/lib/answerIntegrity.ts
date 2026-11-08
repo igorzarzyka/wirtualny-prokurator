@@ -1,14 +1,9 @@
-/**
- * Czy odpowiedź wygenerowana w trybie Auto należy do tego świadka: bez kontynuowania cudzych słów z pytania i z
- * formami zgodnymi z jego płcią.
- */
+/** Czy odpowiedź z trybu Auto należy do tego świadka (bez cudzych słów, z formami jego płci). */
 
 import type { Message } from '../types';
 import { sharesVerbatimRun } from './textLabels';
 
-export type IntegrityIssue =
-  | { kind: 'foreign_quote'; speakerId: string }
-  | { kind: 'gender'; forms: string[] };
+export type IntegrityIssue = { kind: 'foreign_quote'; speakerId: string } | { kind: 'gender'; forms: string[] };
 
 /** Formy czasu przeszłego w 1. osobie („byłem”, „widziałam”). */
 const MASC_FIRST_PERSON = /(?<![a-ząćęłńóśźż])[a-ząćęłńóśźż]{1,}(?:łem|łbym)(?![a-ząćęłńóśźż])/gi;

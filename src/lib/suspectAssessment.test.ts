@@ -173,7 +173,10 @@ describe('assessSuspects — stanowisko przy nierozstrzygniętym werdykcie', () 
 
   it('wypowiedź, za którą padło napomnienie, nie jest odpowiedzią — karta nie ma więcej odpowiedzi niż pytań', () => {
     const caseData = caseWith([suspect('S1')]);
-    const result = assess({ caseData, messages: [ask('S1'), answer('S1'), ask('S1', { isAdmonition: true }), answer('S1')] });
+    const result = assess({
+      caseData,
+      messages: [ask('S1'), answer('S1'), ask('S1', { isAdmonition: true }), answer('S1')],
+    });
     expect(byId(result, 'S1').questionsAsked).toBe(1);
     expect(byId(result, 'S1').answersGiven).toBe(1);
   });
@@ -379,7 +382,12 @@ describe('closingStatement', () => {
   it('oskarżony z przyznaniem DO CZYNU — zdanie przytacza przyznanie', () => {
     const reasoning = reasoningWith({ accusedId: 'S1', charge: 'Art. 148 §4 KK' });
     const text = closingStatement(
-      assessmentFor('S1', { standing: 'accused', answersGiven: 2, admissions: ['Uderzyłem go statuetką'], actAdmitted: true }),
+      assessmentFor('S1', {
+        standing: 'accused',
+        answersGiven: 2,
+        admissions: ['Uderzyłem go statuetką'],
+        actAdmitted: true,
+      }),
       caseData,
       reasoning
     );
@@ -391,7 +399,12 @@ describe('closingStatement', () => {
     // Ten sam cytat nazwany tak samo w całym raporcie.
     const reasoning = reasoningWith({ accusedId: 'S1', charge: 'Art. 148 §1 KK' });
     const text = closingStatement(
-      assessmentFor('S1', { standing: 'accused', answersGiven: 2, admissions: ['Zabrałem laptopa'], actAdmitted: false }),
+      assessmentFor('S1', {
+        standing: 'accused',
+        answersGiven: 2,
+        admissions: ['Zabrałem laptopa'],
+        actAdmitted: false,
+      }),
       caseData,
       reasoning
     );
@@ -423,7 +436,11 @@ describe('closingStatement', () => {
       caseData,
       reasoning
     );
-    const cleared = closingStatement(assessmentFor('S2', { standing: 'cleared', answersGiven: 2 }), caseData, reasoning);
+    const cleared = closingStatement(
+      assessmentFor('S2', { standing: 'cleared', answersGiven: 2 }),
+      caseData,
+      reasoning
+    );
     expect(accused).not.toBe(cleared);
     // „Wobec” wymaga dopełniacza.
     expect(accused.startsWith('Wobec Marka Nowaka')).toBe(true);
@@ -442,7 +459,11 @@ describe('closingStatement', () => {
   });
 
   it('dopisuje liczbę pytań bez odpowiedzi, odmienioną przez liczebnik', () => {
-    const text = closingStatement(assessmentFor('S1', { standing: 'not_interrogated', questionsAsked: 5 }), caseData, null);
+    const text = closingStatement(
+      assessmentFor('S1', { standing: 'not_interrogated', questionsAsked: 5 }),
+      caseData,
+      null
+    );
     expect(text).toContain('5 pytań');
   });
 
@@ -460,7 +481,11 @@ describe('closingStatement', () => {
   });
 
   it('oskarżenie bez skonfrontowanego dowodu mówi o tym wprost, zamiast udawać materiał', () => {
-    const text = closingStatement(assessmentFor('S1', { standing: 'accused', answersGiven: 1 }), caseData, reasoningWith({ accusedId: 'S1' }));
+    const text = closingStatement(
+      assessmentFor('S1', { standing: 'accused', answersGiven: 1 }),
+      caseData,
+      reasoningWith({ accusedId: 'S1' })
+    );
     expect(text).toContain('nie przedstawiono');
   });
 
@@ -506,11 +531,21 @@ describe('liczniki sprzeczności — jedno źródło dla nagłówka i kart', () 
 
 describe('assessSuspects — przyznanie się i materiał oczyszczający', () => {
   const admissionNode = (saidBy: SuspectId, quote: string) =>
-    node({ id: `admission-${saidBy}`, admission: true, quote, saidBy: [saidBy], polarity: 'incriminating', status: 'confirmed' });
+    node({
+      id: `admission-${saidBy}`,
+      admission: true,
+      quote,
+      saidBy: [saidBy],
+      polarity: 'incriminating',
+      status: 'confirmed',
+    });
 
   it('przyznanie się nigdy nie daje „materiał niejednoznaczny" — nawet bez werdyktu', () => {
     const caseData = caseWith([suspect('S1')]);
-    const nodes = [admissionNode('S1', 'Uderzyłem go statuetką'), node({ id: 'n1', status: 'contradiction', suspects: ['S1'] })];
+    const nodes = [
+      admissionNode('S1', 'Uderzyłem go statuetką'),
+      node({ id: 'n1', status: 'contradiction', suspects: ['S1'] }),
+    ];
     const a = byId(assess({ caseData, messages: [answer('S1')], nodes }), 'S1');
     expect(a.standing).toBe('accused');
     expect(a.summary).toContain('Uderzyłem go statuetką');
@@ -519,7 +554,10 @@ describe('assessSuspects — przyznanie się i materiał oczyszczający', () => 
 
   it('przyznanie z werdyktu trafia na kartę osoby', () => {
     const caseData = caseWith([suspect('S1'), suspect('S2')]);
-    const reasoning = reasoningWith({ accusedId: 'S1', admissions: [{ suspectId: 'S1', statement: 'To ja go uderzyłem' }] });
+    const reasoning = reasoningWith({
+      accusedId: 'S1',
+      admissions: [{ suspectId: 'S1', statement: 'To ja go uderzyłem' }],
+    });
     const result = assess({ caseData, messages: [answer('S1'), answer('S2')], reasoning });
     expect(byId(result, 'S1').admissions).toEqual(['To ja go uderzyłem']);
     expect(byId(result, 'S2').admissions).toEqual([]);
@@ -531,14 +569,19 @@ describe('assessSuspects — przyznanie się i materiał oczyszczający', () => 
       accusedId: 'S2',
       perSuspect: [{ suspectId: 'S1', standing: 'cleared', summary: 'Nic mu nie zarzucono.' }],
     });
-    const a = byId(assess({ caseData, messages: [answer('S1')], nodes: [admissionNode('S1', 'Uderzyłem go')], reasoning }), 'S1');
+    const a = byId(
+      assess({ caseData, messages: [answer('S1')], nodes: [admissionNode('S1', 'Uderzyłem go')], reasoning }),
+      'S1'
+    );
     expect(a.standing).toBe('unresolved');
     expect(a.summary).toContain('wymaga weryfikacji');
   });
 
   it('alibi potwierdzone dowodem (węzeł oczyszczający) daje cleared bez świadka', () => {
     const caseData = caseWith([suspect('S1')]);
-    const nodes = [node({ id: 'ev-bilet', label: 'Bilet z kina', polarity: 'exculpatory', status: 'confirmed', outcomeBy: ['S1'] })];
+    const nodes = [
+      node({ id: 'ev-bilet', label: 'Bilet z kina', polarity: 'exculpatory', status: 'confirmed', outcomeBy: ['S1'] }),
+    ];
     const a = byId(assess({ caseData, messages: [answer('S1')], nodes }), 'S1');
     expect(a.standing).toBe('cleared');
     expect(a.summary).toContain('Bilet z kina');
@@ -546,7 +589,15 @@ describe('assessSuspects — przyznanie się i materiał oczyszczający', () => 
 
   it('„unresolved" od modelu przy materiale wyłącznie oczyszczającym i innym sprawcy → cleared', () => {
     const caseData = caseWith([suspect('S1'), suspect('S2')]);
-    const nodes = [node({ id: 'ev-portier', label: 'Zapis portiera', polarity: 'exculpatory', status: 'confirmed', outcomeBy: ['S2'] })];
+    const nodes = [
+      node({
+        id: 'ev-portier',
+        label: 'Zapis portiera',
+        polarity: 'exculpatory',
+        status: 'confirmed',
+        outcomeBy: ['S2'],
+      }),
+    ];
     const reasoning = reasoningWith({
       accusedId: 'S1',
       perSuspect: [{ suspectId: 'S2', standing: 'unresolved', summary: 'Materiał niejednoznaczny.' }],
@@ -594,8 +645,20 @@ describe('kłamstwa i odpowiedzi wymijające na karcie osoby', () => {
     const reasoning = reasoningWith({
       accusedId: 'S1',
       detectedLies: [
-        { suspectId: 'S1', statement: 'Nie wracałem do biura', evidenceContradicting: 'Log kart', evidenceId: 'ev-1', relevance: 'charge' },
-        { suspectId: 'S2', statement: 'Nie znałam go', evidenceContradicting: 'Sama odwołała', evidenceId: '', relevance: 'side' },
+        {
+          suspectId: 'S1',
+          statement: 'Nie wracałem do biura',
+          evidenceContradicting: 'Log kart',
+          evidenceId: 'ev-1',
+          relevance: 'charge',
+        },
+        {
+          suspectId: 'S2',
+          statement: 'Nie znałam go',
+          evidenceContradicting: 'Sama odwołała',
+          evidenceId: '',
+          relevance: 'side',
+        },
       ],
     });
     const result = assess({ caseData, messages: [answer('S1'), answer('S2')], reasoning });
@@ -651,10 +714,7 @@ describe('kłamstwa i odpowiedzi wymijające na karcie osoby', () => {
       node({ id: 'ev-kamera', label: 'Nagranie z kamery', status: 'contradiction', outcomeBy: ['S1'] }),
       node({ id: 'n-alibi', label: 'Pobyt w domu', status: 'contradiction', outcomeBy: ['S1'], quote: 'Byłem w domu' }),
     ];
-    const messages = [
-      ask('S1', { contradictionNote: 'Pobyt w domu nie zgadza się z godziną wejścia.' }),
-      answer('S1'),
-    ];
+    const messages = [ask('S1', { contradictionNote: 'Pobyt w domu nie zgadza się z godziną wejścia.' }), answer('S1')];
     const a = byId(assess({ caseData, messages, nodes }), 'S1');
     expect(a.contradictions).toHaveLength(2);
     expect(a.contradictions[0].basis).toContain('Nagranie z kamery');
@@ -673,8 +733,16 @@ describe('assessSuspects — karta liczy z ustaleń silnika faktów', () => {
   // Karta, raport i graf liczą z tej samej listy ustaleń.
   const S1 = suspect('S1');
   const S2 = suspect('S2');
-  const data = caseWith([S1, S2], [ev({ id: 'ev-kamera', label: 'Nagranie z kamery' }), ev({ id: 'ev-rachunek', label: 'Rachunek z restauracji' })]);
-  const talk = [ask('S1'), answer('S1', { text: 'Byłem w domu.' }), ask('S2'), answer('S2', { text: 'Byłem w restauracji.' })];
+  const data = caseWith(
+    [S1, S2],
+    [ev({ id: 'ev-kamera', label: 'Nagranie z kamery' }), ev({ id: 'ev-rachunek', label: 'Rachunek z restauracji' })]
+  );
+  const talk = [
+    ask('S1'),
+    answer('S1', { text: 'Byłem w domu.' }),
+    ask('S2'),
+    answer('S2', { text: 'Byłem w restauracji.' }),
+  ];
   const lie = (overrides: Partial<EngineLie>): EngineLie => ({
     suspectId: 'S1',
     claimId: 't:a#0',
@@ -692,17 +760,39 @@ describe('assessSuspects — karta liczy z ustaleń silnika faktów', () => {
     lies: [
       lie({}),
       // Zmiana wersji o czyn liczy się do sprzeczności, ale nie do kłamstw wobec dowodów.
-      lie({ claimId: 't:b#0', statement: 'Nie rozmawiałem z nim', evidenceId: '', basis: 'rozmawialiśmy chwilę', kind: 'internal', relevance: 'charge' }),
+      lie({
+        claimId: 't:b#0',
+        statement: 'Nie rozmawiałem z nim',
+        evidenceId: '',
+        basis: 'rozmawialiśmy chwilę',
+        kind: 'internal',
+        relevance: 'charge',
+      }),
     ],
-    confirmations: [{ suspectId: 'S2', evidenceId: 'ev-rachunek', claimId: 't:c#0', evidenceFactId: 'ev:ev-rachunek#0', alibi: true }],
-    witnessSupport: [{ suspectId: 'S2', confirmedBy: 'S1', claimId: 't:c#0', supportingId: 't:d#0', label: 'pobyt w restauracji' }],
+    confirmations: [
+      { suspectId: 'S2', evidenceId: 'ev-rachunek', claimId: 't:c#0', evidenceFactId: 'ev:ev-rachunek#0', alibi: true },
+    ],
+    witnessSupport: [
+      { suspectId: 'S2', confirmedBy: 'S1', claimId: 't:c#0', supportingId: 't:d#0', label: 'pobyt w restauracji' },
+    ],
   };
-  const [a1, a2] = assessSuspects({ caseData: data, messages: talk, nodes: [], crossWitness: [], reasoning: null, findings });
+  const [a1, a2] = assessSuspects({
+    caseData: data,
+    messages: talk,
+    nodes: [],
+    crossWitness: [],
+    reasoning: null,
+    findings,
+  });
 
   it('sprzeczność w wyjaśnieniach = własna wersja obalona późniejszą; kłamstwo z dowodem liczone osobno', () => {
     expect(a1.contradictionCount).toBe(1);
     expect(a1.contradictions).toEqual([
-      { label: 'Zmiana wersji', said: 'Nie rozmawiałem z nim', basis: 'W dalszej części przesłuchania: „rozmawialiśmy chwilę”' },
+      {
+        label: 'Zmiana wersji',
+        said: 'Nie rozmawiałem z nim',
+        basis: 'W dalszej części przesłuchania: „rozmawialiśmy chwilę”',
+      },
     ]);
     expect(a1.liesAgainst).toHaveLength(2);
     expect(a1.evidenceLies).toBe(1);
@@ -711,7 +801,9 @@ describe('assessSuspects — karta liczy z ustaleń silnika faktów', () => {
 
   it('potwierdzenie dowodem i przez świadka liczy się osobie, której wersję potwierdzono', () => {
     expect(a2.exculpatory).toEqual([{ id: 'ev-rachunek', label: 'Rachunek z restauracji' }]);
-    expect(a2.confirmedFacts).toEqual([{ fact: 'Jan TestowyS2 — pobyt w restauracji', confirmedBy: ['S1'], about: 'S2' }]);
+    expect(a2.confirmedFacts).toEqual([
+      { fact: 'Jan TestowyS2 — pobyt w restauracji', confirmedBy: ['S1'], about: 'S2' },
+    ]);
     expect(a1.confirmedFacts).toEqual([]);
   });
 });
@@ -735,15 +827,36 @@ describe('caseContradictions — licznik i sekcja sprzeczności to ta sama lista
       ...EMPTY_FINDINGS,
       lies: [
         base,
-        { ...base, claimId: 't:b#0', kind: 'internal', evidenceId: '', statement: 'Nie znałem go', basis: 'znaliśmy się' },
-        { ...base, claimId: 't:c#0', kind: 'inconsistency', evidenceId: '', statement: 'wyszedłem o 21', basis: 'wyszedłem o 23' },
+        {
+          ...base,
+          claimId: 't:b#0',
+          kind: 'internal',
+          evidenceId: '',
+          statement: 'Nie znałem go',
+          basis: 'znaliśmy się',
+        },
+        {
+          ...base,
+          claimId: 't:c#0',
+          kind: 'inconsistency',
+          evidenceId: '',
+          statement: 'wyszedłem o 21',
+          basis: 'wyszedłem o 23',
+        },
       ],
       crossWitness: [conflict('S1', 'S2')],
     };
     const list = caseContradictions(findings, data);
     expect(list.map((c) => c.kind)).toEqual(['evidence', 'internal', 'inconsistency', 'cross']);
-    expect(list[0]).toMatchObject({ label: 'Wersja obalona dowodem', said: '„Byłem w domu”', basis: 'Dowód „Nagranie z kamery": wejście 21:35' });
-    expect(list[2]).toMatchObject({ label: 'Dwie wykluczające się wersje', basis: 'W innej odpowiedzi: „wyszedłem o 23”' });
+    expect(list[0]).toMatchObject({
+      label: 'Wersja obalona dowodem',
+      said: '„Byłem w domu”',
+      basis: 'Dowód „Nagranie z kamery": wejście 21:35',
+    });
+    expect(list[2]).toMatchObject({
+      label: 'Dwie wykluczające się wersje',
+      basis: 'W innej odpowiedzi: „wyszedłem o 23”',
+    });
     expect(list[3].suspectIds).toEqual(['S1', 'S2']);
   });
 
@@ -752,7 +865,14 @@ describe('caseContradictions — licznik i sekcja sprzeczności to ta sama lista
       ...EMPTY_FINDINGS,
       lies: [{ ...base, kind: 'inconsistency', evidenceId: '', statement: 'wyszedłem o 21', basis: 'wyszedłem o 23' }],
     };
-    const [a1] = assessSuspects({ caseData: data, messages: [ask('S1'), answer('S1')], nodes: [], crossWitness: [], reasoning: null, findings });
+    const [a1] = assessSuspects({
+      caseData: data,
+      messages: [ask('S1'), answer('S1')],
+      nodes: [],
+      crossWitness: [],
+      reasoning: null,
+      findings,
+    });
     expect(a1.contradictionCount).toBe(1);
     expect(a1.contradictions[0].label).toBe('Dwie wykluczające się wersje');
     expect(a1.liesAgainst).toEqual([]);
@@ -762,7 +882,10 @@ describe('caseContradictions — licznik i sekcja sprzeczności to ta sama lista
 describe('stanowisko i zdanie zamykające — materiał, nie przypisanie', () => {
   const data = caseWith(
     [suspect('S1'), suspect('S2')],
-    [ev({ id: 'ev-kamera', label: 'Nagranie z kamery', suspectIds: ['S1'] }), ev({ id: 'ev-bilet', label: 'Bilet do kina', suspectIds: ['S1'] })]
+    [
+      ev({ id: 'ev-kamera', label: 'Nagranie z kamery', suspectIds: ['S1'] }),
+      ev({ id: 'ev-bilet', label: 'Bilet do kina', suspectIds: ['S1'] }),
+    ]
   );
   const talk = [
     ask('S1', { citedEvidenceId: 'ev-kamera' }),
@@ -790,7 +913,19 @@ describe('stanowisko i zdanie zamykające — materiał, nie przypisanie', () =>
         },
       ],
     };
-    const reasoning = reasoningWith({ accusedId: 'S1', detectedLies: [{ suspectId: 'S1', statement: 'Byłem w domu', evidenceContradicting: 'x', evidenceId: 'ev-kamera', relevance: 'charge', source: 'engine' }] });
+    const reasoning = reasoningWith({
+      accusedId: 'S1',
+      detectedLies: [
+        {
+          suspectId: 'S1',
+          statement: 'Byłem w domu',
+          evidenceContradicting: 'x',
+          evidenceId: 'ev-kamera',
+          relevance: 'charge',
+          source: 'engine',
+        },
+      ],
+    });
     const [a1] = assessSuspects({ caseData: data, messages: talk, nodes: [], crossWitness: [], reasoning, findings });
     const sentence = closingStatement(a1, data, reasoning);
     expect(sentence).toContain('Dowody, które obaliły zeznania podejrzanego: Nagranie z kamery.');
@@ -803,7 +938,14 @@ describe('stanowisko i zdanie zamykające — materiał, nie przypisanie', () =>
       perSuspect: [{ suspectId: 'S2', standing: 'cleared', summary: 'Alibi potwierdzone.' }],
       admissions: [{ suspectId: 'S2', statement: 'zabrałem portfel', scope: 'element' }],
     });
-    const [, a2] = assessSuspects({ caseData: data, messages: talk, nodes: [], crossWitness: [], reasoning, findings: EMPTY_FINDINGS });
+    const [, a2] = assessSuspects({
+      caseData: data,
+      messages: talk,
+      nodes: [],
+      crossWitness: [],
+      reasoning,
+      findings: EMPTY_FINDINGS,
+    });
     expect(a2.standing).toBe('cleared');
     expect(a2.summary).toContain('Zarejestrowano przyznanie się do elementu czynu: „zabrałem portfel"');
   });
@@ -814,7 +956,14 @@ describe('stanowisko i zdanie zamykające — materiał, nie przypisanie', () =>
       perSuspect: [{ suspectId: 'S2', standing: 'cleared', summary: 'Alibi potwierdzone.' }],
       admissions: [{ suspectId: 'S2', statement: 'uderzyłem go', scope: 'act' }],
     });
-    const [, a2] = assessSuspects({ caseData: data, messages: talk, nodes: [], crossWitness: [], reasoning, findings: EMPTY_FINDINGS });
+    const [, a2] = assessSuspects({
+      caseData: data,
+      messages: talk,
+      nodes: [],
+      crossWitness: [],
+      reasoning,
+      findings: EMPTY_FINDINGS,
+    });
     expect(a2.standing).toBe('unresolved');
   });
 });
@@ -824,18 +973,34 @@ describe('karta osoby nie przeczy ustaleniom — alibi i potwierdzenia nazwane w
   const talk = [ask('S2', { citedEvidenceId: 'ev-kasa' }), answer('S2')];
   const withAlibi: Findings = {
     ...EMPTY_FINDINGS,
-    confirmations: [{ suspectId: 'S2', evidenceId: 'ev-kasa', claimId: 't:a#0', evidenceFactId: 'ev:ev-kasa#0', alibi: true }],
+    confirmations: [
+      { suspectId: 'S2', evidenceId: 'ev-kasa', claimId: 't:a#0', evidenceFactId: 'ev:ev-kasa#0', alibi: true },
+    ],
   };
 
   it('bez oceny modelu: „Alibi potwierdzone dowodem", a nie „brak materiału obciążającego"', () => {
-    const [, a2] = assessSuspects({ caseData: data, messages: talk, nodes: [], crossWitness: [], reasoning: null, findings: withAlibi });
+    const [, a2] = assessSuspects({
+      caseData: data,
+      messages: talk,
+      nodes: [],
+      crossWitness: [],
+      reasoning: null,
+      findings: withAlibi,
+    });
     expect(a2.standing).toBe('cleared');
     expect(a2.summary).toBe('Alibi potwierdzone dowodem: Wydruk z kasy.');
   });
 
   it('model zostawił „niejednoznaczne" — stanowisko zostaje, ale zdanie mówi o potwierdzeniu, zamiast mu przeczyć', () => {
     const reasoning = reasoningWith({ perSuspect: [{ suspectId: 'S2', standing: 'unresolved', summary: 'x' }] });
-    const [, a2] = assessSuspects({ caseData: data, messages: talk, nodes: [], crossWitness: [], reasoning, findings: withAlibi });
+    const [, a2] = assessSuspects({
+      caseData: data,
+      messages: talk,
+      nodes: [],
+      crossWitness: [],
+      reasoning,
+      findings: withAlibi,
+    });
     expect(a2.standing).toBe('unresolved');
     const sentence = closingStatement(a2, data, reasoning);
     expect(sentence).toContain('alibi potwierdza dowód: Wydruk z kasy');
@@ -848,7 +1013,14 @@ describe('zdanie zamykające wskazanej osoby — zgodne z protokołem', () => {
     const data = caseWith([suspect('S1')], [ev({ id: 'ev-kamera', label: 'Nagranie z kamery', suspectIds: ['S1'] })]);
     const talk = [ask('S1', { citedEvidenceId: 'ev-kamera' }), answer('S1')];
     const reasoning = reasoningWith({ accusedId: 'S1' });
-    const [a1] = assessSuspects({ caseData: data, messages: talk, nodes: [], crossWitness: [], reasoning, findings: EMPTY_FINDINGS });
+    const [a1] = assessSuspects({
+      caseData: data,
+      messages: talk,
+      nodes: [],
+      crossWitness: [],
+      reasoning,
+      findings: EMPTY_FINDINGS,
+    });
     const sentence = closingStatement(a1, data, reasoning);
     expect(sentence).toContain('Przedstawione dowody: Nagranie z kamery — żaden nie obalił zeznań podejrzanego');
     expect(sentence).not.toContain('nie przedstawiono');

@@ -1,7 +1,4 @@
-/**
- * Reguły pytań prokuratora: godzina przypisana przesłuchiwanemu musi pochodzić z jego słów, a pytania o domysł
- * („kim mógł być…”) odpadają.
- */
+/** Reguły pytań prokuratora: godzina tylko ze słów przesłuchiwanego, bez pytań o domysły. */
 
 import type { CaseData, Message } from '../types';
 import { mentionedClockMinutes } from './polishClock';
@@ -28,10 +25,7 @@ function hhmm(minutes: number): string {
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 }
 
-/**
- * Godziny podane tylko przez inną osobę, której pytanie nie wymienia w tym samym zdaniu. Godziny
- * przesłuchiwanego i z akt są dozwolone. Porównanie z dokładnością do pory doby.
- */
+/** Godziny podane tylko przez inną osobę, której pytanie nie wymienia w tym samym zdaniu. */
 export function timesFromOthers(question: string, caseData: CaseData, messages: Message[], targetId: string): string[] {
   const answersOf = (id: string) =>
     (messages ?? [])
@@ -51,7 +45,9 @@ export function timesFromOthers(question: string, caseData: CaseData, messages: 
   );
   const people = caseData?.suspects ?? [];
   const everyone: MentionablePerson[] = [...people, ...(caseData?.victim ? [caseData.victim] : [])];
-  const others = people.filter((p) => p.id !== targetId).map((p) => ({ person: p, said: dial(mentionedClockMinutes(answersOf(p.id))) }));
+  const others = people
+    .filter((p) => p.id !== targetId)
+    .map((p) => ({ person: p, said: dial(mentionedClockMinutes(answersOf(p.id))) }));
   const out: string[] = [];
   for (const sentence of sentencesOf(question ?? '')) {
     for (const minutes of mentionedClockMinutes(sentence)) {

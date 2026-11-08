@@ -1,7 +1,4 @@
-/**
- * Rola węzła w grafie zeznań. Kolejność: ofiara i przesłuchiwani, przyznanie, potem polaryzacja przed statusem
- * (potwierdzone alibi nie może być czerwone).
- */
+/** Rola węzła w grafie zeznań. */
 
 import type { CaseData, TestimonyNode } from '../types';
 

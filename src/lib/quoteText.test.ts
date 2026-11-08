@@ -23,7 +23,11 @@ describe('cytaty do dymków — nigdy w pół słowa', () => {
   });
 
   it('bez nazwy w tekście — początek wypowiedzi przycięty na granicy słowa', () => {
-    const out = quoteAround('Rozmawialiśmy długo o różnych sprawach związanych z projektem i jego terminami.', 'Hotel Katowice', 30);
+    const out = quoteAround(
+      'Rozmawialiśmy długo o różnych sprawach związanych z projektem i jego terminami.',
+      'Hotel Katowice',
+      30
+    );
     expect(out.endsWith('…')).toBe(true);
     expect(out.length).toBeLessThanOrEqual(30);
   });

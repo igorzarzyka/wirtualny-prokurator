@@ -66,9 +66,7 @@ describe('pluralize', () => {
   });
 
   it('odmienia "miejsce" na całym zakresie kontrolnym', () => {
-    const forms = [0, 1, 2, 4, 5, 11, 12, 14, 21, 22, 25, 101, 102, 112].map((n) =>
-      pluralize(n, ...MIEJSCE)
-    );
+    const forms = [0, 1, 2, 4, 5, 11, 12, 14, 21, 22, 25, 101, 102, 112].map((n) => pluralize(n, ...MIEJSCE));
     expect(forms).toEqual([
       'miejsc', // 0
       'miejsce', // 1
@@ -88,9 +86,7 @@ describe('pluralize', () => {
   });
 
   it('odmienia "dowód" na całym zakresie kontrolnym', () => {
-    const forms = [0, 1, 2, 4, 5, 11, 12, 14, 21, 22, 25, 101, 102, 112].map((n) =>
-      pluralize(n, ...DOWOD)
-    );
+    const forms = [0, 1, 2, 4, 5, 11, 12, 14, 21, 22, 25, 101, 102, 112].map((n) => pluralize(n, ...DOWOD));
     expect(forms).toEqual([
       'dowodów', // 0
       'dowód', // 1

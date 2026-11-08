@@ -7,7 +7,7 @@ W trakcie sesji rośnie graf dowodowy i oś czasu zdarzeń. Po wszystkich konfro
 ## Stack
 
 - Frontend: React 19 + TypeScript + Vite, Tailwind CSS
-- Backend: Flask (Python) — jedyne miejsce, gdzie żyje klucz API (`server/app.py`)
+- Backend: Flask (Python) — jedyne miejsce, gdzie żyje klucz API (`server/`)
 - Llama 3.3 70B (pytania prokuratora, parser encji, analiza krzyżowa, werdykt) — przez OpenRouter lub Groq
 - Llama 3.1 8B (klasyfikacja odpowiedzi)
 
@@ -39,6 +39,9 @@ pip install -r requirements.txt
 python app.py
 ```
 
+Tryb debugowania Flaska (automatyczne przeładowanie, szczegóły błędów) włącza `FLASK_DEBUG=1` w `.env` —
+tylko lokalnie, domyślnie jest wyłączony.
+
 Aplikacja będzie pod `http://localhost:3000` (Vite przekazuje żądania `/api/*` do Flaska na
 porcie 5000).
 
@@ -47,8 +50,22 @@ porcie 5000).
 - `npm run dev` — serwer deweloperski frontendu
 - `npm run build` — build produkcyjny do `dist/`
 - `npm run test` — testy jednostkowe frontendu (Vitest)
-- `npm run lint` — sprawdzenie typów (tsc)
+- `npm run lint` — wszystkie lintery: typy (tsc), ESLint, Stylelint i HTMLHint
+- `npm run format` / `npm run format:check` — formatowanie Prettierem
 - `pytest server/` — testy backendu Flask (wymaga aktywnego `venv`)
+
+## Standardy kodu
+
+| Część             | Narzędzia                                   | Konfiguracja                       |
+| ----------------- | ------------------------------------------- | ---------------------------------- |
+| TypeScript, React | ESLint (typescript-eslint, react-hooks)     | `eslint.config.js`                 |
+| CSS               | Stylelint (standard, klasy w konwencji BEM) | `.stylelintrc.json`                |
+| HTML              | HTMLHint                                    | `.htmlhintrc`                      |
+| Formatowanie      | Prettier                                    | `.prettierrc`                      |
+| Python            | Black, isort, Flake8, mypy (strict)         | `server/pyproject.toml`, `.flake8` |
+
+Narzędzia Pythona instaluje `pip install -r server/requirements-dev.txt`, a uruchamia się je z katalogu `server/`:
+`black . && isort . && flake8 && mypy .`. Polecane rozszerzenia VS Code są w `.vscode/extensions.json`.
 
 W produkcji (po `npm run build`) samo `python server/app.py` obsługuje zarówno statyczny
 frontend z `dist/`, jak i API — jeden proces, jeden port.
@@ -56,28 +73,45 @@ frontend z `dist/`, jak i API — jeden proces, jeden port.
 ## Struktura
 
 ```
+index.html             dokument HTML z metatagami (opis, Open Graph)
+public/                pliki statyczne (ikona)
+
+server/                backend Flask
+  app.py               fabryka aplikacji i uruchomienie
+  config.py            stałe i ustawienia z .env
+  llm_service.py       walidacja żądań i wywołanie dostawcy modelu
+  routes.py            endpointy /api/llm i serwowanie dist/
+  test_app.py          testy backendu
+
 src/
-  App.tsx              główny komponent z UI i pętlą sesji
+  App.tsx              stan sesji i pętla przesłuchania
   main.tsx             punkt wejścia React
   types.ts             wspólne typy
-  index.css            style (Tailwind)
+  index.css            paleta, czcionki i style globalne (Tailwind)
 
   agents/              kod LLM
-    llmClient.ts            klient HTTP do OpenRouter
-    pipeline.ts             maszyna stanów - decyduje co dalej
-    Prosecutor.ts           generuje pytania prokuratora
-    Parser.ts               wyciąga fakty z odpowiedzi świadka
-    FactJudge.ts            sprawdza co świadek już powiedział
-    InsultCheck.ts          wykrywa wulgaryzmy / bełkot
-    CrossWitnessAnalyzer.ts szuka sprzeczności między świadkami
-    VerdictReasoner.ts      buduje uzasadnienie werdyktu
+    llmClient.ts            klient HTTP do serwera
+    pipeline.ts             maszyna stanów — decyduje, co dalej
+    Prosecutor.ts           pytania prokuratora
+    Parser.ts               fakty z odpowiedzi świadka
+    FactJudge.ts            co świadek już powiedział
+    InsultCheck.ts          wulgaryzmy i bełkot
+    VerdictReasoner.ts      uzasadnienie werdyktu
 
-  cases/
-    olimpia.ts         dane sprawy (podejrzani, dowody)
+  cases/               sprawy wbudowane
+  hooks/               hooki Reacta (biblioteka spraw)
+  lib/                 silnik faktów i funkcje pomocnicze
 
   components/
-    graph/             siatka kart konfrontacji
+    splash/            ekran wyboru sprawy
+    session/           nagłówek sesji, panel grafu i mapy
+    chat/              rozmowa, profil świadka, pole odpowiedzi
+    graph/             graf zeznań (style i układ osobno)
+    map/               mapa sprawy
     timeline/          oś czasu zdarzeń
+    report/            okno werdyktu, raport i protokół do druku
+    editor/            edytor spraw
+    common/            elementy wspólne
 ```
 
 ## Jak działa przesłuchanie

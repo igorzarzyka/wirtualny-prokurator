@@ -3,16 +3,10 @@ import type { Findings } from './lib/findings';
 
 export type SuspectId = 'S1' | 'S2' | 'S3' | 'S4';
 
-/**
- * Wydźwięk faktu dla osoby, której dotyczy. Niezależny od `TestimonyNode.status` — potwierdzone alibi jest
- * jednocześnie `confirmed` i `exculpatory`.
- */
+/** Wydźwięk faktu dla osoby, której dotyczy. */
 export type NodePolarity = 'incriminating' | 'exculpatory' | 'neutral';
 
-/**
- * Rola dowodu. `scene` to miejsce i okoliczności znalezienia ciała — kontekst, a nie materiał do konfrontacji.
- * Brak pola oznacza `exhibit`. Ustawia autor w formularzu.
- */
+/** Rola dowodu; `scene` to miejsce znalezienia ciała, a nie materiał do konfrontacji. */
 export type EvidenceKind = 'exhibit' | 'scene';
 
 /** Na czym skupia się pytanie prokuratora. */
@@ -59,10 +53,7 @@ export interface Message {
   factsMissing?: boolean;
 }
 
-/**
- * Zakres przyznania: `act` — sam czyn, `element` — jego element (zacieranie śladów, zabranie rzeczy, obecność
- * na miejscu).
- */
+/** Zakres przyznania: `act` — sam czyn, `element` — jego element. */
 export type AdmissionScope = 'act' | 'element';
 
 export interface AdmissionFinding {
@@ -184,10 +175,7 @@ export interface VerdictReasoning {
   }>;
   logicalChain: string[];
   legalBasis: string[];
-  /**
-   * Wątpliwość co do kwalifikacji (np. nagłe wzburzenie). Silnik nie wybiera przepisu, ale oznacza werdykt do
-   * przeglądu.
-   */
+  /** Wątpliwość co do kwalifikacji (np. nagłe wzburzenie). */
   chargeReview?: string;
   /** Skąd wskazanie: analiza modelu, reguła przyznania (jedyna osoba przyznała się do czynu) albo awaria. */
   decisionSource?: 'model' | 'admission_rule' | 'technical';
@@ -221,14 +209,15 @@ export interface TestimonyNode {
   admissionScope?: AdmissionScope;
   /** Osoby, których wcześniejszą wersję ten fakt obalił — także w sprawie ubocznej. */
   refutesClaimOf?: string[];
-  /**
-   * Waga węzła: `high` — przyznanie, kłamstwo o czyn, potwierdzone alibi; `normal` — inne ustalenie; `low` —
-   * fakt bez ustalenia.
-   */
+  /** Waga węzła: `high` — przyznanie, kłamstwo o czyn albo alibi; `low` — fakt bez ustalenia. */
   weight?: 'high' | 'normal' | 'low';
   /** Fakty, z których powstał węzeł (do powiązania z osią czasu). */
   factIds?: string[];
 }
+
+/** Dane spoza aplikacji (odpowiedź modelu, import JSON) przed sprawdzeniem — każde pole trzeba zweryfikować. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type UntrustedJson = any;
 
 export interface TestimonyLink {
   source: string;
@@ -392,9 +381,20 @@ export interface CaseData {
       availableTopics?: string[];
     };
   }>;
-  szczegolowePerSuspect: Partial<Record<SuspectId, { text: string; expectedFacts: FactSpec[]; deepeningTemplates?: string[]; availableTopics?: string[] }>>;
+  szczegolowePerSuspect: Partial<
+    Record<
+      SuspectId,
+      { text: string; expectedFacts: FactSpec[]; deepeningTemplates?: string[]; availableTopics?: string[] }
+    >
+  >;
   confrontationSequence: string[];
-  verificationQuestions: Array<{ targetSuspectId: SuspectId; text: string; expectedFacts: FactSpec[]; deepeningTemplates?: string[]; availableTopics?: string[] }>;
+  verificationQuestions: Array<{
+    targetSuspectId: SuspectId;
+    text: string;
+    expectedFacts: FactSpec[];
+    deepeningTemplates?: string[];
+    availableTopics?: string[];
+  }>;
   /** Pole historyczne, nieużywane. Werdykt powstaje tylko z analizy przesłuchania (VerdictReasoner). */
   verdictTemplate: string;
   /** Ustawienia osi czasu (startHour/endHour). */

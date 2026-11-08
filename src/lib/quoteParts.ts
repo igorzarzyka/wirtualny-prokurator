@@ -1,7 +1,4 @@
-/**
- * Podział tekstu na zwykły tekst i cytaty według par cudzysłowów, od lewej. Znak otwierający wyznacza, czym
- * cytat się kończy.
- */
+/** Podział tekstu na zwykły tekst i cytaty według par cudzysłowów, od lewej. */
 
 import type { Message } from '../types';
 import { quoteAppearsInText, quoteIsVerbatimIn } from './textLabels';
@@ -33,10 +30,7 @@ export function quoteSpeakers(quote: string, messages: Message[]): string[] {
   return Array.from(new Set(hits.map((m) => m.suspectId)));
 }
 
-/**
- * Czyje słowa przytacza pytanie — tylko z wypowiedzi sprzed pytania. Przy kilku osobach pierwszeństwo ma
- * przesłuchiwany, potem ostatnia z nich. Przybliżone dopasowanie u kilku osób nie daje podpisu.
- */
+/** Czyje słowa przytacza pytanie — tylko z wypowiedzi sprzed pytania. */
 export function quoteSpeaker(quote: string, earlier: Message[], addresseeId?: string): string | null {
   const said = (earlier ?? []).filter((m) => m.sender === 'suspect');
   const exact = said.filter((m) => quoteIsVerbatimIn(quote, m.text));

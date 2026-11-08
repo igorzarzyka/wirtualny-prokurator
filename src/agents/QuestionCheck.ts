@@ -1,8 +1,4 @@
-/**
- * Drugie sprawdzenie pytania prokuratora tańszym modelem. Kod wskazuje kandydatów: kształt rozkaźnika na „ty”
- * (`imperativeCandidates`) i wcześniejsze pytania do tej osoby z tą samą godziną albo co najmniej dwoma
- * wspólnymi rdzeniami, na które padła odpowiedź. Bez kandydatów nie ma wywołania. Przy błędzie pytanie zostaje.
- */
+/** Drugie sprawdzenie pytania prokuratora tańszym modelem. */
 
 import type { Message } from '../types';
 import { callLLMJson, MODEL_FAST } from './llmClient';
@@ -43,11 +39,13 @@ function clip(text: string): string {
 /** Zwroty grzecznościowe nie świadczą o podobieństwie. */
 const ADDRESS = 'Panie Pani Pana Panu Panią Panem Państwo Proszę';
 
-/**
- * Wcześniejsze pytania z odpowiedzią, z tą samą godziną albo co najmniej dwoma wspólnymi rdzeniami. Imiona i
- * nazwiska (`ignore`) się nie liczą.
- */
-export function repeatCandidates(question: string, messages: Message[], targetId: string, ignore: string[] = []): PriorExchange[] {
+/** Wcześniejsze pytania z odpowiedzią, z tą samą godziną albo co najmniej dwoma wspólnymi rdzeniami. */
+export function repeatCandidates(
+  question: string,
+  messages: Message[],
+  targetId: string,
+  ignore: string[] = []
+): PriorExchange[] {
   const skip = new Set([...ignore, ADDRESS].flatMap((t) => [...contentTokens(t, 5)]));
   const tokens = (t: string) => new Set([...contentTokens(t, 5)].filter((x) => !skip.has(x)));
   const asked = tokens(question);

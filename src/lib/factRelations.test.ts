@@ -30,7 +30,14 @@ describe('relate — dowód, który BUDUJE wersję, nie może jej obalać', () =
 
 describe('relate — wspólne tło nie jest relacją', () => {
   it('zwrot klucza o 20:00 wobec obecności w sali o 21:00 → brak relacji', () => {
-    const e = evid('ev-klucz', { subject: 'S3', predicate: 'action', actionType: 'return', object: 'klucz', place: 'magazyn', time: at('20:00') });
+    const e = evid('ev-klucz', {
+      subject: 'S3',
+      predicate: 'action',
+      actionType: 'return',
+      object: 'klucz',
+      place: 'magazyn',
+      time: at('20:00'),
+    });
     expect(relate(claim('S3', { place: 'sala', time: at('21:00') }), e, ctx)).toBe('unrelated');
     expect(relate(claim('S1', { place: 'sala', time: at('21:00') }), e, ctx)).toBe('unrelated');
   });
@@ -52,7 +59,9 @@ describe('relate — sprzeczność POŁOŻENIA', () => {
   it('wejście 21:30 i nagranie 21:35 to ta sama chwila; wejście 21:00 nagraniu z 21:35 NIE przeczy — można wejść dwa razy', () => {
     const e = evid('ev-kamera', { predicate: 'arrival', place: 'galeria', time: at('21:35') });
     expect(relate(claim('S1', { predicate: 'arrival', place: 'galeria', time: at('21:30') }), e, ctx)).toBe('supports');
-    expect(relate(claim('S1', { predicate: 'arrival', place: 'galeria', time: at('21:00') }), e, ctx)).toBe('unrelated');
+    expect(relate(claim('S1', { predicate: 'arrival', place: 'galeria', time: at('21:00') }), e, ctx)).toBe(
+      'unrelated'
+    );
   });
 
   it('dwie godziny TEGO SAMEGO wejścia w zeznaniach jednej osoby to dwie wersje', () => {
@@ -87,13 +96,19 @@ describe('relate — sprzeczność POŁOŻENIA', () => {
 
   it('„nigdy tam nie byłem" przeczy każdej obecności w tym miejscu', () => {
     const never = claim('S1', { place: 'galeria', polarity: 'denied' });
-    expect(relate(never, evid('ev', { predicate: 'arrival', place: 'sala', time: at('21:35') }), ctx)).toBe('contradicts');
+    expect(relate(never, evid('ev', { predicate: 'arrival', place: 'sala', time: at('21:35') }), ctx)).toBe(
+      'contradicts'
+    );
   });
 
   it('„nie było mnie tam po 21:00" przeczy wejściu o 21:35, ale nie o 21:05', () => {
     const notAfter = claim('S1', { place: 'galeria', polarity: 'denied', time: between('21:00') });
-    expect(relate(notAfter, evid('ev', { predicate: 'arrival', place: 'galeria', time: at('21:35') }), ctx)).toBe('contradicts');
-    expect(relate(notAfter, evid('ev', { predicate: 'arrival', place: 'galeria', time: at('21:05') }), ctx)).toBe('unrelated');
+    expect(relate(notAfter, evid('ev', { predicate: 'arrival', place: 'galeria', time: at('21:35') }), ctx)).toBe(
+      'contradicts'
+    );
+    expect(relate(notAfter, evid('ev', { predicate: 'arrival', place: 'galeria', time: at('21:05') }), ctx)).toBe(
+      'unrelated'
+    );
   });
 
   it('„nie wychodziłem z domu" to obecność w domu, nie jej zaprzeczenie', () => {
@@ -109,8 +124,12 @@ describe('relate — sprzeczność POŁOŻENIA', () => {
 
   it('wejście w środku zadeklarowanego pobytu niczego nie przesądza', () => {
     const stay = claim('S2', { place: 'restauracja', time: between('20:00', '23:00') });
-    expect(relate(stay, evid('ev', { subject: 'S2', predicate: 'arrival', place: 'restauracja', time: at('21:35') }), ctx)).toBe('unrelated');
-    expect(relate(stay, evid('ev', { subject: 'S2', predicate: 'arrival', place: 'restauracja', time: at('20:05') }), ctx)).toBe('supports');
+    expect(
+      relate(stay, evid('ev', { subject: 'S2', predicate: 'arrival', place: 'restauracja', time: at('21:35') }), ctx)
+    ).toBe('unrelated');
+    expect(
+      relate(stay, evid('ev', { subject: 'S2', predicate: 'arrival', place: 'restauracja', time: at('20:05') }), ctx)
+    ).toBe('supports');
   });
 });
 
@@ -127,23 +146,39 @@ describe('relate — wypowiedź złożona: każdy fakt osobno', () => {
 describe('relate — stany: kontakt, widzenie, posiadanie', () => {
   it('„nie kontaktowałem się z nim" przeczy SMS-owi; „nie dzwoniłem" — już nie', () => {
     const sms = evid('ev-sms', { predicate: 'contact', channel: 'message', object: 'victim', time: at('20:10') });
-    expect(relate(claim('S1', { predicate: 'contact', object: 'victim', polarity: 'denied' }), sms, ctx)).toBe('contradicts');
-    expect(relate(claim('S1', { predicate: 'contact', channel: 'call', object: 'victim', polarity: 'denied' }), sms, ctx)).toBe(
-      'unrelated'
+    expect(relate(claim('S1', { predicate: 'contact', object: 'victim', polarity: 'denied' }), sms, ctx)).toBe(
+      'contradicts'
     );
+    expect(
+      relate(claim('S1', { predicate: 'contact', channel: 'call', object: 'victim', polarity: 'denied' }), sms, ctx)
+    ).toBe('unrelated');
   });
 
   it('„nie widziałam nikogo" bez miejsca i czasu nie przeczy niczemu', () => {
     const nobody = claim('S4', { predicate: 'sighting', object: '*', polarity: 'denied' });
-    expect(relate(nobody, claim('S4', { predicate: 'sighting', object: 'victim', place: 'sala', time: at('20:00') }, 2), ctx)).toBe(
+    expect(
+      relate(nobody, claim('S4', { predicate: 'sighting', object: 'victim', place: 'sala', time: at('20:00') }, 2), ctx)
+    ).toBe('unrelated');
+    expect(relate(nobody, claim('S4', { predicate: 'contact', object: 'victim', time: at('20:00') }, 2), ctx)).toBe(
       'unrelated'
     );
-    expect(relate(nobody, claim('S4', { predicate: 'contact', object: 'victim', time: at('20:00') }, 2), ctx)).toBe('unrelated');
   });
 
   it('„nie widziałam nikogo w sali 21:00–21:30" przeczy NAGRANIU, na którym widzi ofiarę o 21:15 — ale nie jej własnym słowom', () => {
-    const nobody = claim('S4', { predicate: 'sighting', object: '*', polarity: 'denied', place: 'sala', time: between('21:00', '21:30') });
-    const recorded = evid('ev-k', { subject: 'S4', predicate: 'sighting', object: 'victim', place: 'sala', time: at('21:15') });
+    const nobody = claim('S4', {
+      predicate: 'sighting',
+      object: '*',
+      polarity: 'denied',
+      place: 'sala',
+      time: between('21:00', '21:30'),
+    });
+    const recorded = evid('ev-k', {
+      subject: 'S4',
+      predicate: 'sighting',
+      object: 'victim',
+      place: 'sala',
+      time: at('21:15'),
+    });
     expect(relate(nobody, recorded, ctx)).toBe('contradicts');
     // Własne „nikogo” to „nikogo obcego” wobec osób, które ta osoba wymienia.
     const saw = claim('S4', { predicate: 'sighting', object: 'victim', place: 'sala', time: at('21:15') }, 2);
@@ -159,14 +194,38 @@ describe('relate — stany: kontakt, widzenie, posiadanie', () => {
 
 describe('relate — czynność na przedmiocie', () => {
   it('porównanie idzie po RODZAJU czynności, nie po czasowniku: „oddałem" i „zwrócono" to to samo', () => {
-    const e = evid('ev-klucz', { predicate: 'action', actionType: 'return', verb: 'zwrócić', object: 'klucz', time: at('20:00') });
-    const c = claim('S1', { predicate: 'action', actionType: 'return', verb: 'oddać', object: 'klucz', time: at('19:00') });
+    const e = evid('ev-klucz', {
+      predicate: 'action',
+      actionType: 'return',
+      verb: 'zwrócić',
+      object: 'klucz',
+      time: at('20:00'),
+    });
+    const c = claim('S1', {
+      predicate: 'action',
+      actionType: 'return',
+      verb: 'oddać',
+      object: 'klucz',
+      time: at('19:00'),
+    });
     expect(relate(c, e, ctx)).toBe('contradicts');
   });
 
   it('czynność spoza zamkniętej listy porównuje się tylko przy identycznym czasowniku', () => {
-    const a = claim('S1', { predicate: 'action', actionType: 'other', verb: 'podpisać', object: 'klucz', time: at('19:00') });
-    const same = evid('ev', { predicate: 'action', actionType: 'other', verb: 'podpisać', object: 'klucz', time: at('19:05') });
+    const a = claim('S1', {
+      predicate: 'action',
+      actionType: 'other',
+      verb: 'podpisać',
+      object: 'klucz',
+      time: at('19:00'),
+    });
+    const same = evid('ev', {
+      predicate: 'action',
+      actionType: 'other',
+      verb: 'podpisać',
+      object: 'klucz',
+      time: at('19:05'),
+    });
     const unknownVerb = evid('ev', { predicate: 'action', actionType: 'other', object: 'klucz', time: at('19:05') });
     expect(relate(a, same, ctx)).toBe('supports');
     expect(relate(a, unknownVerb, ctx)).toBe('unrelated');
@@ -174,14 +233,22 @@ describe('relate — czynność na przedmiocie', () => {
 
   it('ten sam zwrot tego samego klucza o innej godzinie → sprzeczność; inna czynność → brak relacji', () => {
     const e = evid('ev-klucz', { predicate: 'action', actionType: 'return', object: 'klucz', time: at('20:00') });
-    expect(relate(claim('S1', { predicate: 'action', actionType: 'return', object: 'klucz', time: at('19:00') }), e, ctx)).toBe('contradicts');
-    expect(relate(claim('S1', { predicate: 'action', actionType: 'return', object: 'klucz', time: at('20:05') }), e, ctx)).toBe('supports');
-    expect(relate(claim('S1', { predicate: 'action', actionType: 'take', object: 'klucz', time: at('19:00') }), e, ctx)).toBe('unrelated');
+    expect(
+      relate(claim('S1', { predicate: 'action', actionType: 'return', object: 'klucz', time: at('19:00') }), e, ctx)
+    ).toBe('contradicts');
+    expect(
+      relate(claim('S1', { predicate: 'action', actionType: 'return', object: 'klucz', time: at('20:05') }), e, ctx)
+    ).toBe('supports');
+    expect(
+      relate(claim('S1', { predicate: 'action', actionType: 'take', object: 'klucz', time: at('19:00') }), e, ctx)
+    ).toBe('unrelated');
   });
 
   it('„nie zabierałem laptopa" wobec dowodu, że go zabrał → sprzeczność', () => {
     const e = evid('ev-laptop', { predicate: 'action', actionType: 'take', object: 'laptop' });
-    expect(relate(claim('S1', { predicate: 'action', actionType: 'take', object: 'laptop', polarity: 'denied' }), e, ctx)).toBe('contradicts');
+    expect(
+      relate(claim('S1', { predicate: 'action', actionType: 'take', object: 'laptop', polarity: 'denied' }), e, ctx)
+    ).toBe('contradicts');
   });
 });
 
@@ -198,17 +265,33 @@ describe('chargeRelevance — istotność ze slotów', () => {
 
   it('kontakt z osobą trzecią → uboczne; z ofiarą w oknie zgonu → zarzut', () => {
     expect(chargeRelevance(claim('S1', { predicate: 'contact', object: 'S3', time: at('21:30') }), ctx)).toBe('side');
-    expect(chargeRelevance(claim('S1', { predicate: 'contact', object: 'victim', time: at('21:30') }), ctx)).toBe('charge');
+    expect(chargeRelevance(claim('S1', { predicate: 'contact', object: 'victim', time: at('21:30') }), ctx)).toBe(
+      'charge'
+    );
   });
 
   it('przedmiot, którego właścicielem jest ofiara, czyni czynność istotną — także spoza rejestru', () => {
-    expect(chargeRelevance(claim('S1', { predicate: 'action', actionType: 'take', object: 'other:portfel', owner: 'victim' }), ctx)).toBe('charge');
-    expect(chargeRelevance(claim('S1', { predicate: 'action', actionType: 'take', object: 'other:portfel', owner: 'S1' }), ctx)).toBe('side');
+    expect(
+      chargeRelevance(
+        claim('S1', { predicate: 'action', actionType: 'take', object: 'other:portfel', owner: 'victim' }),
+        ctx
+      )
+    ).toBe('charge');
+    expect(
+      chargeRelevance(
+        claim('S1', { predicate: 'action', actionType: 'take', object: 'other:portfel', owner: 'S1' }),
+        ctx
+      )
+    ).toBe('side');
   });
 
   it('czynność na rzeczy ofiary albo narzędziu → zarzut; na kluczu → uboczne; przemoc → zarzut', () => {
-    expect(chargeRelevance(claim('S1', { predicate: 'action', actionType: 'take', object: 'laptop' }), ctx)).toBe('charge');
-    expect(chargeRelevance(claim('S1', { predicate: 'action', actionType: 'return', object: 'klucz' }), ctx)).toBe('side');
+    expect(chargeRelevance(claim('S1', { predicate: 'action', actionType: 'take', object: 'laptop' }), ctx)).toBe(
+      'charge'
+    );
+    expect(chargeRelevance(claim('S1', { predicate: 'action', actionType: 'return', object: 'klucz' }), ctx)).toBe(
+      'side'
+    );
     expect(chargeRelevance(claim('S1', { predicate: 'violence', object: 'victim' }), ctx)).toBe('charge');
   });
 });
@@ -246,7 +329,15 @@ describe('relate — teren z akt: części jednego budynku to jedno miejsce', ()
 
 describe('withPlaceSites — teren miejsca z adresów dowodów', () => {
   it('miejsca z dowodów spod jednego adresu dostają ten sam teren; miejsce spod kilku adresów — żaden', () => {
-    const reg = { places: [{ key: 'galeria', name: 'galeria' }, { key: 'wejscie', name: 'wejście' }, { key: 'ulica', name: 'ulica' }], objects: [], scenePlaces: [] };
+    const reg = {
+      places: [
+        { key: 'galeria', name: 'galeria' },
+        { key: 'wejscie', name: 'wejście' },
+        { key: 'ulica', name: 'ulica' },
+      ],
+      objects: [],
+      scenePlaces: [],
+    };
     const ev = (id: string, place: string) => evid(id, { place });
     const withSites = withPlaceSites(
       reg,
@@ -269,13 +360,29 @@ describe('relate — kontakt w obie strony, cudza nieobecność, otwarte końce'
   const ctx = relationContext(testCase(), REGISTRY);
 
   it('„nie rozmawiałem z nim" przeczy billingowi, w którym to OFIARA dzwoniła do mówiącego', () => {
-    const denied = claim('S1', { predicate: 'contact', object: 'victim', polarity: 'denied', quote: 'z Janem nie rozmawiałem' });
-    const billing = evid('ev-billing', { subject: 'victim', predicate: 'contact', object: 'S1', channel: 'call', time: at('18:05') });
+    const denied = claim('S1', {
+      predicate: 'contact',
+      object: 'victim',
+      polarity: 'denied',
+      quote: 'z Janem nie rozmawiałem',
+    });
+    const billing = evid('ev-billing', {
+      subject: 'victim',
+      predicate: 'contact',
+      object: 'S1',
+      channel: 'call',
+      time: at('18:05'),
+    });
     expect(relate(denied, billing, ctx)).toBe('contradicts');
   });
 
   it('zaprzeczenie bez czasu o CUDZEJ obecności niczemu nie przeczy; o własnej — przeczy', () => {
-    const notThere = claim('S2', { subject: 'S1', place: 'galeria', polarity: 'denied', quote: 'kierownika tam nie było' });
+    const notThere = claim('S2', {
+      subject: 'S1',
+      place: 'galeria',
+      polarity: 'denied',
+      quote: 'kierownika tam nie było',
+    });
     const was = claim('S1', { place: 'galeria', time: at('20:10') });
     expect(relate(notThere, was, ctx)).toBe('unrelated');
     const never = claim('S1', { place: 'galeria', polarity: 'denied', quote: 'nigdy tam nie byłem' });
@@ -283,14 +390,30 @@ describe('relate — kontakt w obie strony, cudza nieobecność, otwarte końce'
   });
 
   it('nieobecność „w trakcie zdarzenia" (bez godziny) dotyczy okna zgonu, nie całego wieczoru', () => {
-    const during = claim('S1', { place: 'galeria', polarity: 'denied', relativeToAct: 'during', quote: 'wtedy mnie tam nie było' });
+    const during = claim('S1', {
+      place: 'galeria',
+      polarity: 'denied',
+      relativeToAct: 'during',
+      quote: 'wtedy mnie tam nie było',
+    });
     expect(relate(during, evid('ev-a', { place: 'galeria', time: at('19:00') }), ctx)).toBe('unrelated');
     expect(relate(during, evid('ev-b', { place: 'galeria', time: at('21:35') }), ctx)).toBe('contradicts');
   });
 
   it('otwarty początek („przed spotkaniem") nie jest godziną z tolerancją — chwila tuż po początku osi się w nim mieści', () => {
-    const before = claim('S1', { predicate: 'contact', object: 'victim', polarity: 'denied', time: between(undefined, '18:30') });
-    const call = evid('ev-billing', { subject: 'victim', predicate: 'contact', object: 'S1', channel: 'call', time: at('18:05') });
+    const before = claim('S1', {
+      predicate: 'contact',
+      object: 'victim',
+      polarity: 'denied',
+      time: between(undefined, '18:30'),
+    });
+    const call = evid('ev-billing', {
+      subject: 'victim',
+      predicate: 'contact',
+      object: 'S1',
+      channel: 'call',
+      time: at('18:05'),
+    });
     expect(relate(before, call, ctx)).toBe('contradicts');
   });
 });
@@ -307,12 +430,34 @@ describe('teren miejsc — adresy wymienione wprost i dom osoby', () => {
     };
     // Ulica w opisie w innym przypadku niż w adresie.
     const facts = [
-      evid('ev-taxi', { subject: 'S2', predicate: 'departure', place: 'mieszkanie', time: at('21:10'), quote: 'start o 21:10 przy ul. Lipowej 8' }),
-      evid('ev-taxi', { subject: 'S2', predicate: 'arrival', place: 'polna3', time: at('21:25'), quote: 'koniec o 21:25 przy ul. Polnej 3' }),
-      evid('ev-kurtka', { subject: 'S2', predicate: 'possession', object: 'kurtka', place: 'mieszkanie', quote: 'kurtka zabezpieczona w mieszkaniu' }),
+      evid('ev-taxi', {
+        subject: 'S2',
+        predicate: 'departure',
+        place: 'mieszkanie',
+        time: at('21:10'),
+        quote: 'start o 21:10 przy ul. Lipowej 8',
+      }),
+      evid('ev-taxi', {
+        subject: 'S2',
+        predicate: 'arrival',
+        place: 'polna3',
+        time: at('21:25'),
+        quote: 'koniec o 21:25 przy ul. Polnej 3',
+      }),
+      evid('ev-kurtka', {
+        subject: 'S2',
+        predicate: 'possession',
+        object: 'kurtka',
+        place: 'mieszkanie',
+        quote: 'kurtka zabezpieczona w mieszkaniu',
+      }),
     ];
     const sites = withPlaceSites(reg, facts, [
-      { id: 'ev-taxi', address: 'ul. Polna 3, Kraków', description: 'start przy ul. Lipowej 8, koniec przy ul. Polnej 3' },
+      {
+        id: 'ev-taxi',
+        address: 'ul. Polna 3, Kraków',
+        description: 'start przy ul. Lipowej 8, koniec przy ul. Polnej 3',
+      },
       { id: 'ev-kurtka', address: 'ul. Lipowa 8, Kraków', description: 'kurtka z mieszkania przy ul. Lipowej 8' },
     ]);
     expect(sites.places.find((p) => p.key === 'mieszkanie')?.site).toContain('lipowa 8');
@@ -344,7 +489,12 @@ describe('relate — ruch między miejscami i „nie wychodziłam"', () => {
   });
 
   it('„nie wychodziłam" bez godziny (o sobie) przeczy każdemu wyjściu z tego miejsca', () => {
-    const never = claim('S2', { predicate: 'departure', place: 'dom:S2', polarity: 'denied', quote: 'w ogóle nie wychodziłam z domu' });
+    const never = claim('S2', {
+      predicate: 'departure',
+      place: 'dom:S2',
+      polarity: 'denied',
+      quote: 'w ogóle nie wychodziłam z domu',
+    });
     const out = evid('ev-x', { subject: 'S2', predicate: 'departure', place: 'dom:S2', time: at('21:30') });
     expect(relate(never, out, ctx)).toBe('contradicts');
   });
@@ -352,13 +502,47 @@ describe('relate — ruch między miejscami i „nie wychodziłam"', () => {
 
 describe('spotkanie a rozmowa twarzą w twarz', () => {
   it('„nie widziałem się z nią" (zaprzeczone spotkanie) przeczy rozmowie w cztery oczy; „nie dzwoniłem" — nie', () => {
-    const noMeeting = claim('S2', { predicate: 'contact', object: 'victim', channel: 'meet', polarity: 'denied', quote: 'tego dnia się z nim nie widziałem' });
-    const talked = claim('S2', { predicate: 'contact', object: 'victim', channel: 'talk', time: at('19:20'), quote: 'rozmawialiśmy w jego biurze' }, 2, 'm2');
+    const noMeeting = claim('S2', {
+      predicate: 'contact',
+      object: 'victim',
+      channel: 'meet',
+      polarity: 'denied',
+      quote: 'tego dnia się z nim nie widziałem',
+    });
+    const talked = claim(
+      'S2',
+      {
+        predicate: 'contact',
+        object: 'victim',
+        channel: 'talk',
+        time: at('19:20'),
+        quote: 'rozmawialiśmy w jego biurze',
+      },
+      2,
+      'm2'
+    );
     expect(relate(noMeeting, talked, ctx)).toBe('contradicts');
-    const noCall = claim('S2', { predicate: 'contact', object: 'victim', channel: 'call', polarity: 'denied', quote: 'nie dzwoniłem do niego' });
+    const noCall = claim('S2', {
+      predicate: 'contact',
+      object: 'victim',
+      channel: 'call',
+      polarity: 'denied',
+      quote: 'nie dzwoniłem do niego',
+    });
     expect(relate(noCall, talked, ctx)).toBe('unrelated');
-    const noTalk = claim('S2', { predicate: 'contact', object: 'victim', channel: 'talk', polarity: 'denied', quote: 'nie rozmawialiśmy' });
-    const met = claim('S2', { predicate: 'contact', object: 'victim', channel: 'meet', time: at('19:20'), quote: 'minęliśmy się w drzwiach' }, 2, 'm2');
+    const noTalk = claim('S2', {
+      predicate: 'contact',
+      object: 'victim',
+      channel: 'talk',
+      polarity: 'denied',
+      quote: 'nie rozmawialiśmy',
+    });
+    const met = claim(
+      'S2',
+      { predicate: 'contact', object: 'victim', channel: 'meet', time: at('19:20'), quote: 'minęliśmy się w drzwiach' },
+      2,
+      'm2'
+    );
     expect(relate(noTalk, met, ctx)).toBe('unrelated');
   });
 });
@@ -367,14 +551,31 @@ describe('relate — godzina z innego zdania odpowiedzi nie tworzy sprzeczności
   const ctx = relationContext(testCase(), REGISTRY);
 
   it('chwila z pożyczoną godziną liczy się jak chwila bez godziny', () => {
-    const ran = claim('S1', { subject: 'S2', predicate: 'departure', place: 'galeria', time: at('22:30'), timeBorrowed: true });
+    const ran = claim('S1', {
+      subject: 'S2',
+      predicate: 'departure',
+      place: 'galeria',
+      time: at('22:30'),
+      timeBorrowed: true,
+    });
     const stay = claim('S2', { predicate: 'presence', place: 'kawiarnia', time: between('21:00', '23:00') }, 2);
     expect(relate(ran, stay, ctx)).toBe('unrelated');
   });
 
   it('godzina z pytania („wtedy") należy do faktu', () => {
-    const came = claim('S2', { predicate: 'arrival', place: 'galeria', time: at('22:30'), timeBorrowed: true, timeFromQuestion: true });
-    const camera = evid('ev-kamera', { subject: 'S2', predicate: 'presence', place: 'kawiarnia', time: between('21:00', '23:00') });
+    const came = claim('S2', {
+      predicate: 'arrival',
+      place: 'galeria',
+      time: at('22:30'),
+      timeBorrowed: true,
+      timeFromQuestion: true,
+    });
+    const camera = evid('ev-kamera', {
+      subject: 'S2',
+      predicate: 'presence',
+      place: 'kawiarnia',
+      time: between('21:00', '23:00'),
+    });
     expect(relate(came, camera, ctx)).toBe('contradicts');
   });
 });
@@ -394,8 +595,18 @@ describe('nazwy swobodne tej samej rzeczy', () => {
 
   it('ta sama czynność opisana dwiema nazwami przedmiotu', () => {
     const ctx = relationContext(testCase(), REGISTRY);
-    const said = claim('S1', { predicate: 'action', actionType: 'conceal', object: 'other:klucz do piwnicy', time: at('22:05') });
-    const log = evid('ev-rejestr', { predicate: 'action', actionType: 'conceal', object: 'other:zapasowy klucz do piwnicy', time: at('22:05') });
+    const said = claim('S1', {
+      predicate: 'action',
+      actionType: 'conceal',
+      object: 'other:klucz do piwnicy',
+      time: at('22:05'),
+    });
+    const log = evid('ev-rejestr', {
+      predicate: 'action',
+      actionType: 'conceal',
+      object: 'other:zapasowy klucz do piwnicy',
+      time: at('22:05'),
+    });
     expect(relate(said, log, ctx)).toBe('supports');
   });
 });

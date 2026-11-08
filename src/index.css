@@ -1,24 +1,145 @@
-/* Import czcionek MUSI stać przed importem Tailwinda: Tailwind wstawia w swoje miejsce
-   gotowe reguły CSS, a reguła @import po zwykłych regułach jest przez przeglądarkę
-   ignorowana — czcionki po prostu by się nie wczytały. */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@300;400;600;700&display=swap');
-@import "tailwindcss";
+/* Czcionki importujemy przed Tailwindem, inaczej przeglądarka pominie @import. */
+@import 'https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&display=swap';
+@import 'tailwindcss';
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --font-display: "Space Grotesk", sans-serif;
+  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, sfmono-regular, monospace;
+  --font-display: 'Newsreader', georgia, serif;
+
+  /* Ciepły grafit (slate), mosiądz jako akcent, bordo dla sprzeczności i stonowane kolory osób. */
+  --color-slate-50: oklch(97.5% 0.004 70deg);
+  --color-slate-100: oklch(95% 0.006 70deg);
+  --color-slate-200: oklch(91% 0.008 70deg);
+  --color-slate-300: oklch(85% 0.01 70deg);
+  --color-slate-400: oklch(71% 0.012 70deg);
+  --color-slate-500: oklch(57% 0.012 70deg);
+  --color-slate-600: oklch(46% 0.011 70deg);
+  --color-slate-700: oklch(38.5% 0.01 70deg);
+  --color-slate-800: oklch(30% 0.009 70deg);
+  --color-slate-900: oklch(22.5% 0.008 70deg);
+  --color-slate-950: oklch(17% 0.007 70deg);
+  --color-brass-50: oklch(97% 0.02 80deg);
+  --color-brass-100: oklch(93.5% 0.035 80deg);
+  --color-brass-200: oklch(88% 0.06 80deg);
+  --color-brass-300: oklch(81% 0.085 80deg);
+  --color-brass-400: oklch(74% 0.1 80deg);
+  --color-brass-500: oklch(67% 0.105 80deg);
+  --color-brass-600: oklch(58% 0.095 80deg);
+  --color-brass-700: oklch(48% 0.08 80deg);
+  --color-brass-800: oklch(39% 0.064 80deg);
+  --color-brass-900: oklch(30% 0.048 80deg);
+  --color-brass-950: oklch(21% 0.032 80deg);
+  --color-blood-50: oklch(96% 0.018 25deg);
+  --color-blood-100: oklch(91% 0.04 25deg);
+  --color-blood-200: oklch(84% 0.07 25deg);
+  --color-blood-300: oklch(75% 0.1 25deg);
+  --color-blood-400: oklch(66% 0.125 25deg);
+  --color-blood-500: oklch(57% 0.135 25deg);
+  --color-blood-600: oklch(49% 0.125 25deg);
+  --color-blood-700: oklch(41% 0.105 25deg);
+  --color-blood-800: oklch(33% 0.085 25deg);
+  --color-blood-900: oklch(26% 0.065 25deg);
+  --color-blood-950: oklch(19% 0.045 25deg);
+  --color-amber-50: oklch(98.7% 0.018 85.3deg);
+  --color-amber-100: oklch(96.2% 0.047 85.6deg);
+  --color-amber-200: oklch(92.4% 0.096 85.7deg);
+  --color-amber-300: oklch(87.9% 0.135 81.6deg);
+  --color-amber-400: oklch(82.8% 0.151 74.4deg);
+  --color-amber-500: oklch(76.9% 0.15 60.1deg);
+  --color-amber-600: oklch(66.6% 0.143 48.3deg);
+  --color-amber-700: oklch(55.5% 0.13 39deg);
+  --color-amber-800: oklch(47.3% 0.11 36.2deg);
+  --color-amber-900: oklch(41.4% 0.09 35.9deg);
+  --color-amber-950: oklch(27.9% 0.062 35.6deg);
+  --color-cyan-50: oklch(98.4% 0.011 210.9deg);
+  --color-cyan-100: oklch(95.6% 0.027 213.4deg);
+  --color-cyan-200: oklch(91.7% 0.048 215deg);
+  --color-cyan-300: oklch(86.5% 0.076 217.1deg);
+  --color-cyan-400: oklch(78.9% 0.092 221.5deg);
+  --color-cyan-500: oklch(71.5% 0.086 225.2deg);
+  --color-cyan-600: oklch(60.9% 0.076 231.7deg);
+  --color-cyan-700: oklch(52% 0.063 233.1deg);
+  --color-cyan-800: oklch(45% 0.051 234.3deg);
+  --color-cyan-900: oklch(39.8% 0.042 237.4deg);
+  --color-cyan-950: oklch(30.2% 0.034 239.7deg);
+  --color-rose-50: oklch(96.9% 0.009 358.4deg);
+  --color-rose-100: oklch(94.1% 0.018 358.6deg);
+  --color-rose-200: oklch(89.2% 0.035 356deg);
+  --color-rose-300: oklch(81% 0.07 357.6deg);
+  --color-rose-400: oklch(71.2% 0.116 359.4deg);
+  --color-rose-500: oklch(64.5% 0.148 2.4deg);
+  --color-rose-600: oklch(58.6% 0.152 3.6deg);
+  --color-rose-700: oklch(51.4% 0.133 2.9deg);
+  --color-rose-800: oklch(45.5% 0.113 359.7deg);
+  --color-rose-900: oklch(41% 0.095 356.3deg);
+  --color-rose-950: oklch(27.1% 0.063 358.1deg);
+  --color-violet-50: oklch(96.9% 0.01 293.8deg);
+  --color-violet-100: oklch(94.3% 0.017 294.6deg);
+  --color-violet-200: oklch(89.4% 0.034 293.3deg);
+  --color-violet-300: oklch(81.1% 0.067 293.6deg);
+  --color-violet-400: oklch(70.2% 0.11 293.5deg);
+  --color-violet-500: oklch(60.6% 0.15 292.7deg);
+  --color-violet-600: oklch(54.1% 0.169 293deg);
+  --color-violet-700: oklch(49.1% 0.162 292.6deg);
+  --color-violet-800: oklch(43.2% 0.139 292.8deg);
+  --color-violet-900: oklch(38% 0.113 293.7deg);
+  --color-violet-950: oklch(28.3% 0.085 291.1deg);
+  --color-emerald-50: oklch(97.9% 0.014 166.1deg);
+  --color-emerald-100: oklch(95% 0.034 163.1deg);
+  --color-emerald-200: oklch(90.5% 0.06 164.2deg);
+  --color-emerald-300: oklch(84.5% 0.093 165deg);
+  --color-emerald-400: oklch(76.5% 0.115 163.2deg);
+  --color-emerald-500: oklch(69.6% 0.111 162.5deg);
+  --color-emerald-600: oklch(59.6% 0.094 163.2deg);
+  --color-emerald-700: oklch(50.8% 0.077 165.6deg);
+  --color-emerald-800: oklch(43.2% 0.062 166.9deg);
+  --color-emerald-900: oklch(37.8% 0.05 168.9deg);
+  --color-emerald-950: oklch(26.2% 0.033 172.6deg);
+
+  /* Zieleń potwierdzeń w grafie (ta sama co w arkuszu Cytoscape). */
+  --color-green-50: oklch(97% 0.02 140deg);
+  --color-green-100: oklch(94% 0.04 140deg);
+  --color-green-200: oklch(90% 0.06 140deg);
+  --color-green-300: oklch(85% 0.09 140deg);
+  --color-green-400: oklch(78% 0.12 140deg);
+  --color-green-500: oklch(70% 0.13 140deg);
+  --color-green-600: oklch(60% 0.12 140deg);
+  --color-green-700: oklch(50% 0.1 140deg);
+  --color-green-800: oklch(41% 0.08 140deg);
+  --color-green-900: oklch(33% 0.06 140deg);
+  --color-green-950: oklch(22% 0.04 140deg);
 }
 
 body {
-  @apply bg-slate-950 text-slate-200 antialiased overflow-hidden;
-  font-feature-settings: 'ss01', 'ss02', 'cv01', 'cv02';
+  @apply bg-slate-950 text-slate-200 antialiased lg:overflow-hidden;
 }
 
-/* Custom scrollbar for technical look */
+/* Widoczny fokus przy nawigacji klawiaturą; klasy narzędziowe mogą go nadpisać. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-brass-400);
+    outline-offset: 2px;
+  }
+}
+
+::selection {
+  background: color-mix(in oklch, var(--color-brass-500) 35%, transparent);
+}
+
+/* Tło ekranów z delikatną, ciepłą poświatą u góry. */
+.app-bg {
+  background-color: var(--color-slate-950);
+  background-image: radial-gradient(
+    1200px 520px at 50% -12%,
+    color-mix(in oklch, var(--color-brass-500) 8%, transparent),
+    transparent 70%
+  );
+}
+
 ::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -34,31 +155,95 @@ body {
 }
 
 .custom-scrollbar::-webkit-scrollbar-track {
-  @apply bg-slate-900/50 rounded-r-lg;
+  @apply bg-transparent;
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  @apply bg-cyan-600/50 rounded-full border-2 border-slate-900 hover:bg-cyan-500 transition-colors cursor-pointer;
+  @apply bg-slate-700/70 rounded-full border-2 border-slate-900 hover:bg-brass-700 transition-colors cursor-pointer;
 }
 
-.data-grid-pattern {
-  background-image: radial-gradient(#1e293b 1px, transparent 1px);
-  background-size: 24px 24px;
+/* Pasek zakładek przewija się bez widocznego suwaka. */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
-@keyframes pulse-border-rose {
-  0%, 100% { box-shadow: 0 0 8px rgba(244, 63, 94, 0.2); }
-  50% { box-shadow: 0 0 18px rgba(244, 63, 94, 0.6); }
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes pulse-border-blood {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px color-mix(in oklch, var(--color-blood-500) 20%, transparent);
+  }
+
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in oklch, var(--color-blood-500) 18%, transparent);
+  }
 }
 
 .pulse-danger {
-  animation: pulse-border-rose 2s ease-in-out infinite;
+  animation: pulse-border-blood 2.4s ease-in-out infinite;
 }
 
-/* Reszta ukrywania/pokazywania idzie przez wbudowany wariant Tailwind `print:` (print:hidden
-   na korzeniach appki) — to jedyne miejsce, gdzie utility classes na elementach nie wystarczą:
-   globalny `body` (linia 10 wyżej) ma na stałe overflow-hidden i ciemne tło, co przy druku
-   obcinałoby wielostronicową treść protokołu i marnowało tusz. */
+/* Pinezka mapy (BEM): kolor i rozmiar przychodzą w zmiennych CSS. */
+.map-pin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--pin-size);
+  height: var(--pin-size);
+  background: var(--pin-color);
+  border: 2px solid var(--color-slate-50);
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 60%);
+}
+
+.map-pin__dot {
+  width: calc(var(--pin-size) / 3);
+  height: calc(var(--pin-size) / 3);
+  background: var(--color-slate-50);
+  border-radius: 50%;
+  transform: rotate(45deg);
+}
+
+/* Miejsce znalezienia ciała: romb z jasnym pierścieniem, czytelny obok innych pinezek. */
+.map-pin--crime {
+  width: 30px;
+  height: 30px;
+  background: var(--color-slate-900);
+  border: 3px solid var(--color-blood-500);
+  border-radius: 0;
+  transform: rotate(45deg);
+  outline: 2px solid var(--color-slate-50);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 85%);
+}
+
+.map-pin__glyph {
+  transform: rotate(-45deg);
+  color: var(--color-slate-50);
+  font-weight: 900;
+  font-size: 15px;
+  line-height: 1;
+}
+
+/* Kreskowanie twierdzenia obalonego na osi czasu. */
+.timeline-hatch {
+  background-image: repeating-linear-gradient(135deg, rgb(212 113 107 / 28%) 0 5px, transparent 5px 11px);
+}
+
+.timeline-hatch--small {
+  background-image: repeating-linear-gradient(135deg, rgb(212 113 107 / 50%) 0 2px, transparent 2px 4px);
+}
+
+/* Kafle mapy przygaszone, żeby pasowały do ciemnego interfejsu. */
+.leaflet-tile-pane {
+  filter: saturate(0.55) brightness(0.9) sepia(0.12);
+}
+
+/* Druk protokołu: bez obcinania treści i bez ciemnego tła. */
 @media print {
   body {
     overflow: visible !important;
