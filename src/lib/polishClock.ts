@@ -352,8 +352,14 @@ export function clockMentions(text: string): Array<{ minutes: number; index: num
     const [h, mm] = m.time.split(':');
     add(parseInt(h, 10) * 60 + parseInt(mm, 10), m.index, m.end);
   }
+  // „Północ” i „południe” tak samo jak w `mentionedClockMinutes`.
+  for (const m of source.matchAll(NOON_OR_MIDNIGHT)) {
+    add(m[1].toLowerCase() === 'północ' ? 0 : 12 * 60, m.index ?? 0, (m.index ?? 0) + m[0].length);
+  }
   return out.sort((a, b) => a.index - b.index);
 }
+
+const NOON_OR_MIDNIGHT = new RegExp(`(?<![${LETTER}])(północ|południ)[${LETTER}]*`, 'gi');
 
 /** Czy godzina padła w tekście (zgodność modulo 12 h). */
 export function clockMentioned(minutes: number, text: string): boolean {

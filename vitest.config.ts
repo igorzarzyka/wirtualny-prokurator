@@ -10,6 +10,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['src/**/*.test.ts'],
+    // Testy jednostkowe i integracyjne leżą osobno od kodu aplikacji.
+    include: ['tests/**/*.test.ts'],
   },
 });

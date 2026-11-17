@@ -328,7 +328,7 @@ export function openThreads(
     threads.push({ suspectId: owner, kind: 'unconfronted_evidence', ref: e.id });
   }
 
-  // Odpowiedź wymijająca, do której jeszcze nie wrócono.
+  // Do odpowiedzi wymijającej wracamy raz — nie do odpowiedzi na sam powrót ani na okazanie dowodu.
   const pressedEvasive = new Set<string>();
   for (const m of messages) {
     if (m.sender === 'prosecutor' && !m.isAdmonition && m.focusKind === 'evasive' && m.focusRef) {
@@ -337,11 +337,12 @@ export function openThreads(
   }
   // Po przyznaniu do czynu nie wracamy do wcześniejszych ogólników.
   const confessed = new Set(admissions.filter((a) => a.scope === 'act').map((a) => a.suspectId));
-  for (const m of messages) {
-    if (m.sender === 'suspect' && m.isEvasive && !pressedEvasive.has(m.id) && !confessed.has(m.suspectId)) {
-      threads.push({ suspectId: m.suspectId, kind: 'evasive', ref: m.id });
-    }
-  }
+  messages.forEach((m, i) => {
+    if (m.sender !== 'suspect' || !m.isEvasive || pressedEvasive.has(m.id) || confessed.has(m.suspectId)) return;
+    const asked = questionBefore(messages, i);
+    if (asked && (asked.focusKind === 'evasive' || asked.citedEvidenceId)) return;
+    threads.push({ suspectId: m.suspectId, kind: 'evasive', ref: m.id });
+  });
 
   // Pytanie o motyw: raz na osobę i tylko wtedy, gdy dane sprawy opisują jakąś relację z ofiarą.
   for (const s of caseData.suspects) {
@@ -354,26 +355,37 @@ export function openThreads(
   return threads;
 }
 
+/** Pytanie prokuratora, na które odpowiada wiadomość o tym indeksie. */
+function questionBefore(messages: Message[], index: number): Message | undefined {
+  const answer = messages[index];
+  if (!answer) return undefined;
+  for (let i = index - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.sender === 'prosecutor' && !m.isAdmonition && m.suspectId === answer.suspectId) return m;
+  }
+  return undefined;
+}
+
+/** Pierwotne pytanie: przy powrocie do odpowiedzi wymijającej — pytanie, do którego wracano. */
+function originalQuestion(messages: Message[], answerId: string, depth = 0): Message | undefined {
+  const asked = questionBefore(
+    messages,
+    messages.findIndex((m) => m.id === answerId)
+  );
+  if (asked?.focusKind === 'evasive' && asked.focusRef && depth < 5) {
+    return originalQuestion(messages, asked.focusRef, depth + 1) ?? asked;
+  }
+  return asked;
+}
+
 /** Tekst awaryjny dla wątku wymijającego — przytacza pytanie, do którego wracamy. */
 export function evasiveFallback(messages: Message[], answerId: string): string {
-  const idx = messages.findIndex((m) => m.id === answerId);
-  const answer = messages[idx];
-  let question = '';
-  for (let i = idx - 1; i >= 0 && answer; i--) {
-    const m = messages[i];
-    if (m.sender === 'prosecutor' && !m.isAdmonition && m.suspectId === answer.suspectId) {
-      question = m.text;
-      break;
-    }
-  }
-  const core = question
+  const core = (originalQuestion(messages, answerId)?.text ?? '')
     .replace(/^\s*(?:Panie|Pani|Panowie|Państwo)(?:\s+[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż-]+){1,2}\s*,\s*/, '')
     .trim();
-  if (!core) {
-    return 'proszę odpowiedzieć konkretnie na wcześniejsze pytanie — podać nazwiska, godziny i treść, o które padło pytanie, bo dotychczasowa odpowiedź ich nie zawierała.';
-  }
+  if (!core) return 'proszę odpowiedzieć wprost na wcześniejsze pytanie — dotychczasowa odpowiedź go nie dotyczyła.';
   const clipped = core.length > 220 ? `${core.slice(0, 220).replace(/\s+\S*$/, '')}…` : core;
-  return `wracam do pytania: „${clipped}". Proszę odpowiedzieć konkretnie — podać nazwiska, godziny i treść, o które w nim chodziło.`;
+  return `wracam do pytania: „${clipped}". Proszę odpowiedzieć na nie wprost.`;
 }
 
 /** Ile ostatnich pytań z rzędu poszło do tej samej osoby. */
@@ -427,15 +439,15 @@ export function freshCrack(
       m.sender === 'prosecutor' && m.suspectId === target.id && m.focusKind === 'contradiction' && !m.citedEvidenceId
   ).length;
 
-  // O tę samą sprzeczność nie pytamy drugi raz.
+  // O tę samą sprzeczność ani tym samym dowodem nie dociskamy drugi raz.
   const bare = (q: string) => quotedWithClock(q).slice(1, -1);
   const askedTo = messages.filter((m) => m.sender === 'prosecutor' && !m.isAdmonition && m.suspectId === target.id);
   const alreadyPressed = (l: Findings['lies'][number]) =>
     askedTo.some(
       (m) =>
         m.focusKind === 'contradiction' &&
-        m.text.includes(bare(l.statement)) &&
-        (!!l.evidenceId || m.text.includes(bare(l.basis)))
+        ((!!l.evidenceId && m.citedEvidenceId === l.evidenceId) ||
+          (m.text.includes(bare(l.statement)) && (!!l.evidenceId || m.text.includes(bare(l.basis)))))
     );
   const lie = findings.lies.find(
     (l) =>
@@ -682,7 +694,7 @@ export function pickProsecutorAction(
         const fallback = evidence
           ? defaultConfrontation(evidence, caseData, messages).text
           : conflict
-            ? // Rozbieżność zawsze z OBOMA cytatami i osobami — „rozbieżność w kwestii: pobyt w domu" nie
+            ? // Rozbieżność zawsze z oboma cytatami i osobami.
               (() => {
                 const mine = conflict.statementA.suspectId === target.id ? conflict.statementA : conflict.statementB;
                 const other = conflict.statementA.suspectId === target.id ? conflict.statementB : conflict.statementA;
@@ -876,6 +888,10 @@ async function generateQuestionFor(
   }
   const cited = action.citedEvidenceId ? caseData.keyEvidence.find((e) => e.id === action.citedEvidenceId) : undefined;
   const target = caseData.suspects.find((s) => s.id === action.targetSuspectId);
+  // Gdy model zgubił nazwę dowodu, zostaje pytanie maszyny stanów, jeśli ją podaje (np. dociśnięcie sprzeczności).
+  if (cited && !presentsEvidence(questionText, cited) && presentsEvidence(action.questionText, cited)) {
+    return { questionText: action.questionText, focusKind: action.focusKind, focusRef: action.focusRef };
+  }
   return { questionText: ensureEvidencePresented(questionText, cited, target, caseData), focusKind, focusRef };
 }
 

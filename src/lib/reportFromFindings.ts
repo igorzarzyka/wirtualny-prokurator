@@ -5,6 +5,7 @@ import { quotedWithClock } from './findings';
 import { inQuotes } from './quoteParts';
 import { crimeSceneEvidence } from './caseAccess';
 import type { CaseRegistry, Fact } from './facts';
+import { factLabel } from './factLabel';
 import type { Findings } from './findings';
 import { cleanQuote } from './quoteClean';
 import { minutesToTime } from './timelineMerge';
@@ -38,6 +39,14 @@ function evidenceLabel(id: string, caseData: CaseData): string {
   return caseData.keyEvidence.find((e) => e.id === id)?.label ?? id;
 }
 
+/** Słowa pory dnia, które same nie opisują zdarzenia. */
+const TIME_WORDS = new Set(['o', 'ok', 'około', 'koło', 'godz', 'godzina', 'godzinie', 'godziny', 'godzinę', 'wpół']);
+
+/** Czy cytat mówi coś więcej niż samą godzinę. */
+function saysMoreThanTime(text: string): boolean {
+  return (text.toLowerCase().match(/[a-ząćęłńóśźż]+/g) ?? []).some((w) => !TIME_WORDS.has(w));
+}
+
 /** Ustalone fakty — cytaty z akt w kolejności znaczenia, każdy z dowodem źródłowym. */
 export function establishedFactsFrom(
   findings: Findings | undefined,
@@ -46,7 +55,9 @@ export function establishedFactsFrom(
   /** Godzina początku osi (chronologia przez północ). */
   axisStartHour?: number,
   /** Dane sprawy — do dopisania, kogo dotyczy fakt. */
-  caseData?: CaseData
+  caseData?: CaseData,
+  /** Rejestr — nazwa zdarzenia, gdy cytat podaje samą godzinę. */
+  registry?: CaseRegistry
 ): EstablishedFact[] {
   const byId = new Map(evidenceFacts.filter((f) => f.origin.kind === 'evidence').map((f) => [f.id, f]));
   const order: string[] = [];
@@ -75,7 +86,9 @@ export function establishedFactsFrom(
     })
     .map((f) => {
       const evidenceId = f.origin.kind === 'evidence' ? f.origin.evidenceId : '';
-      const text = withClock(capitalize(cleanQuote(f.quote)), f);
+      const quote = cleanQuote(f.quote);
+      const said = saysMoreThanTime(quote) || !registry || !caseData ? quote : factLabel(f, registry, caseData);
+      const text = withClock(capitalize(said), f);
       return { fact: endWithDot(withSubject(text, f, caseData)), sourceEvidenceIds: evidenceId ? [evidenceId] : [] };
     });
 }

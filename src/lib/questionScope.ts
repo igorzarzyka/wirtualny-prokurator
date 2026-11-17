@@ -14,10 +14,24 @@ const SPECULATIVE = new RegExp(
   'i'
 );
 
+/** „Czy X mógłby…” — pytanie o to, co mogłaby zrobić albo wiedzieć inna osoba. */
+const THIRD_PARTY_CONDITIONAL = new RegExp(
+  `(?<![${LETTER}])czy((?:\\s+[${LETTER}]+){0,3}?)\\s+(mógłby|mogłaby|mogłoby|mogliby|mogłyby)(?![${LETTER}])(\\s+[${LETTER}]+)?`,
+  'i'
+);
+/** Zwrot do przesłuchiwanego. */
+const ADDRESS = /^(?:pan|pani|państwo)$/i;
+
 /** Fragment pytania o domysł albo `null`. */
 export function speculativeAsk(question: string): string | null {
   const m = SPECULATIVE.exec(question ?? '');
-  return m ? m[0].trim() : null;
+  if (m) return m[0].trim();
+  const c = THIRD_PARTY_CONDITIONAL.exec(question ?? '');
+  if (!c) return null;
+  // „Czy Pan mógłby…” i „czy mógłby Pan…” to prośba do świadka, a nie pytanie o kogoś innego.
+  const before = c[1].trim().split(/\s+/).pop() ?? '';
+  if (ADDRESS.test(before) || ADDRESS.test((c[3] ?? '').trim())) return null;
+  return `czy${c[1]} ${c[2]}`.replace(/\s+/g, ' ').trim();
 }
 
 function hhmm(minutes: number): string {

@@ -1320,43 +1320,70 @@ function movedBetween(a: Testimony, b: Testimony, facts: Fact[], ctx: RelationCo
   });
 }
 
-/** Scala kłamstwa tak, żeby jedna nieprawdziwa wersja była jedną pozycją. */
-export function consolidateLies(lies: EngineLie[], same: (a: string, b: string) => boolean = () => false): EngineLie[] {
-  const evidence = new Map<string, EngineLie>();
-  for (const l of lies.filter((x) => x.kind === 'evidence')) {
-    const hit =
-      evidence.get(l.claimId) ??
-      [...evidence.values()].find((e) => e.suspectId === l.suspectId && same(e.claimId, l.claimId));
-    if (!hit) {
-      evidence.set(l.claimId, { ...l, factIds: [l.claimId, l.basisFactId], messageIds: [l.messageId], more: [] });
-      continue;
-    }
-    if (l.relevance === 'charge') hit.relevance = 'charge';
-    if (!hit.factIds!.includes(l.claimId)) hit.factIds!.push(l.claimId);
-    if (!hit.messageIds!.includes(l.messageId)) hit.messageIds!.push(l.messageId);
-    if (!hit.factIds!.includes(l.basisFactId)) hit.factIds!.push(l.basisFactId);
-    if (l.basis !== hit.basis && !hit.more!.includes(l.basis)) hit.more!.push(l.basis);
-  }
-  const refuted = new Set(lies.filter((x) => x.kind === 'evidence').map((x) => x.claimId));
-
-  const own = lies.filter(
-    (x) =>
-      x.kind !== 'evidence' && !refuted.has(x.claimId) && !(x.kind === 'inconsistency' && refuted.has(x.basisFactId))
-  );
+/** Grupy elementów połączonych wspólnym kluczem. */
+function connectedGroups<T>(items: T[], keysOf: (item: T) => string[], linked: (a: T, b: T) => boolean): T[][] {
   const parent = new Map<string, string>();
   const find = (x: string): string => {
     const p = parent.get(x) ?? x;
     if (p === x) return x;
-    const r = find(p);
-    parent.set(x, r);
-    return r;
+    const root = find(p);
+    parent.set(x, root);
+    return root;
   };
-  for (const l of own) parent.set(find(l.claimId), find(l.basisFactId));
-  const groups = new Map<string, EngineLie[]>();
-  for (const l of own) {
-    const key = `${l.suspectId}|${find(l.claimId)}`;
-    groups.set(key, [...(groups.get(key) ?? []), l]);
+  const join = (a: string, b: string) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent.set(ra, rb);
+  };
+  items.forEach((item, i) => {
+    const [first, ...rest] = keysOf(item);
+    rest.forEach((k) => join(k, first));
+    items.slice(0, i).forEach((other) => {
+      if (linked(other, item)) join(keysOf(other)[0], first);
+    });
+  });
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const root = find(keysOf(item)[0]);
+    groups.set(root, [...(groups.get(root) ?? []), item]);
   }
+  return [...groups.values()];
+}
+
+const lieKeys = (l: EngineLie) => [`${l.suspectId}|${l.claimId}`, `${l.suspectId}|${l.basisFactId}`];
+const unique = <T>(xs: T[]) => Array.from(new Set(xs));
+
+/** Kłamstwa obalone dowodami: jedna pozycja na wersję, „Także” to inne wypowiedzi tej wersji. */
+function mergeEvidenceLies(lies: EngineLie[], same: (a: string, b: string) => boolean): EngineLie[] {
+  const groups = connectedGroups(lies, lieKeys, (a, b) => a.suspectId === b.suspectId && same(a.claimId, b.claimId));
+  return groups.map((group) => {
+    const rep = group[0];
+    const listed = [rep.claimId];
+    const more: string[] = [];
+    for (const l of group) {
+      if (l.statement === rep.statement || more.includes(l.statement)) continue;
+      if (listed.some((id) => id === l.claimId || same(id, l.claimId))) continue;
+      listed.push(l.claimId);
+      more.push(l.statement);
+    }
+    return {
+      ...rep,
+      relevance: group.some((l) => l.relevance === 'charge') ? 'charge' : rep.relevance,
+      factIds: unique(group.flatMap((l) => [l.claimId, l.basisFactId])),
+      messageIds: unique(group.map((l) => l.messageId)),
+      more,
+    };
+  });
+}
+
+/** Scala kłamstwa tak, żeby jedna nieprawdziwa wersja była jedną pozycją. */
+export function consolidateLies(lies: EngineLie[], same: (a: string, b: string) => boolean = () => false): EngineLie[] {
+  const evidenceLies = lies.filter((x) => x.kind === 'evidence');
+  const refuted = new Set(evidenceLies.map((x) => x.claimId));
+  const own = lies.filter(
+    (x) =>
+      x.kind !== 'evidence' && !refuted.has(x.claimId) && !(x.kind === 'inconsistency' && refuted.has(x.basisFactId))
+  );
   const quoteOf = new Map<string, string>();
   const messageOf = new Map<string, string>();
   for (const l of own) {
@@ -1365,27 +1392,24 @@ export function consolidateLies(lies: EngineLie[], same: (a: string, b: string) 
     messageOf.set(l.claimId, l.messageId);
     if (l.basisMessageId) messageOf.set(l.basisFactId, l.basisMessageId);
   }
-  const merged: EngineLie[] = [];
-  for (const group of groups.values()) {
+  const merged = connectedGroups(own, lieKeys, () => false).map((group): EngineLie => {
     const rep = group.find((l) => l.kind === 'internal') ?? group[0];
-    const ids = Array.from(new Set(group.flatMap((l) => [l.claimId, l.basisFactId])));
+    const ids = unique(group.flatMap((l) => [l.claimId, l.basisFactId]));
     const listed: string[] = [rep.claimId, rep.basisFactId];
     const extra = ids.filter((id) => {
       if (listed.includes(id) || listed.some((l) => same(l, id))) return false;
       listed.push(id);
       return true;
     });
-    merged.push({
+    return {
       ...rep,
       relevance: group.some((l) => l.relevance === 'charge') ? 'charge' : rep.relevance,
       factIds: ids,
-      messageIds: Array.from(new Set(ids.map((id) => messageOf.get(id)).filter((m): m is string => !!m))),
-      more: Array.from(new Set(extra.map((id) => quoteOf.get(id) ?? ''))).filter(
-        (q) => q && q !== rep.statement && q !== rep.basis
-      ),
-    });
-  }
-  return [...evidence.values(), ...merged];
+      messageIds: unique(ids.map((id) => messageOf.get(id)).filter((m): m is string => !!m)),
+      more: unique(extra.map((id) => quoteOf.get(id) ?? '')).filter((q) => q && q !== rep.statement && q !== rep.basis),
+    };
+  });
+  return [...mergeEvidenceLies(evidenceLies, same), ...merged];
 }
 
 /** Ustalenia dotyczące wskazanych faktów — to, co wniosła ostatnia odpowiedź. */

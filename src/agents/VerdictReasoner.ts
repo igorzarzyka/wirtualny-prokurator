@@ -684,7 +684,8 @@ export function normalizeVerdictReasoning(
     options.evidenceFacts ?? [],
     undefined,
     caseData.timelineConfig?.startHour,
-    caseData
+    caseData,
+    options.registry
   );
   const crossWitnessSupport = toWitnessSupport(options.findings, caseData);
   // Potwierdzenia przyznania tylko dla wskazanej osoby.

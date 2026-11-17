@@ -18,6 +18,8 @@ export interface MentionEntry {
   suspectName: string;
   suspectColorHex: string;
   quote: string;
+  /** Nazwa miejsca, jak padła w zeznaniu. */
+  place: string;
 }
 
 /** Dowód w tym miejscu (na jednym pinie może być kilka). */
@@ -33,6 +35,8 @@ export interface EvidenceContribution {
 
 export interface MapMarker {
   id: string;
+  /** Numer na pinezce i na liście miejsc. */
+  index: number;
   location: GeoLocation;
   label: string;
   color: string;
@@ -158,6 +162,7 @@ export function buildMapMarkers(input: MarkerInputs): MapMarker[] {
     if (!m) {
       m = {
         id,
+        index: 0,
         location: loc,
         label: '',
         color: SHARED_HEX,
@@ -227,6 +232,7 @@ export function buildMapMarkers(input: MarkerInputs): MapMarker[] {
       suspectName: s.fullName.split(' ')[0],
       suspectColorHex: colorOf(mention.suspectId),
       quote: mention.quote,
+      place: mention.name,
     });
     mentionsByName.set(mention.name, list);
   }
@@ -253,7 +259,55 @@ export function buildMapMarkers(input: MarkerInputs): MapMarker[] {
     m.color = m.prominence === 'crime' ? CRIME_HEX : m.people.length === 1 ? colorOf(m.people[0]) : SHARED_HEX;
     if (!m.displayAddress) m.displayAddress = m.location.address;
   }
+
+  // 5. Numery: miejsce znalezienia ciała, dowody według godziny na osi sprawy, potem same wzmianki.
+  const onAxis = axisMinutes(caseData.timelineConfig?.startHour ?? 0);
+  const earliest = (m: MapMarker) => Math.min(onAxis(m.time), ...m.contributions.map((c) => onAxis(c.time)));
+  for (const m of markers) m.contributions.sort((a, b) => onAxis(a.time) - onAxis(b.time));
+  markers.sort(
+    (a, b) =>
+      rank[b.prominence] - rank[a.prominence] || earliest(a) - earliest(b) || a.label.localeCompare(b.label, 'pl')
+  );
+  markers.forEach((m, i) => (m.index = i + 1));
   return markers;
+}
+
+/** Godzina „HH:MM” jako minuty od początku osi sprawy; bez godziny — na końcu. */
+function axisMinutes(startHour: number): (time?: string) => number {
+  const NO_TIME = 99_999;
+  return (time) => {
+    const m = /(\d{1,2}):(\d{2})/.exec(time ?? '');
+    return m ? (Number(m[1]) * 60 + Number(m[2]) - startHour * 60 + 1440) % 1440 : NO_TIME;
+  };
+}
+
+/** Liczby w nagłówku mapy — wzmianki liczone jako nazwy miejsc, tak jak w protokole. */
+export interface MapSummary {
+  places: number;
+  fromRecords: number;
+  mentionOnly: number;
+  locatedEvidence: number;
+  presentedEvidence: number;
+  mentions: number;
+  mentionsOnMap: number;
+  unresolvedAddresses: number;
+}
+
+export function mapSummary(
+  markers: MapMarker[],
+  input: { mentionNames: string[]; presentedEvidence: number; unresolvedAddresses: number }
+): MapSummary {
+  const onMap = new Set(markers.flatMap((m) => m.mentions.map((mn) => mn.place)));
+  return {
+    places: markers.length,
+    fromRecords: markers.filter((m) => m.contributions.length > 0).length,
+    mentionOnly: markers.filter((m) => m.contributions.length === 0).length,
+    locatedEvidence: markers.reduce((sum, m) => sum + m.contributions.filter((c) => c.kind === 'cited').length, 0),
+    presentedEvidence: input.presentedEvidence,
+    mentions: input.mentionNames.length,
+    mentionsOnMap: input.mentionNames.filter((name) => onMap.has(name)).length,
+    unresolvedAddresses: input.unresolvedAddresses,
+  };
 }
 
 /** Ikona na ekranie: środek i promień w pikselach. Przeliczenie kotwicy robi wołający. */

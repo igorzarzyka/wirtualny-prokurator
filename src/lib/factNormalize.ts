@@ -8,6 +8,7 @@ import { mentionsPerson, mentionsRole } from './personMentions';
 import { outsidePeriod } from './polishCalendar';
 import { clockMentioned, clockMentions, mentionedClockMinutes } from './polishClock';
 import { resolveSuspectRef } from './suspectIds';
+import { deniesOwnStay, isPastVerb, narrowedNegation, settleMove } from './quoteGrammar';
 import {
   ACTION_TYPES,
   ANYONE,
@@ -183,7 +184,7 @@ export function normalizeRawFact(
   const rawPredicate = str(raw.predicate) as Predicate;
   if (!PREDICATES.includes(rawPredicate)) return { reason: `nieznany predykat ${str(raw.predicate)}` };
   // „Nie było mnie tam” to zaprzeczony pobyt, a nie zaprzeczony ruch.
-  const predicate: Predicate =
+  const basePredicate: Predicate =
     (rawPredicate === 'departure' || rawPredicate === 'arrival') &&
     str(raw.polarity) === 'denied' &&
     ABSENCE.test(str(raw.quote))
@@ -245,34 +246,34 @@ export function normalizeRawFact(
 
   let object: string | undefined;
   // Przy położeniu model czasem wpisuje miejsce w pole dopełnienia.
-  const locationFact = LOCATION_PREDICATES.has(predicate);
+  const locationFact = LOCATION_PREDICATES.has(basePredicate);
   const rawObject = locationFact ? '' : str(raw.object);
   if (rawObject) {
-    object = PERSON_OBJECT.has(predicate)
+    object = PERSON_OBJECT.has(basePredicate)
       ? rawObject === ANYONE
         ? ANYONE
         : (resolvePerson(rawObject, ctx) ?? undefined)
       : resolveThing(rawObject, ctx);
   }
   // Osoba w dopełnieniu też musi być wymieniona.
-  if (object && (ctx.personSource || ctx.groundingText) && PERSON_OBJECT.has(predicate) && object !== ANYONE) {
+  if (object && (ctx.personSource || ctx.groundingText) && PERSON_OBJECT.has(basePredicate) && object !== ANYONE) {
     object = groundedPerson(object, ctx);
   }
   if (
-    (PERSON_OBJECT.has(predicate) ||
-      predicate === 'possession' ||
-      predicate === 'action' ||
-      predicate === 'knowledge') &&
+    (PERSON_OBJECT.has(basePredicate) ||
+      basePredicate === 'possession' ||
+      basePredicate === 'action' ||
+      basePredicate === 'knowledge') &&
     !object
   ) {
     return { reason: 'brak dopełnienia' };
   }
   // Przemoc wobec samego siebie to zamienione strony zdania.
-  if (predicate === 'violence' && object === subject)
+  if (basePredicate === 'violence' && object === subject)
     return { reason: 'przemoc wobec samego siebie — zamienione strony' };
   // Przedmiot z rejestru musi paść w źródle faktu.
   const differentThing =
-    object && !PERSON_OBJECT.has(predicate)
+    object && !PERSON_OBJECT.has(basePredicate)
       ? qualifierConflict(object, sourceSentenceOf(anchored.text, ctx.source) ?? anchored.text, ctx.registry)
       : null;
   if (differentThing) object = `other:${normKey(differentThing).slice(0, 40)}`;
@@ -281,8 +282,17 @@ export function normalizeRawFact(
     ctx.origin.kind === 'evidence'
       ? (sourceSentenceOf(anchored.text, ctx.source) ?? anchored.text)
       : (ctx.personSource ?? ctx.groundingText ?? ctx.source);
-  if (object && !PERSON_OBJECT.has(predicate) && !objectNamedIn(object, objectSource, ctx)) {
+  if (object && !PERSON_OBJECT.has(basePredicate) && !objectNamedIn(object, objectSource, ctx)) {
     return { reason: 'przedmiot z rejestru nie padł w źródle' };
+  }
+  // „Nikogo poza nim” albo „niczego, co…” nie przeczy widzeniu kogokolwiek.
+  if (
+    ctx.origin.kind === 'testimony' &&
+    polarity === 'denied' &&
+    object === ANYONE &&
+    narrowedNegation(quote, sourceSentenceOf(anchored.text, ctx.source) ?? anchored.text)
+  ) {
+    return { reason: 'zawężone przeczenie („nikogo poza…", „niczego, co…")' };
   }
 
   const verb =
@@ -293,20 +303,20 @@ export function normalizeRawFact(
       .slice(0, 30) || undefined;
   // Nieznane kategorie zamieniamy na najmniej zobowiązujące.
   const actionType: ActionType | undefined =
-    predicate === 'action'
+    basePredicate === 'action'
       ? ACTION_TYPES.includes(str(raw.actionType) as ActionType)
         ? (str(raw.actionType) as ActionType)
         : 'other'
       : undefined;
   const channel: Channel | undefined =
-    predicate === 'contact'
+    basePredicate === 'contact'
       ? CHANNELS.includes(str(raw.channel) as Channel)
         ? (str(raw.channel) as Channel)
         : 'any'
       : undefined;
   const ownerRaw = str(raw.owner);
   const ownerResolved =
-    ownerRaw && (predicate === 'action' || predicate === 'possession') ? resolvePerson(ownerRaw, ctx) : null;
+    ownerRaw && (basePredicate === 'action' || basePredicate === 'possession') ? resolvePerson(ownerRaw, ctx) : null;
   const ownerGrounded = ownerResolved ? groundedPerson(ownerResolved, ctx) : null;
   const owner = ownerGrounded && !ownerGrounded.startsWith('other:') ? ownerGrounded : undefined;
 
@@ -326,6 +336,9 @@ export function normalizeRawFact(
       : locationFact
         ? deicticReferent(factSentence, ctx.source, ctx.question, ctx.registry)
         : undefined;
+  const predicate = grammarPredicate(basePredicate, { polarity, quote, subject, place }, ctx);
+  if (!predicate) return { reason: 'ruch w cytacie ma przeciwną polaryzację niż fakt' };
+  if (predicate !== basePredicate && !PERSON_OBJECT.has(predicate)) object = undefined;
 
   const relationKind: RelationKind | undefined =
     predicate === 'relation'
@@ -470,6 +483,22 @@ export function normalizeRawFact(
   };
 }
 
+/** Predykat zgodny z gramatyką cytatu albo `null`, gdy ruch pada w nim z przeciwną polaryzacją. */
+function grammarPredicate(
+  base: Predicate,
+  fact: { polarity: 'affirmed' | 'denied'; quote: string; subject: string; place?: string },
+  ctx: RawFactContext
+): Predicate | null {
+  const names = fact.place ? placeNames(fact.place, ctx.registry).map(placeWords) : [];
+  const denied = fact.polarity === 'denied';
+  if (base === 'arrival' || base === 'departure') {
+    const settled = settleMove(base, denied, fact.quote, names);
+    return settled === null && ctx.origin.kind !== 'testimony' ? base : settled;
+  }
+  const ownDenial = ctx.origin.kind === 'testimony' && denied && fact.subject === ctx.speakerId;
+  return base === 'sighting' && ownDenial && deniesOwnStay(fact.quote, names) ? 'presence' : base;
+}
+
 /** Czy przedmiot z rejestru padł w tekście (bez słów z nazwisk osób). */
 function objectNamedIn(object: string, text: string, ctx: RawFactContext): boolean {
   const entry = ctx.registry.objects.find((o) => o.key === object);
@@ -546,15 +575,11 @@ const PARTIAL_NEGATION =
 const ABSENCE = /(?<![a-ząćęłńóśźż])nie\s+(?:był[oa]?|byłem|byłam|byliśmy|byłyśmy)(?![a-ząćęłńóśźż])/i;
 /** Czasownik w 1. osobie czasu przeszłego albo imiesłów „-ąc”. */
 const OWN_PAST = /(?:łem|łam|liśmy|łyśmy|ąc)$/;
-/** Czasownik w czasie przeszłym (krótkie słowa na „-ły” to zwykle przymiotniki). */
-const PAST_VERB_PERSONAL = /(?:łem|łam|łeś|łaś|liśmy|łyśmy|liście|łyście)$/;
-const PAST_VERB_THIRD = /(?:ł|ła|ło|li|ły)$/;
-const PAST_VERB = { test: (w: string) => PAST_VERB_PERSONAL.test(w) || (w.length >= 6 && PAST_VERB_THIRD.test(w)) };
 
 /** Czy każdy czasownik w cytacie stoi tuż po „nie”. */
 function onlyNegatedVerbs(quote: string): boolean {
   const words = (quote ?? '').toLowerCase().match(/[a-ząćęłńóśźż]+/g) ?? [];
-  const verbs = words.map((w, i) => ({ w, i })).filter((x) => x.w.length >= 4 && PAST_VERB.test(x.w));
+  const verbs = words.map((w, i) => ({ w, i })).filter((x) => x.w.length >= 4 && isPastVerb(x.w));
   if (verbs.length === 0) return false;
   return verbs.every((v) => words.slice(Math.max(0, v.i - 2), v.i).includes('nie'));
 }

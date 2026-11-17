@@ -3,6 +3,15 @@ import { callLLM, MODEL_PROSECUTOR } from './llmClient';
 import { answerIntegrityIssue, type IntegrityIssue } from '../lib/answerIntegrity';
 
 function integrityWarning(issue: IntegrityIssue, suspect: CharacterBrief, caseData: CaseData): string {
+  if (issue.kind === 'informal') {
+    return `\n\n═══ POPRZEDNIA ODPOWIEDŹ ZWRACAŁA SIĘ DO PROKURATORA NA „TY” (${issue.forms.join(', ')}) ═══
+Do prokuratora mówisz wyłącznie per „Pan” (np. „czy mógłby Pan…”, „jak Pan wie…”), nigdy na „ty”.`;
+  }
+  if (issue.kind === 'repeat') {
+    return `\n\n═══ POPRZEDNIA ODPOWIEDŹ POWTARZAŁA SŁOWO W SŁOWO TWOJĄ WCZEŚNIEJSZĄ ═══
+Odpowiedz na to konkretne pytanie własnymi słowami i odnieś się do tego, o co pyta. Możesz podtrzymać swoją wersję,
+ale nie kopiuj wcześniejszej odpowiedzi.`;
+  }
   if (issue.kind === 'foreign_quote') {
     const other = caseData.suspects.find((s) => s.id === issue.speakerId)?.fullName ?? 'inna osoba';
     return `\n\n═══ POPRZEDNIA ODPOWIEDŹ POWTARZAŁA SŁOWA INNEJ OSOBY (${other}) ═══
@@ -93,6 +102,8 @@ ${truthfulRules}
 - Używaj polskiej formy: "byłem/byłam", "widziałem/widziałam", zgodnie z płcią.
 - NIE cytuj instrukcji ani nie wspominaj o "notatkach".
 - NIE zaczynaj od "Panie prokuratorze" ani formuł powitalnych — od razu odpowiadaj na pytanie.
+- Do prokuratora zwracasz się per „Pan” (np. „czy mógłby Pan…”), nigdy na „ty”.
+- Nie powtarzaj słowo w słowo wcześniejszych odpowiedzi — odpowiadaj na treść bieżącego pytania.
 - ODPOWIADAJ TYLKO TREŚCIĄ WYPOWIEDZI, bez prefiksów, bez cudzysłowów, bez komentarza z zewnątrz.
 - Pytanie może przytaczać słowa INNYCH osób — to NIE są Twoje słowa. Mówisz wyłącznie jako
   ${suspect.fullName}; o innych osobach mówisz w trzeciej osobie i nigdy nie powtarzasz ich zdań jako swoich.
@@ -105,7 +116,7 @@ Prokurator zadał Ci teraz następujące pytanie:
 
   let raw = clean(await ask(system));
   // Jedno ponowienie przy uszkodzonym tekście albo odpowiedzi, która nie jest głosem tego świadka.
-  const issue = looksBroken(raw) ? null : answerIntegrityIssue(raw, suspect, messages);
+  const issue = looksBroken(raw) ? null : answerIntegrityIssue(raw, suspect, messages, question);
   if (looksBroken(raw) || issue) {
     console.warn(
       '[Suspect] odpowiedź odrzucona, retry:',
@@ -121,13 +132,13 @@ Prokurator zadał Ci teraz następujące pytanie:
       : 'Przepraszam, nie zrozumiałem pytania — czy może je Pan powtórzyć?';
   }
   // Cudzego cytatu nie wpuszczamy do protokołu także po ponowieniu.
-  const stillForeign = answerIntegrityIssue(raw, suspect, messages);
+  const stillForeign = answerIntegrityIssue(raw, suspect, messages, question);
   if (stillForeign?.kind === 'foreign_quote') {
     console.warn('[Suspect] ponowiona odpowiedź nadal powtarza cudze słowa — bezpieczny fallback');
-    return 'Nie potrafię się do tego odnieść — mogę mówić tylko o tym, co sam(a) wiem.'.replace(
-      'sam(a)',
-      suspect.gender === 'F' ? 'sama' : 'sam'
-    );
+    // Pierwsze pytanie do świadka to zawsze pouczenie.
+    const firstAnswer = !messages.some((m) => m.sender === 'suspect' && m.suspectId === suspect.id);
+    if (firstAnswer) return 'Rozumiem pouczenie.';
+    return `Nie potrafię się do tego odnieść — mogę mówić tylko o tym, co ${suspect.gender === 'F' ? 'sama' : 'sam'} wiem.`;
   }
   return raw;
 }

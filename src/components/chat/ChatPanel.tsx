@@ -191,6 +191,7 @@ export function ChatPanel({
           verdict={verdict}
           isPlaying={isPlaying}
           hasMessages={messages.length > 0}
+          finished={currentPhase === 'werdykt'}
         />
       )}
     </section>

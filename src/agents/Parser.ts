@@ -879,6 +879,7 @@ export function normalizeParseResult(parsed: UntrustedJson, ctx: ParseContext): 
       answer: answerText,
       questionAsks: p.questionAsks,
       answerSpecifics: p.answerSpecifics,
+      deniesFact: claims.some((c) => c.polarity === 'denied'),
     }),
     ...(claims.length > 0 ? { claims } : {}),
     ...(admissions.length > 0 ? { admissions } : {}),

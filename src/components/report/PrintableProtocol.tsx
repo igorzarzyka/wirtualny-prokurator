@@ -2,11 +2,12 @@ import { useCallback, useMemo } from 'react';
 import { Printer, X } from 'lucide-react';
 import { getCrossWitnessCache } from '../../agents/pipeline';
 import { sessionFindings } from '../../agents/sessionFacts';
-import { assessSuspects, caseContradictions, closingStatement } from '../../lib/suspectAssessment';
+import { assessSuspects, caseContradictions, closingStatement, contradictionTally } from '../../lib/suspectAssessment';
 import { CHARGE_UNSETTLED, namesLegalArticle } from '../../lib/chargeText';
 import { computeEvidenceCoverage } from '../../lib/evidenceCoverage';
 import { evidenceLabel } from '../../lib/evidenceRefs';
 import { countLabel } from '../../lib/plural';
+import { keyRelations } from '../../lib/protocolRelations';
 import type { CaseData, LocationMention, Message, TestimonyLink, TestimonyNode, VerdictReasoning } from '../../types';
 
 interface PrintableProtocolProps {
@@ -57,6 +58,11 @@ export function PrintableProtocol({
   const contradictions = getCrossWitnessCache();
   // Ta sama lista ustaleń co w oknie werdyktu, zawsze z bieżących ustaleń sesji.
   const contradictionList = caseContradictions(sessionFindings(), caseData);
+  // Liczniki z tej samej listy co karty w oknie werdyktu.
+  const tally = contradictionTally(
+    contradictionList,
+    caseData.suspects.map((s) => s.id)
+  );
 
   const coverage = useMemo(() => computeEvidenceCoverage(caseData, messages), [caseData, messages]);
   const assessments = useMemo(
@@ -76,21 +82,18 @@ export function PrintableProtocol({
     const fromEvidence = caseData.keyEvidence
       .filter((e) => e.location)
       .map((e) => `${e.label}: ${e.location!.address} (${e.location!.lat.toFixed(4)}, ${e.location!.lng.toFixed(4)})`);
-    const fromMentions = locationMentions.map((m) => `${m.name} — wspomniane przez ${suspectName(m.suspectId)}`);
+    // Jedno miejsce to jedna pozycja, tak jak na mapie.
+    const speakers = new Map<string, string[]>();
+    for (const m of locationMentions) {
+      const who = speakers.get(m.name) ?? [];
+      if (!who.includes(suspectName(m.suspectId))) who.push(suspectName(m.suspectId));
+      speakers.set(m.name, who);
+    }
+    const fromMentions = [...speakers].map(([name, who]) => `${name} — wspomniane przez: ${who.join(', ')}`);
     return [...fromEvidence, ...fromMentions];
   }, [caseData, locationMentions, suspectName]);
 
-  const relations = useMemo(
-    () =>
-      links
-        .map((l) => {
-          const from = nodes.find((n) => n.id === l.source)?.label ?? l.source;
-          const to = nodes.find((n) => n.id === l.target)?.label ?? l.target;
-          return `${from} → ${to}`;
-        })
-        .slice(0, 60),
-    [links, nodes]
-  );
+  const relations = useMemo(() => keyRelations(links, nodes), [links, nodes]);
 
   return (
     // Na ekranie nakładka z przewijaniem, przy druku zwykły blok (inaczej PDF miałby jedną stronę).
@@ -178,7 +181,10 @@ export function PrintableProtocol({
                 <span className="block text-[11px] text-slate-600 mt-0.5">
                   {countLabel(a.questionsAsked, 'pytanie', 'pytania', 'pytań')},{' '}
                   {countLabel(a.answersGiven, 'odpowiedź', 'odpowiedzi', 'odpowiedzi')},{' '}
-                  {countLabel(a.contradictionCount, 'sprzeczność', 'sprzeczności', 'sprzeczności')}.
+                  {countLabel(tally.perSuspect[a.suspectId] ?? 0, 'sprzeczność', 'sprzeczności', 'sprzeczności')}
+                  {(tally.crossPerSuspect[a.suspectId] ?? 0) > 0 &&
+                    `, ${countLabel(tally.crossPerSuspect[a.suspectId], 'rozbieżność', 'rozbieżności', 'rozbieżności')} z innymi świadkami`}
+                  .
                   {a.unconfrontedEvidence.length > 0 &&
                     ` Nieprzedstawione dowody: ${a.unconfrontedEvidence.map((e) => e.label).join(', ')}.`}
                 </span>
@@ -249,7 +255,11 @@ export function PrintableProtocol({
               </ul>
             )}
             {relations.length > 0 && (
-              <p className="text-[11px] text-slate-600 leading-relaxed">{relations.join('; ')}</p>
+              <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-600 leading-relaxed">
+                {relations.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
             )}
           </section>
         )}

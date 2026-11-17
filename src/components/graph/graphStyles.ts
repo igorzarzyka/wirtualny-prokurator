@@ -265,20 +265,29 @@ export const allScopeStylesheet: StylesheetJson = [...stylesheet, ...ALL_SCOPE_S
 /** Najmniejszy rozmiar podpisu na ekranie w widoku całej sprawy (px): materiał i osoby / ramki. */
 export const READABLE_PX = { fact: 12, person: 15 };
 
+/** Poniżej tego powiększenia widok całej sprawy podpisuje tylko osoby i fakty z ustaleniem. */
+const QUIET_ZOOM = 0.6;
+
 /** W widoku całej sprawy podpisy rosną odwrotnie do powiększenia, od rozmiaru bazowego do 3×. */
 export function keepLabelsReadable(cy: Core, allScope: boolean): void {
   const zoom = Math.max(cy.zoom(), 0.05);
   cy.batch(() => {
     cy.nodes().forEach((n) => {
       if (!allScope) {
-        n.removeStyle('font-size text-max-width');
+        n.removeStyle('font-size text-max-width text-opacity');
         return;
       }
       const role = n.data('role');
       const person = role === 'suspect' || role === 'victim' || role === 'group';
       const base = person ? 28 : 22;
       const size = Math.min(base * 3, Math.max(base, (person ? READABLE_PX.person : READABLE_PX.fact) / zoom));
-      n.style({ 'font-size': size, ...(person ? {} : { 'text-max-width': `${Math.round(230 * (size / base))}px` }) });
+      // Fakt bez ustalenia odzywa się dopiero po przybliżeniu, żeby podpisy nie nachodziły na siebie.
+      const quiet = role === 'parsed' && zoom < QUIET_ZOOM;
+      n.style({
+        'font-size': size,
+        'text-opacity': quiet ? 0 : 1,
+        ...(person ? {} : { 'text-max-width': `${Math.round(230 * (size / base))}px` }),
+      });
     });
   });
 }

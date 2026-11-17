@@ -16,6 +16,7 @@ import {
 import { crossWitnessFactIds, elementLabel, type Findings } from './findings';
 import { factLabel, placeName } from './factLabel';
 import { minutesToTime } from './timelineMerge';
+import { truncateAtWord } from './timelineExtraction';
 
 type Testimony = Fact & { origin: Extract<Fact['origin'], { kind: 'testimony' }> };
 
@@ -339,5 +340,22 @@ export function graphFromFacts(input: FactGraphInput): FactGraph {
     n.weight = high ? 'high' : linked.has(n.id) || n.status !== 'unverified' ? 'normal' : 'low';
   }
 
+  withDistinctLabels(nodes);
   return { nodes, links };
+}
+
+/** Węzły faktów z tym samym podpisem dostają godzinę, a gdy to nie wystarcza — początek cytatu. */
+export function withDistinctLabels(nodes: TestimonyNode[]): void {
+  const byLabel = new Map<string, TestimonyNode[]>();
+  for (const n of nodes.filter((x) => x.id.startsWith('fact:'))) {
+    byLabel.set(n.label, [...(byLabel.get(n.label) ?? []), n]);
+  }
+  for (const [label, same] of byLabel) {
+    if (same.length < 2) continue;
+    same.forEach((n, i) => {
+      const ownTime = !!n.time && same.filter((x) => x.time === n.time).length === 1;
+      const quote = truncateAtWord(n.quote ?? '', 28);
+      n.label = ownTime ? `${label} (${n.time})` : quote ? `${label}: „${quote}”` : `${label} (${i + 1})`;
+    });
+  }
 }

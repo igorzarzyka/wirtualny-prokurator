@@ -20,6 +20,10 @@ import {
   presetLayout,
 } from './graphLayout';
 import { MAX_FIT_ZOOM, allScopeStylesheet, colorFor, edgeColor, keepLabelsReadable, stylesheet } from './graphStyles';
+import { truncateAtWord } from '../../lib/timelineExtraction';
+
+/** Najdłuższy podpis węzła w widoku całej sprawy. */
+const ALL_SCOPE_LABEL = 34;
 
 interface Props {
   nodes: TestimonyNode[];
@@ -76,7 +80,8 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
       els.push({
         data: {
           id: n.id,
-          label: n.label,
+          // W widoku całej sprawy krótki podpis; pełny jest w panelu po kliknięciu.
+          label: scope === 'all' ? truncateAtWord(n.label, ALL_SCOPE_LABEL) : n.label,
           role,
           scope: n.admissionScope ?? '',
           type: n.type,
@@ -132,8 +137,8 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
         // Etykiety wliczone w rozmiar węzła.
         nodeDimensionsIncludeLabels: true,
         // Mocniejsze odpychanie i dłuższe krawędzie; skupiska osób osobno (packComponents).
-        nodeSeparation: 160,
-        idealEdgeLength: 170,
+        nodeSeparation: 200,
+        idealEdgeLength: 200,
         nodeRepulsion: 70000,
         gravity: 0.12,
         gravityRange: 4,

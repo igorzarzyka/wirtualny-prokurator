@@ -187,7 +187,7 @@ body {
   animation: pulse-border-blood 2.4s ease-in-out infinite;
 }
 
-/* Pinezka mapy (BEM): kolor i rozmiar przychodzą w zmiennych CSS. */
+/* Pinezka mapy (BEM): kolor i rozmiar przychodzą w zmiennych CSS, numer odpowiada liście miejsc. */
 .map-pin {
   display: flex;
   align-items: center;
@@ -199,14 +199,36 @@ body {
   border-radius: 50% 50% 50% 0;
   transform: rotate(-45deg);
   box-shadow: 0 2px 6px rgb(0 0 0 / 60%);
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
-.map-pin__dot {
-  width: calc(var(--pin-size) / 3);
-  height: calc(var(--pin-size) / 3);
-  background: var(--color-slate-50);
-  border-radius: 50%;
+.map-pin__number {
   transform: rotate(45deg);
+  color: var(--color-slate-950);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+/* Miejsce tylko ze wzmianki: obrys w kolorze osoby. */
+.map-pin--mention {
+  background: var(--color-slate-950);
+  border: 2.5px solid var(--pin-color);
+}
+
+.map-pin--mention .map-pin__number {
+  color: var(--pin-color);
+}
+
+.map-pin--active {
+  transform: rotate(-45deg) scale(1.2);
+  box-shadow:
+    0 0 0 4px color-mix(in oklch, var(--pin-color) 35%, transparent),
+    0 2px 10px rgb(0 0 0 / 70%);
 }
 
 /* Miejsce znalezienia ciała: romb z jasnym pierścieniem, czytelny obok innych pinezek. */
@@ -221,12 +243,97 @@ body {
   box-shadow: 0 2px 10px rgb(0 0 0 / 85%);
 }
 
+.map-pin--crime.map-pin--active {
+  transform: rotate(45deg) scale(1.15);
+}
+
 .map-pin__glyph {
   transform: rotate(-45deg);
   color: var(--color-slate-50);
   font-weight: 900;
   font-size: 15px;
   line-height: 1;
+}
+
+/* Podpis pinezki po najechaniu (podwójna klasa — styl Leafleta ładuje się później). */
+.leaflet-tooltip.map-tip {
+  padding: 3px 8px;
+  background: var(--color-slate-950);
+  border: 1px solid var(--color-slate-700);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 55%);
+  color: var(--color-slate-100);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.map-tip.leaflet-tooltip-top::before {
+  border-top-color: var(--color-slate-700);
+}
+
+/* Dymek pinezki w barwach interfejsu. */
+.map-popup .leaflet-popup-content-wrapper {
+  background: var(--color-slate-950);
+  border: 1px solid var(--color-slate-700);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 60%);
+  color: var(--color-slate-200);
+}
+
+.map-popup .leaflet-popup-tip {
+  background: var(--color-slate-950);
+  border: 1px solid var(--color-slate-700);
+  box-shadow: none;
+}
+
+.map-popup .leaflet-popup-content {
+  margin: 12px 14px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-feature-settings: normal;
+  line-height: 1.4;
+  text-transform: none;
+}
+
+.map-popup a.leaflet-popup-close-button {
+  color: var(--color-slate-500);
+}
+
+.map-popup a.leaflet-popup-close-button:hover {
+  color: var(--color-slate-100);
+}
+
+.map-popup__body {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+/* Przyciski powiększenia i atrybucja na ciemnym tle. */
+.case-map .leaflet-bar {
+  border: 1px solid var(--color-slate-700);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 45%);
+}
+
+.case-map .leaflet-bar a {
+  background: var(--color-slate-950);
+  border-bottom-color: var(--color-slate-800);
+  color: var(--color-slate-200);
+}
+
+.case-map .leaflet-bar a:hover {
+  background: var(--color-slate-800);
+  color: var(--color-slate-50);
+}
+
+/* Leaflet stylizuje atrybucję selektorem `.leaflet-container …`, stąd dłuższy selektor. */
+.case-map .leaflet-container .leaflet-control-attribution {
+  background: rgb(0 0 0 / 60%);
+  color: var(--color-slate-400);
+}
+
+.case-map .leaflet-container .leaflet-control-attribution a {
+  color: var(--color-slate-200);
 }
 
 /* Kreskowanie twierdzenia obalonego na osi czasu. */
@@ -238,9 +345,9 @@ body {
   background-image: repeating-linear-gradient(135deg, rgb(212 113 107 / 50%) 0 2px, transparent 2px 4px);
 }
 
-/* Kafle mapy przygaszone, żeby pasowały do ciemnego interfejsu. */
-.leaflet-tile-pane {
-  filter: saturate(0.55) brightness(0.9) sepia(0.12);
+/* Kafle w odwróconych barwach: ciemne tło jak interfejs, jasne nazwy ulic. */
+.case-map .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.9) saturate(0.5);
 }
 
 /* Druk protokołu: bez obcinania treści i bez ciemnego tła. */

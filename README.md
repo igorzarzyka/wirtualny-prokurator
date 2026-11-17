@@ -49,7 +49,7 @@ porcie 5000).
 
 - `npm run dev` — serwer deweloperski frontendu
 - `npm run build` — build produkcyjny do `dist/`
-- `npm run test` — testy jednostkowe frontendu (Vitest)
+- `npm run test` — testy jednostkowe i integracyjne frontendu (Vitest, folder `tests/`)
 - `npm run lint` — wszystkie lintery: typy (tsc), ESLint, Stylelint i HTMLHint
 - `npm run format` / `npm run format:check` — formatowanie Prettierem
 - `pytest server/` — testy backendu Flask (wymaga aktywnego `venv`)
@@ -81,7 +81,15 @@ server/                backend Flask
   config.py            stałe i ustawienia z .env
   llm_service.py       walidacja żądań i wywołanie dostawcy modelu
   routes.py            endpointy /api/llm i serwowanie dist/
-  test_app.py          testy backendu
+  tests/               testy backendu (pytest)
+    conftest.py        wspólne fixture: aplikacja testowa i klient
+    unit/              testy jednostkowe (bez Flaska i HTTP)
+    integration/       testy endpointów przez klienta testowego Flaska
+
+tests/                 testy frontendu (Vitest), osobno od kodu aplikacji
+  unit/                testy jednostkowe silnika i agentów
+  integration/         testy z atrapą zewnętrznej usługi (model, geokoder, pamięć przeglądarki)
+  fixtures/            wspólne dane testowe
 
 src/
   App.tsx              stan sesji i pętla przesłuchania
