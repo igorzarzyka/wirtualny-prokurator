@@ -202,7 +202,7 @@ function confrontationCountTo(messages: Message[], suspectId: string): number {
 }
 
 /** Osoba z najmniejszą liczbą konfrontacji (remis rozstrzyga kolejność w sprawie). */
-export function leastConfrontedSuspectId(
+function leastConfrontedSuspectId(
   candidateIds: string[],
   messages: Message[],
   caseData: CaseData
@@ -385,11 +385,11 @@ export function evasiveFallback(messages: Message[], answerId: string): string {
     .trim();
   if (!core) return 'proszę odpowiedzieć wprost na wcześniejsze pytanie — dotychczasowa odpowiedź go nie dotyczyła.';
   const clipped = core.length > 220 ? `${core.slice(0, 220).replace(/\s+\S*$/, '')}…` : core;
-  return `wracam do pytania: „${clipped}". Proszę odpowiedzieć na nie wprost.`;
+  return `wracam do pytania: „${clipped}”. Proszę odpowiedzieć na nie wprost.`;
 }
 
 /** Ile ostatnich pytań z rzędu poszło do tej samej osoby. */
-export function consecutiveQuestionRun(messages: Message[]): { suspectId: string | null; length: number } {
+function consecutiveQuestionRun(messages: Message[]): { suspectId: string | null; length: number } {
   const targets = (messages ?? []).filter((m) => m.sender === 'prosecutor' && !m.isAdmonition).map((m) => m.suspectId);
   const who = targets[targets.length - 1];
   if (!who) return { suspectId: null, length: 0 };
@@ -486,7 +486,7 @@ export function freshCrack(
       targetSuspectId: target.id,
       questionText: composeQuestion(
         formalAddress(target),
-        `powiedział${g.panPani === 'Pani' ? 'a' : ''} ${g.panPani}: „${admission.quote}". Proszę dokładnie opisać, kiedy i jak do tego doszło oraz co działo się bezpośrednio przedtem i potem.`
+        `powiedział${g.panPani === 'Pani' ? 'a' : ''} ${g.panPani}: „${admission.quote}”. Proszę dokładnie opisać, kiedy i jak do tego doszło oraz co działo się bezpośrednio przedtem i potem.`
       ),
       focusKind: 'admission_gap',
       focusRef: last.id,
@@ -699,9 +699,9 @@ export function pickProsecutorAction(
                 const mine = conflict.statementA.suspectId === target.id ? conflict.statementA : conflict.statementB;
                 const other = conflict.statementA.suspectId === target.id ? conflict.statementB : conflict.statementA;
                 const otherName = caseData.suspects.find((s) => s.id === other.suspectId)?.fullName ?? 'inna osoba';
-                return `${g.panPani} zeznał${g.panPani === 'Pani' ? 'a' : ''}: „${mine.text}", a ${otherName} zeznał${
+                return `${g.panPani} zeznał${g.panPani === 'Pani' ? 'a' : ''}: „${mine.text}”, a ${otherName} zeznał${
                   caseData.suspects.find((s) => s.id === other.suspectId)?.gender === 'F' ? 'a' : ''
-                }: „${other.text}". Jak ${g.panPani} to wyjaśnia?`;
+                }: „${other.text}”. Jak ${g.panPani} to wyjaśnia?`;
               })()
             : thread.kind === 'evasive'
               ? evasiveFallback(messages, thread.ref)

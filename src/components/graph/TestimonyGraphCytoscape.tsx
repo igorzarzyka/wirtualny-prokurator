@@ -77,6 +77,8 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
     const els: ElementDefinition[] = [];
     for (const n of nodes) {
       const role = nodeRole(n, caseData);
+      // Widok całej sprawy: węzeł jednej osoby leży w jej ramce.
+      const group = scope === 'all' ? groupOf(n, caseData) : null;
       els.push({
         data: {
           id: n.id,
@@ -87,8 +89,7 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
           type: n.type,
           bg: colorFor(n, caseData, role),
           weight: n.weight ?? '',
-          // Widok całej sprawy: węzeł jednej osoby leży w jej ramce.
-          ...(scope === 'all' && groupOf(n, caseData) ? { parent: groupOf(n, caseData) } : {}),
+          ...(group ? { parent: group } : {}),
         },
       });
     }
@@ -520,7 +521,7 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
                       ? 'Przyznanie się do elementu czynu: '
                       : 'Przyznanie się do czynu: '}
                   </span>
-                  {activeNode.quote ? `„${activeNode.quote}"` : '—'}
+                  {activeNode.quote ? `„${activeNode.quote}”` : '—'}
                 </p>
               )}
               {(activeNode.refutesClaimOf ?? []).length > 0 && (
@@ -532,7 +533,7 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
                 </p>
               )}
               {role !== 'admission' && activeNode.type !== 'evidence' && activeNode.quote && (
-                <p className="text-[12px] text-slate-300 italic leading-snug mb-0.5">„{activeNode.quote}"</p>
+                <p className="text-[12px] text-slate-300 italic leading-snug mb-0.5">„{activeNode.quote}”</p>
               )}
               {role === 'contradiction' && !(activeNode.refutesClaimOf ?? []).length && (
                 <p className="text-[12px] text-blood-400/90">
@@ -569,6 +570,8 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
         <EmptyStateOverlay>Oczekiwanie na zeznania…</EmptyStateOverlay>
       ) : (
         <CytoscapeComponent
+          // Każdy zakres ma własną instancję: usunięcie ramki osoby usuwa też węzły w niej.
+          key={scope}
           elements={elements}
           style={{ width: '100%', height: '100%', background: 'transparent' }}
           stylesheet={scope === 'all' ? allScopeStylesheet : stylesheet}
@@ -576,6 +579,8 @@ export const TestimonyGraphCytoscape: React.FC<Props> = ({
           cy={(cy) => {
             if (cyRef.current === cy) return;
             cyRef.current = cy;
+            // Nowa instancja dostaje układ od zera, bez animacji.
+            lastLayoutSignature.current = '';
             attachEvents(cy);
           }}
           wheelSensitivity={0.2}

@@ -6,7 +6,7 @@ import { deathWindowSpan, onAxis, timeAxis } from './facts';
 import { crossWitnessFactIds, type Findings } from './findings';
 
 /** Fakty z jakimkolwiek ustaleniem. */
-export function findingFactIds(f: Findings): Set<string> {
+function findingFactIds(f: Findings): Set<string> {
   return new Set([
     ...f.lies.flatMap((l) => [l.claimId, l.basisFactId, ...(l.factIds ?? [])]),
     ...f.crossWitness.flatMap((c) => crossWitnessFactIds(c)),

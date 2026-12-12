@@ -66,7 +66,7 @@ describe('timeToPercent / isInRange', () => {
 });
 
 describe('assignLanes — brak kolizji i kompletność', () => {
-  const scenarios: Array<{ name: string; events: LaneInput[]; opts: LaneOptions }> = [
+  const scenarios: Array<{ name: string; events: LaneInput[]; opts: LaneOptions & { laneCount: number } }> = [
     {
       name: 'rzadkie zdarzenia co 40 min',
       events: run(18 * 60, 40, 5),
@@ -205,7 +205,7 @@ describe('assignLanes — szerokość liczona dla każdej etykiety osobno', () =
 });
 
 describe('assignLanes — kiście i klastry', () => {
-  const denseOpts: LaneOptions = {
+  const denseOpts: LaneOptions & { laneCount: number } = {
     startHour: 18,
     endHour: 21,
     widthPx: 800,

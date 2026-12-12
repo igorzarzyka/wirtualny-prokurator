@@ -90,7 +90,7 @@ export function contradictionTally(list: CaseContradiction[], suspectIds: string
   return { perSuspect, total: Object.values(perSuspect).reduce((a, b) => a + b, 0), crossPerSuspect, crossTotal };
 }
 
-export function contradictionDetails(
+function contradictionDetails(
   nodes: TestimonyNode[],
   messages: Message[],
   caseData: CaseData,
@@ -116,7 +116,7 @@ export function contradictionDetails(
 }
 
 /** Węzły oczyszczające osobę: przypisane po `outcomeBy`, a gdy go brak — po podmiocie faktu. */
-export function exculpatoryFor(nodes: TestimonyNode[], suspectId: string): TestimonyNode[] {
+function exculpatoryFor(nodes: TestimonyNode[], suspectId: string): TestimonyNode[] {
   return (nodes ?? []).filter(
     (n) =>
       n.polarity === 'exculpatory' &&
@@ -280,7 +280,7 @@ function lieOwner(
 }
 
 /** Jak nazwać przyznanie w raporcie — wspólne dla wszystkich zdań. */
-export function admissionScopePhrase(actAdmitted: boolean): string {
+function admissionScopePhrase(actAdmitted: boolean): string {
   return actAdmitted ? 'do czynu' : 'do elementu czynu';
 }
 

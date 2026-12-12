@@ -309,7 +309,7 @@ function genderOf(person: NamedPerson): Gender {
 }
 
 /** Imię i nazwisko w danym przypadku; przy niepewnej odmianie — forma ze sprawy. */
-export function nameInCase(person: NamedPerson, nameCase: NameCase): string {
+function nameInCase(person: NamedPerson, nameCase: NameCase): string {
   if (nameCase === 'gen') return genitiveOf(person.fullName, genderOf(person)) ?? person.fullName;
   if (nameCase === 'acc') return accusativeOf(person.fullName, genderOf(person)) ?? person.fullName;
   return person.fullName;
@@ -319,12 +319,7 @@ const lastWord = (before: string): string =>
   (before.match(new RegExp(`([${LETTER}-]+)\\s*$`))?.[1] ?? '').toLowerCase();
 
 /** Przypadek wymagany w miejscu identyfikatora osoby. */
-export function caseAt(
-  text: string,
-  start: number,
-  end: number,
-  previous?: { nameCase: NameCase; end: number }
-): NameCase {
+function caseAt(text: string, start: number, end: number, previous?: { nameCase: NameCase; end: number }): NameCase {
   const before = text.slice(0, start);
   if (/^\s*$/.test(before) || /[.!?:;—–(\n"„,]\s*$/.test(before)) return 'nom';
   const word = lastWord(before);

@@ -1,145 +1,121 @@
 # Wirtualny Prokurator
 
-Projekt do pracy inżynierskiej. Aplikacja symuluje przesłuchanie trzech podejrzanych w sprawie o zabójstwo. Prokuratora steruje model językowy (Llama 3.3 70B), użytkownik wciela się w podejrzanych i odpowiada na pytania.
+Aplikację zrobiłem w ramach pracy inżynierskiej „Narzędzie do wspierania pracy śledczych z wykorzystaniem AI”.
+Prowadzi symulowane przesłuchanie świadków w sprawie o zabójstwo, porównuje ich zeznania z dowodami i ze sobą
+nawzajem, a na końcu przygotowuje projekt aktu oskarżenia z uzasadnieniem.
 
-W trakcie sesji rośnie graf dowodowy i oś czasu zdarzeń. Po wszystkich konfrontacjach prokurator wydaje akt oskarżenia z uzasadnieniem.
+## Co potrafi
 
-## Stack
+- prowadzi przesłuchanie w fazach: pouczenie, swobodna wypowiedź, pytania szczegółowe, konfrontacja z dowodami
+  i werdykt, w kolejności takiej jak w KPK,
+- odpowiedzi świadków można wpisywać samemu albo puścić tryb automatyczny, w którym odgrywa ich model na podstawie
+  scenariusza sprawy,
+- z każdej odpowiedzi wyciąga fakty z dosłownymi cytatami i na bieżąco pokazuje kłamstwa obalone dowodem, zmiany
+  wersji, rozbieżności między świadkami, potwierdzone alibi i przyznania się,
+- pokazuje sprawę na grafie zeznań, osi czasu i mapie,
+- na koniec daje raport ze stanowiskiem wobec każdej osoby i protokół do druku,
+- ma edytor spraw (formularz albo JSON), więc można dodać własną sprawę.
 
-- Frontend: React 19 + TypeScript + Vite, Tailwind CSS
-- Backend: Flask (Python) — jedyne miejsce, gdzie żyje klucz API (`server/`)
-- Llama 3.3 70B (pytania prokuratora, parser encji, analiza krzyżowa, werdykt) — przez OpenRouter lub Groq
-- Llama 3.1 8B (klasyfikacja odpowiedzi)
+## Jak to działa
 
-## Jak uruchomić
+Główna zasada to „model czyta, kod rozumuje”. Model językowy (Llama 3.3 70B) zamienia zeznania i opisy dowodów na
+krótkie fakty z cytatem, a kod sprawdza każde pole faktu z tekstem, z którego pochodzi. Sprzeczności wyznacza już
+zwykły kod (silnik ustaleń w `src/lib/findings.ts`), więc te same fakty zawsze dają ten sam wynik. Mniejszy model
+(Llama 3.1 8B) robi tylko proste klasyfikacje, np. czy odpowiedź jest na temat.
 
-Trzeba mieć Node.js oraz Python 3.11+. Aplikacja to dwa osobne procesy: frontend (Vite) i
-backend (Flask) — uruchamiane w dwóch terminalach.
+Klucz API jest tylko na serwerze Flask. Przeglądarka wysyła zapytania do serwera, a ten przekazuje je dalej do
+OpenRouter (albo Groq).
 
-W pliku `.env` (w korzeniu repo) wpisać klucz do OpenRouter lub Groq:
+## Wymagania
+
+- Node.js 20 lub nowszy
+- Python 3.11 lub nowszy
+- klucz API do OpenRouter albo Groq
+
+## Uruchomienie
+
+Najpierw skopiuj plik `.env.example` jako `.env` i wpisz w nim swój klucz:
 
 ```
-OPENROUTER_API_KEY=sk-or-v1-...
+OPENROUTER_API_KEY=twój-klucz
 ```
 
-**Terminal 1 — frontend:**
+Potem w jednym terminalu uruchom frontend:
 
 ```
 npm install
 npm run dev
 ```
 
-**Terminal 2 — backend:**
+a w drugim serwer:
 
 ```
 cd server
 python -m venv venv
-venv\Scripts\activate       # Linux/macOS: source venv/bin/activate
+venv\Scripts\activate
 pip install -r requirements.txt
 python app.py
 ```
 
-Tryb debugowania Flaska (automatyczne przeładowanie, szczegóły błędów) włącza `FLASK_DEBUG=1` w `.env` —
-tylko lokalnie, domyślnie jest wyłączony.
+Na Linuxie i macOS środowisko włącza się przez `source venv/bin/activate`.
 
-Aplikacja będzie pod `http://localhost:3000` (Vite przekazuje żądania `/api/*` do Flaska na
-porcie 5000).
+Aplikacja działa pod adresem http://localhost:3000. Vite przekazuje zapytania `/api` do Flaska na porcie 5000.
 
-## Skrypty
+Wersję produkcyjną buduje się przez `npm run build`. Wtedy wystarczy samo `python server/app.py`, bo Flask
+serwuje zbudowany frontend z folderu `dist/` i API na jednym porcie (5000).
 
-- `npm run dev` — serwer deweloperski frontendu
-- `npm run build` — build produkcyjny do `dist/`
-- `npm run test` — testy jednostkowe i integracyjne frontendu (Vitest, folder `tests/`)
-- `npm run lint` — wszystkie lintery: typy (tsc), ESLint, Stylelint i HTMLHint
-- `npm run format` / `npm run format:check` — formatowanie Prettierem
-- `pytest server/` — testy backendu Flask (wymaga aktywnego `venv`)
+Po dopisaniu `?debug=1` do adresu aplikacja pokazuje zużycie tokenów i przycisk „Eksport faktów”, który zapisuje
+fakty, ustalenia i protokół sesji do pliku JSON.
 
-## Standardy kodu
+## Testy i sprawdzanie kodu
 
-| Część             | Narzędzia                                   | Konfiguracja                       |
-| ----------------- | ------------------------------------------- | ---------------------------------- |
-| TypeScript, React | ESLint (typescript-eslint, react-hooks)     | `eslint.config.js`                 |
-| CSS               | Stylelint (standard, klasy w konwencji BEM) | `.stylelintrc.json`                |
-| HTML              | HTMLHint                                    | `.htmlhintrc`                      |
-| Formatowanie      | Prettier                                    | `.prettierrc`                      |
-| Python            | Black, isort, Flake8, mypy (strict)         | `server/pyproject.toml`, `.flake8` |
+Frontend:
 
-Narzędzia Pythona instaluje `pip install -r server/requirements-dev.txt`, a uruchamia się je z katalogu `server/`:
-`black . && isort . && flake8 && mypy .`. Polecane rozszerzenia VS Code są w `.vscode/extensions.json`.
+```
+npm test
+npm run lint
+npm run format:check
+```
 
-W produkcji (po `npm run build`) samo `python server/app.py` obsługuje zarówno statyczny
-frontend z `dist/`, jak i API — jeden proces, jeden port.
+`npm run lint` sprawdza typy (TypeScript w trybie strict), ESLint, Stylelint i HTMLHint.
+
+Serwer (z folderu `server`):
+
+```
+pip install -r requirements-dev.txt
+pytest
+black --check . && isort --check-only . && flake8 && mypy .
+```
+
+Testy nie łączą się z prawdziwym modelem ani z innymi usługami. Odpowiedzi modelu, geokodera i pamięci przeglądarki
+są w nich podstawione, więc wszystko działa bez klucza i nic nie kosztuje.
 
 ## Struktura
 
 ```
-index.html             dokument HTML z metatagami (opis, Open Graph)
-public/                pliki statyczne (ikona)
-
-server/                backend Flask
-  app.py               fabryka aplikacji i uruchomienie
-  config.py            stałe i ustawienia z .env
-  llm_service.py       walidacja żądań i wywołanie dostawcy modelu
-  routes.py            endpointy /api/llm i serwowanie dist/
-  tests/               testy backendu (pytest)
-    conftest.py        wspólne fixture: aplikacja testowa i klient
-    unit/              testy jednostkowe (bez Flaska i HTTP)
-    integration/       testy endpointów przez klienta testowego Flaska
-
-tests/                 testy frontendu (Vitest), osobno od kodu aplikacji
-  unit/                testy jednostkowe silnika i agentów
-  integration/         testy z atrapą zewnętrznej usługi (model, geokoder, pamięć przeglądarki)
-  fixtures/            wspólne dane testowe
-
 src/
-  App.tsx              stan sesji i pętla przesłuchania
-  main.tsx             punkt wejścia React
-  types.ts             wspólne typy
-  index.css            paleta, czcionki i style globalne (Tailwind)
-
-  agents/              kod LLM
-    llmClient.ts            klient HTTP do serwera
-    pipeline.ts             maszyna stanów — decyduje, co dalej
-    Prosecutor.ts           pytania prokuratora
-    Parser.ts               fakty z odpowiedzi świadka
-    FactJudge.ts            co świadek już powiedział
-    InsultCheck.ts          wulgaryzmy i bełkot
-    VerdictReasoner.ts      uzasadnienie werdyktu
-
-  cases/               sprawy wbudowane
-  hooks/               hooki Reacta (biblioteka spraw)
-  lib/                 silnik faktów i funkcje pomocnicze
-
-  components/
-    splash/            ekran wyboru sprawy
-    session/           nagłówek sesji, panel grafu i mapy
-    chat/              rozmowa, profil świadka, pole odpowiedzi
-    graph/             graf zeznań (style i układ osobno)
-    map/               mapa sprawy
-    timeline/          oś czasu zdarzeń
-    report/            okno werdyktu, raport i protokół do druku
-    editor/            edytor spraw
-    common/            elementy wspólne
+  agents/       to, co rozmawia z modelem: prokurator, odczyt faktów, werdykt i maszyna stanów (pipeline.ts)
+  lib/          silnik ustaleń i reszta logiki bez modelu: fakty, relacje, oś czasu, raport, język polski
+  components/   interfejs: wybór sprawy, rozmowa, graf, mapa, oś czasu, raport i edytor spraw
+  cases/        sprawy wbudowane
+  hooks/        biblioteka spraw zapisana w przeglądarce
+tests/          testy jednostkowe i integracyjne frontendu
+server/         serwer Flask, który pośredniczy w zapytaniach do modelu, i jego testy
 ```
 
-## Jak działa przesłuchanie
+## Sprawy wbudowane
 
-Sesja przechodzi przez fazy zgodne z KPK:
+W aplikacji są trzy sprawy: „Sprawa Olimpia”, „Dom, który pamiętał” i „Sprawa Rybały”. Wszystkie osoby i dowody
+są w nich zmyślone. Dwie ostatnie luźno nawiązują do zdarzeń opisywanych w mediach, ale wziąłem z nich tylko ogólny
+przebieg.
 
-1. **Pouczenie** - art. 300 KPK dla każdego podejrzanego
-2. **Swobodna wypowiedź** - każdy opowiada własnymi słowami
-3. **Pytania szczegółowe** - prokurator drąży to co świadek powiedział
-4. **Konfrontacja** - prokurator prezentuje dowody i konfrontuje świadków
-5. **Werdykt** - akt oskarżenia z uzasadnieniem
+## Ograniczenia
 
-W każdej turze użytkownik wpisuje odpowiedź podejrzanego ręcznie. Prokurator analizuje co świadek powiedział i dobiera kolejne pytanie.
+To prototyp do pracy dyplomowej, a nie narzędzie dla prawdziwych śledczych.
 
-## Sprawa demonstracyjna
-
-W aplikacji jest jedna sprawa - "Sprawa Olimpia" w `src/cases/olimpia.ts`. Trzech podejrzanych:
-
-- Joanna Nowak - żona ofiary (mówi prawdę)
-- Tomasz Bryk - szef kuchni restauracji (mówi prawdę)
-- Artur Lis - wspólnik biznesowy (kłamie)
-
-Zadaniem prokuratora jest wykryć, który podejrzany kłamie i postawić mu zarzut.
+- Sesja się nie zapisuje, odświeżenie strony ją kończy.
+- W jednej sprawie mogą być najwyżej cztery przesłuchiwane osoby.
+- Treść zeznań trafia do zewnętrznego dostawcy modelu.
+- Ustalenia aplikacji to wskazówki do sprawdzenia, a nie ocena prawna. Każde ma cytat, żeby dało się je
+  zweryfikować w źródle.
+- Aplikacja działa tylko po polsku i odwzorowuje polską procedurę karną.

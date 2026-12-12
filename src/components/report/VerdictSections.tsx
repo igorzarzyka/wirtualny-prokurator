@@ -76,7 +76,7 @@ export function VerdictSections({ reasoning, caseData }: { reasoning: VerdictRea
                 <span className="mx-1.5 text-[11.5px] px-1.5 py-0.5 rounded border text-blood-300 border-blood-500/50">
                   do czynu
                 </span>
-                <span className="text-slate-200 italic">„{a.statement}"</span>
+                <span className="text-slate-200 italic">„{a.statement}”</span>
               </li>
             ))}
           </ul>
@@ -87,7 +87,7 @@ export function VerdictSections({ reasoning, caseData }: { reasoning: VerdictRea
                 {elements.map((a, i) => (
                   <li key={`el-${i}`} className="text-[13px] leading-relaxed border-l-2 border-amber-500/40 pl-3">
                     {a.label && <span className="font-bold text-amber-100">{a.label}: </span>}
-                    <span className="text-slate-300 italic">„{a.statement}"</span>
+                    <span className="text-slate-300 italic">„{a.statement}”</span>
                     {!acts.some((x) => x.suspectId === a.suspectId) && (
                       <span className="text-slate-500"> — {nameOf(a.suspectId)}</span>
                     )}
@@ -106,7 +106,7 @@ export function VerdictSections({ reasoning, caseData }: { reasoning: VerdictRea
                   <li key={`co-${i}`} className="text-[13px] leading-relaxed flex gap-2">
                     <span className="text-emerald-400 shrink-0">✓</span>
                     <span>
-                      <span className="text-slate-300 italic">„{c.said}"</span>
+                      <span className="text-slate-300 italic">„{c.said}”</span>
                       <span className="text-slate-500"> — {evidenceLabel(caseData, c.evidenceId)}: </span>
                       <span className="text-slate-400">{c.basis}</span>
                     </span>
@@ -212,7 +212,7 @@ export function VerdictSections({ reasoning, caseData }: { reasoning: VerdictRea
             {versionChanges.map((l, i) => (
               <li key={i} className="text-[13px] leading-relaxed border-l-2 border-amber-500/40 pl-3">
                 <span className="font-bold text-amber-200">{nameOf(l.suspectId)}</span>
-                <span className="text-slate-300"> — wcześniej: „{l.statement}"</span>
+                <span className="text-slate-300"> — wcześniej: „{l.statement}”</span>
                 <p className="text-slate-400 text-[12.5px] mt-0.5">{l.evidenceContradicting}</p>
               </li>
             ))}
@@ -304,7 +304,7 @@ function LieItem({ lie }: { lie: VerdictReasoning['detectedLies'][number] }) {
   return (
     <li className="text-[13px] leading-relaxed border-l-2 border-blood-500/40 pl-3">
       <p className="text-blood-200">
-        <span className="text-blood-500 font-bold">✗ </span>„{lie.statement}"
+        <span className="text-blood-500 font-bold">✗ </span>„{lie.statement}”
         {lie.relevance && (
           <span
             className={cn(

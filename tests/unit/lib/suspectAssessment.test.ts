@@ -851,7 +851,7 @@ describe('caseContradictions — licznik i sekcja sprzeczności to ta sama lista
     expect(list[0]).toMatchObject({
       label: 'Wersja obalona dowodem',
       said: '„Byłem w domu”',
-      basis: 'Dowód „Nagranie z kamery": wejście 21:35',
+      basis: 'Dowód „Nagranie z kamery”: wejście 21:35',
     });
     expect(list[2]).toMatchObject({
       label: 'Dwie wykluczające się wersje',

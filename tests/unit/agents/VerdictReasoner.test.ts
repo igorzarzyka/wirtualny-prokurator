@@ -284,7 +284,7 @@ describe('normalizeVerdictReasoning', () => {
       caseData(),
       { messages, motives: [{ suspectId: 'S1', quote: 'wyśmiał mnie, kiedy mówiłem o udziałach w firmie' }] }
     );
-    expect(v.motive).toBe('Kamil Grabowski sam wskazał powód: „wyśmiał mnie, kiedy mówiłem o udziałach w firmie".');
+    expect(v.motive).toBe('Kamil Grabowski sam wskazał powód: „wyśmiał mnie, kiedy mówiłem o udziałach w firmie”.');
   });
 
   it('jawne „skłamałam" bez ustalenia treści NIE jest kłamstwem z zaślepką — trafia do podstawy wskazania; z ustaleniem — nie dubluje go', () => {
@@ -295,7 +295,7 @@ describe('normalizeVerdictReasoning', () => {
     });
     expect(bare.detectedLies).toEqual([]);
     expect(bare.justification).toContain(
-      'Ewa Nowicka sama przyznała, że wcześniej nie mówiła prawdy: „Dobrze, skłamałam"'
+      'Ewa Nowicka sama przyznała, że wcześniej nie mówiła prawdy: „Dobrze, skłamałam”'
     );
     const covered = normalizeVerdictReasoning({ accusedId: 'S1', detectedLies: [] }, caseData(), {
       messages,
@@ -328,7 +328,7 @@ describe('normalizeVerdictReasoning', () => {
       { messages, findings: findings({ lies: [engineLie({ suspectId: 'S2', relevance: 'charge' })] }) }
     );
     expect(v.detectedLies).toEqual([
-      expect.objectContaining({ relevance: 'charge', evidenceContradicting: 'Dowód „Zapis portiera": Wejście 20:40.' }),
+      expect.objectContaining({ relevance: 'charge', evidenceContradicting: 'Dowód „Zapis portiera”: Wejście 20:40.' }),
     ]);
   });
 
@@ -399,7 +399,7 @@ describe('normalizeVerdictReasoning', () => {
       motives: [{ suspectId: 'S1', quote: 'przekazał je komu innemu, a mnie pominął', kind: 'conflict' }],
     });
     expect(v.motiveSource).toBe('own_words');
-    expect(v.motive).toBe('Kamil Grabowski sam wskazał powód: „przekazał je komu innemu, a mnie pominął".');
+    expect(v.motive).toBe('Kamil Grabowski sam wskazał powód: „przekazał je komu innemu, a mnie pominął”.');
   });
 
   it('wzmianka o łagodniejszym przepisie w prozie NIE wycisza uwagi — wycisza ją tylko przyjęta kwalifikacja', () => {
@@ -432,7 +432,7 @@ describe('normalizeVerdictReasoning', () => {
       ],
     });
     expect(v.motive).toBe(
-      'Kamil Grabowski sam wskazał powód: „zrobiłem to, bo mnie upokorzył"; „kłóciliśmy się o firmę od lat".'
+      'Kamil Grabowski sam wskazał powód: „zrobiłem to, bo mnie upokorzył”; „kłóciliśmy się o firmę od lat”.'
     );
   });
 
@@ -445,7 +445,7 @@ describe('normalizeVerdictReasoning', () => {
         { suspectId: 'S1', quote: 'kłóciliśmy się o firmę od lat', kind: 'conflict' },
       ],
     });
-    expect(v.motive).toBe('Kamil Grabowski sam wskazał powód: „kłóciliśmy się o firmę od lat".');
+    expect(v.motive).toBe('Kamil Grabowski sam wskazał powód: „kłóciliśmy się o firmę od lat”.');
   });
 
   it('powód z odpowiedzi o SPORZE z ofiarą (co osoba w nim traciła) jest motywem — także bez opisu czynu w tej odpowiedzi', () => {
@@ -469,7 +469,7 @@ describe('normalizeVerdictReasoning', () => {
       ],
     });
     expect(v.motive).toBe(
-      'Kamil Grabowski sam wskazał powód: „Bez nich tracę firmę i dom"; „kłóciliśmy się o firmę od lat".'
+      'Kamil Grabowski sam wskazał powód: „Bez nich tracę firmę i dom”; „kłóciliśmy się o firmę od lat”.'
     );
   });
 
@@ -562,8 +562,8 @@ describe('normalizeVerdictReasoning', () => {
     });
     expect(v.logicalChain).toEqual([
       'Zgon: Jan Ofiara, okno czasowe 21:00–22:00, miejsce: biuro prezesa.',
-      'Kamil Grabowski przyznał się do czynu: „Uderzyłem go statuetką".',
-      'Kamil Grabowski: „Nie dotykałem statuetki” — wbrew dowodowi „Odcisk na statuetce".',
+      'Kamil Grabowski przyznał się do czynu: „Uderzyłem go statuetką”.',
+      'Kamil Grabowski: „Nie dotykałem statuetki” — wbrew dowodowi „Odcisk na statuetce”.',
       'Wniosek: ustalenia powyżej wskazują osobę — Kamil Grabowski.',
     ]);
   });
@@ -683,7 +683,7 @@ describe('normalizeVerdictReasoning', () => {
       messages,
       motives: [{ suspectId: 'S1', quote: 'chodziło o udziały w firmie', kind: 'conflict' }],
     });
-    expect(v.motive).toBe('Kamil Grabowski sam wskazał powód: „chodziło o udziały w firmie".');
+    expect(v.motive).toBe('Kamil Grabowski sam wskazał powód: „chodziło o udziały w firmie”.');
   });
 
   it('kłamstwo wyprowadzone przez silnik jest oznaczone jako ustalenie, a nie ocena analizy', () => {
@@ -717,7 +717,7 @@ describe('normalizeVerdictReasoning', () => {
       { messages, claims: [conflict] }
     );
     expect(inferred.motiveSource).toBe('inferred');
-    expect(inferred.motive).toContain('Podstawa w protokole (Ewa Nowicka): „kłócili się o pieniądze od miesięcy"');
+    expect(inferred.motive).toContain('Podstawa w protokole (Ewa Nowicka): „kłócili się o pieniądze od miesięcy”');
     const own = normalizeVerdictReasoning({ accusedId: 'S1', motive: 'Spór o udziały w firmie.' }, caseData(), {
       messages,
       motives: [{ suspectId: 'S1', quote: 'wyśmiał mnie, kiedy mówiłem o udziałach w firmie' }],
@@ -820,7 +820,7 @@ describe('normalizeVerdictReasoning', () => {
     );
     expect(v.perSuspect).toEqual([
       { suspectId: 'S1', standing: 'accused', summary: 'Wskazanie — kłamstwa dotyczące czynu: 1.' },
-      { suspectId: 'S2', standing: 'cleared', summary: 'Wersję potwierdza alibi — dowód „Zapis portiera".' },
+      { suspectId: 'S2', standing: 'cleared', summary: 'Wersję potwierdza alibi — dowód „Zapis portiera”.' },
     ]);
   });
 
@@ -917,7 +917,7 @@ describe('normalizeVerdictReasoning', () => {
     expect(v.accusedName).toBe('Kamil Grabowski');
     expect(v.decisionSource).toBe('admission_rule');
     expect(v.analysisFailed).toBeUndefined();
-    expect(v.justification).toContain('Kamil Grabowski przyznał się do czynu: „Uderzyłem go statuetką"');
+    expect(v.justification).toContain('Kamil Grabowski przyznał się do czynu: „Uderzyłem go statuetką”');
     expect(v.charge).toContain('do ustalenia');
     expect(v.chargeRationale).not.toBe('');
   });
@@ -1061,7 +1061,7 @@ describe('podstawa wskazania — z ustaleń silnika, nie z prozy modelu', () => 
     );
     expect(v.justification.startsWith('Podstawa wskazania (ustalenia z protokołu):')).toBe(true);
     expect(v.justification).toContain(
-      'Twierdzeniu „Nie dotykałem statuetki” przeczy dowód „Odcisk na statuetce" (dotyczy czynu).'
+      'Twierdzeniu „Nie dotykałem statuetki” przeczy dowód „Odcisk na statuetce” (dotyczy czynu).'
     );
     expect(v.justification).toContain('Ocena prokuratora: Odcisk palca na statuetce obciąża podejrzanego.');
   });
@@ -1092,10 +1092,10 @@ describe('podstawa wskazania, łańcuch i opis osoby mówią to samo', () => {
       { messages, retractions: [{ suspectId: 'S1', quote: 'Nie będę zaprzeczał' }] }
     );
     expect(v.justification).toContain(
-      'Kamil Grabowski sam przyznał, że wcześniej nie mówił prawdy: „Nie będę zaprzeczał"'
+      'Kamil Grabowski sam przyznał, że wcześniej nie mówił prawdy: „Nie będę zaprzeczał”'
     );
     expect(v.logicalChain).toContain(
-      'Kamil Grabowski sam przyznał, że wcześniej nie mówił prawdy: „Nie będę zaprzeczał".'
+      'Kamil Grabowski sam przyznał, że wcześniej nie mówił prawdy: „Nie będę zaprzeczał”.'
     );
     expect(v.logicalChain[v.logicalChain.length - 1]).toBe(
       'Wniosek: ustalenia powyżej wskazują osobę — Kamil Grabowski.'
@@ -1345,7 +1345,7 @@ describe('motyw — spór mówiącego, nie opowieść o cudzym sporze', () => {
       claims: [other],
       motives: [{ suspectId: 'S1', quote: 'Od miesięcy kłóciliśmy się o udziały w firmie', kind: 'conflict' }],
     });
-    expect(v.motive).toBe('Kamil Grabowski sam wskazał powód: „Od miesięcy kłóciliśmy się o udziały w firmie".');
+    expect(v.motive).toBe('Kamil Grabowski sam wskazał powód: „Od miesięcy kłóciliśmy się o udziały w firmie”.');
   });
 });
 
@@ -1385,7 +1385,7 @@ describe('motyw osoby, która przyznała się do czynu', () => {
         { suspectId: 'S1', quote: 'Zrobiłem to, bo chciał mnie zwolnić', kind: 'reason' },
       ],
     });
-    expect(v.motive).toBe('Kamil Grabowski sam wskazał powód: „Zrobiłem to, bo chciał mnie zwolnić".');
+    expect(v.motive).toBe('Kamil Grabowski sam wskazał powód: „Zrobiłem to, bo chciał mnie zwolnić”.');
   });
 });
 
@@ -1399,7 +1399,7 @@ describe('kwalifikacja z zamiarem cytuje przygotowanie czynu', () => {
         circumstances: [{ suspectId: 'S1', quote: 'Przygotowałem to dzień wcześniej, kupiłem łom', kind: 'planned' }],
       }
     );
-    expect(v.chargeRationale).toContain('przygotowanie czynu: „Przygotowałem to dzień wcześniej, kupiłem łom"');
+    expect(v.chargeRationale).toContain('przygotowanie czynu: „Przygotowałem to dzień wcześniej, kupiłem łom”');
   });
 });
 
@@ -1427,6 +1427,6 @@ describe('motyw z przyznania wypiera powody sprzed niego', () => {
         { suspectId: 'S1', quote: 'Zrobiłem to, bo chciał mnie zwolnić', kind: 'reason' },
       ],
     });
-    expect(v.motive).toBe('Kamil Grabowski sam wskazał powód: „Zrobiłem to, bo chciał mnie zwolnić".');
+    expect(v.motive).toBe('Kamil Grabowski sam wskazał powód: „Zrobiłem to, bo chciał mnie zwolnić”.');
   });
 });

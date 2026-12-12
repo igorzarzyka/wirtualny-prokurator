@@ -428,7 +428,7 @@ export function mergeConfirmedMoments(
     }
     target.witnesses = unique([...(target.witnesses ?? []), ...(fe.witnesses ?? [])]);
     target.factIds = unique([...(target.factIds ?? []), ...(fe.factIds ?? [])]);
-    target.description = `${target.description ?? ''}${target.description ? '\n' : ''}Potwierdza zeznanie: ${fe.label}${fe.description ? ` („${fe.description}")` : ''}`;
+    target.description = `${target.description ?? ''}${target.description ? '\n' : ''}Potwierdza zeznanie: ${fe.label}${fe.description ? ` („${fe.description}”)` : ''}`;
   }
   return [...kept, ...evidenceEvents.map((e) => byEvidence.get(e.id)!)];
 }

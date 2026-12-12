@@ -1263,3 +1263,127 @@ describe('gramatyka cytatu w fakcie — ruch, zawężone przeczenie, zaprzeczony
     expect('fact' in r && r.fact.place).toBe('biblioteka');
   });
 });
+
+describe('przedział godzin ze zdania i z pytania', () => {
+  const norm = (answer: string, raw: Record<string, unknown>, question = '') =>
+    normalizeRawFact({ subject: 'self', ...raw }, 0, ctxFor(answer, question));
+
+  it('model podał tylko początek przedziału „od 19:00 do północy” — fakt dostaje cały przedział ze zdania', () => {
+    const r = norm('Nie opuszczałem galerii w czasie od 19:00 do północy.', {
+      predicate: 'departure',
+      place: 'galeria',
+      from: '19:00',
+      polarity: 'denied',
+      quote: 'Nie opuszczałem galerii w czasie od 19:00 do północy',
+    });
+    expect('fact' in r && r.fact.time).toEqual({ from: 19 * 60, to: 0 });
+  });
+
+  it('„w tym czasie” z godziną z pytania „od godziny 19:00 do północy” obejmuje cały przedział pytania', () => {
+    const r = norm(
+      'Nie opuszczałem galerii w tym czasie.',
+      {
+        predicate: 'departure',
+        place: 'galeria',
+        from: '19:00',
+        polarity: 'denied',
+        quote: 'Nie opuszczałem galerii w tym czasie',
+      },
+      'Proszę opisać, co Pan robił wieczorem od godziny 19:00 do północy.'
+    );
+    expect('fact' in r && r.fact.time).toEqual({ from: 19 * 60, to: 0 });
+  });
+
+  it('zaprzeczenie bez godziny w odpowiedzi na pytanie o przedział dostaje przedział pytania', () => {
+    const r = norm(
+      'Nie, nie wychodziłem z galerii.',
+      { predicate: 'departure', place: 'galeria', polarity: 'denied', quote: 'nie wychodziłem z galerii' },
+      'Czy wychodził Pan z galerii między 20:00 a 21:00?'
+    );
+    expect('fact' in r && r.fact.time).toEqual({ from: 20 * 60, to: 21 * 60 });
+  });
+});
+
+describe('zawężone przeczenie i przeczenie zdania nadrzędnego przy konkretnej osobie', () => {
+  const norm = (answer: string, raw: Record<string, unknown>) =>
+    normalizeRawFact({ subject: 'self', ...raw }, 0, ctxFor(answer, ''));
+
+  it('„nie miałem żadnych ważnych spotkań” nie przeczy kontaktowi z osobą, której cytat nie wymienia', () => {
+    const r = norm('Nie miałem żadnych ważnych spotkań ani wizyt, wieczór spędziłem z Adamem Pierwszym.', {
+      predicate: 'contact',
+      object: 'Adam Pierwszy',
+      channel: 'meet',
+      polarity: 'denied',
+      quote: 'Nie miałem żadnych ważnych spotkań ani wizyt',
+    });
+    expect('reason' in r).toBe(true);
+  });
+
+  it('zaprzeczenie kontaktu bez zawężenia zostaje', () => {
+    const r = norm('Z Adamem Pierwszym tego wieczoru nie rozmawiałem.', {
+      predicate: 'contact',
+      object: 'Adam Pierwszy',
+      polarity: 'denied',
+      quote: 'Z Adamem Pierwszym tego wieczoru nie rozmawiałem',
+    });
+    expect('fact' in r && r.fact.object).toBe('S1');
+  });
+
+  it('„nie widziałem powodu, aby nasze relacje były złe” nie przeczy relacji', () => {
+    const r = norm('Nie widziałem powodu, aby nasze relacje z Adamem Pierwszym były złe.', {
+      predicate: 'relation',
+      object: 'Adam Pierwszy',
+      relationKind: 'conflict',
+      polarity: 'denied',
+      quote: 'Nie widziałem powodu, aby nasze relacje z Adamem Pierwszym były złe',
+    });
+    expect('reason' in r).toBe(true);
+  });
+
+  it('„nie wiedziałem, że…” zostaje zaprzeczoną wiedzą', () => {
+    const r = norm('Nie wiedziałem, że klucz do magazynu wisiał w biurze.', {
+      predicate: 'knowledge',
+      object: 'klucz do magazynu',
+      polarity: 'denied',
+      quote: 'Nie wiedziałem, że klucz do magazynu wisiał w biurze',
+    });
+    expect('fact' in r && r.fact.polarity).toBe('denied');
+  });
+});
+
+describe('koniec przedziału ze zdania a koniec badanego okresu', () => {
+  it('„od godziny 19:00 do północy byłem w galerii” z końcem okresu od modelu kończy się o północy', () => {
+    const r = normalizeRawFact(
+      {
+        subject: 'self',
+        predicate: 'presence',
+        place: 'galeria',
+        from: '19:00',
+        to: 'end',
+        polarity: 'affirmed',
+        quote: 'od godziny 19:00 do północy byłem w galerii',
+      },
+      0,
+      ctxFor('Wieczorem, od godziny 19:00 do północy byłem w galerii.', '')
+    );
+    expect('fact' in r && r.fact.time).toEqual({ from: 19 * 60, to: 0 });
+    expect('fact' in r && r.fact.untilEnd).toBeUndefined();
+  });
+
+  it('„od 21:00 byłem w galerii” bez końca w zdaniu zostaje pobytem do końca okresu', () => {
+    const r = normalizeRawFact(
+      {
+        subject: 'self',
+        predicate: 'presence',
+        place: 'galeria',
+        from: '21:00',
+        to: 'end',
+        polarity: 'affirmed',
+        quote: 'od 21:00 byłem w galerii',
+      },
+      0,
+      ctxFor('Od 21:00 byłem w galerii.', '')
+    );
+    expect('fact' in r && r.fact.untilEnd).toBe(true);
+  });
+});

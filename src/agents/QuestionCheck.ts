@@ -72,7 +72,7 @@ export function repeatCandidates(
   return out.slice(-PRIOR_LIMIT);
 }
 
-export const readQuestion: QuestionReader = async ({ question, informalHits, previous }) => {
+const readQuestion: QuestionReader = async ({ question, informalHits, previous }) => {
   const system = 'Oceniasz pytanie prokuratora w polskim procesie karnym. Odpowiadasz WYŁĄCZNIE surowym JSON.';
   const parts: string[] = [];
   if (informalHits.length > 0) {

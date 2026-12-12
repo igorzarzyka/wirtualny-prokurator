@@ -12,7 +12,7 @@ export const COLOR_OPTIONS: Array<{ value: string; label: string; dot: string }>
   { value: 'emerald', label: 'Zielony', dot: 'bg-emerald-500' },
 ];
 
-export const inputCls =
+const inputCls =
   'w-full bg-slate-950 border border-slate-700 focus:border-brass-500/70 focus:ring-1 focus:ring-brass-500/30 focus:outline-none rounded-lg px-2.5 py-1.5 text-[13px] text-slate-100 placeholder:text-slate-600';
 export const labelCls = 'block text-[12px] font-medium text-slate-400 mb-1';
 
@@ -154,7 +154,7 @@ export const EvidenceLocationField: FC<{
       {location && farInfo && (
         <p className="text-[11.5px] font-mono text-amber-400 mt-1 leading-snug">
           ⚠ Znaleziono {farInfo.km} km od środka mapy sprawy: {farInfo.address}. Czy to właściwe miejsce? Jeśli nie —
-          popraw adres i naciśnij „Ponów".
+          popraw adres i naciśnij „Ponów”.
         </p>
       )}
       {!location && address.trim() !== '' && status === 'idle' && (

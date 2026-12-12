@@ -5,7 +5,7 @@ import { newCaseId, suggestCaseCode } from '../../lib/caseIdentity';
 export const UNSET_GENDER = '' as unknown as CaseData['suspects'][number]['gender'];
 
 /** Pusty szkielet nowej sprawy. `id` i `caseCode` nadaje `createCaseTemplate`, żeby każda sprawa dostała własny kod. */
-export const CASE_SKELETON: Omit<CaseData, 'id' | 'caseCode'> = {
+const CASE_SKELETON: Omit<CaseData, 'id' | 'caseCode'> = {
   caseTitle: '',
   synopsis: '',
   crimeDate: new Date().toISOString().slice(0, 10),
@@ -57,7 +57,7 @@ export function createCaseTemplate(existingCodes: string[]): CaseData {
 }
 
 /** Szkic nowej sprawy w pamięci przeglądarki do chwili zapisu — przeżywa zamknięcie edytora i odświeżenie strony. */
-export const DRAFT_KEY = 'wp_case_editor_draft';
+const DRAFT_KEY = 'wp_case_editor_draft';
 
 export function loadDraft(): CaseData | null {
   try {
@@ -88,7 +88,7 @@ export function clearDraft(): void {
   }
 }
 
-export const VALID_SUSPECT_IDS = new Set(['S1', 'S2', 'S3', 'S4']);
+const VALID_SUSPECT_IDS = new Set(['S1', 'S2', 'S3', 'S4']);
 export const SUSPECT_ID_ORDER: SuspectId[] = ['S1', 'S2', 'S3', 'S4'];
 /** Sprawdza strukturę CaseData. Zwraca listę błędów (pusta = OK). */
 export function validateCase(data: UntrustedJson): string[] {

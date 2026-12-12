@@ -66,7 +66,7 @@ describe('genitiveOf — mężczyźni', () => {
     ['Jerzy Wolny', 'Jerzego Wolnego'],
     ['Kuba Lis', 'Kuby Lisa'],
     ['Tomasz Nowicki', 'Tomasza Nowickiego'],
-    ['Ryszard Bogucki', 'Ryszarda Boguckiego'],
+    ['Tomasz Rogalski', 'Tomasza Rogalskiego'],
     ['Aleksander Kowal', 'Aleksandra Kowala'],
     ['Antoni Kowalczyk', 'Antoniego Kowalczyka'],
     ['Wiktor Nowak', 'Wiktora Nowaka'],
@@ -94,7 +94,7 @@ describe('genitiveOf — kobiety', () => {
 
 describe('genitiveOf — formy złożone', () => {
   it('zostawia tytuł bez zmian', () => {
-    expect(genitiveOf('gen. Marek Papała', 'M')).toBe('gen. Marka Papały');
+    expect(genitiveOf('gen. Marek Rybała', 'M')).toBe('gen. Marka Rybały');
   });
 
   it('odmienia nazwisko dwuczłonowe część po części', () => {

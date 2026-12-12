@@ -130,7 +130,7 @@ export interface ChainInput {
 }
 
 /** Miejsce zdarzenia: nazwa z rejestru albo adres dowodu miejsca zdarzenia. */
-export function scenePlaceName(caseData: CaseData, registry?: CaseRegistry): string {
+function scenePlaceName(caseData: CaseData, registry?: CaseRegistry): string {
   const names = (registry?.scenePlaces ?? [])
     .map((key) => registry?.places.find((p) => p.key === key)?.name)
     .filter((n): n is string => !!n);
@@ -168,7 +168,7 @@ export function logicalChainFrom({
     const before = steps.length;
     for (const a of admissions.filter((x) => x.suspectId === who).slice(0, 1)) {
       steps.push(
-        `${nameOf(who, caseData)} ${f ? 'przyznała' : 'przyznał'} się ${a.scope === 'element' ? 'do elementu czynu' : 'do czynu'}: „${a.statement}".`
+        `${nameOf(who, caseData)} ${f ? 'przyznała' : 'przyznał'} się ${a.scope === 'element' ? 'do elementu czynu' : 'do czynu'}: „${a.statement}”.`
       );
       // Przyznanie potwierdzone niezależnymi dowodami.
       const confirming = Array.from(
@@ -193,7 +193,7 @@ export function logicalChainFrom({
     }
     for (const r of retractions.filter((x) => x.suspectId === who).slice(0, 1)) {
       steps.push(
-        `${nameOf(who, caseData)} ${f ? 'sama przyznała' : 'sam przyznał'}, że wcześniej nie ${f ? 'mówiła' : 'mówił'} prawdy: „${cleanQuote(r.quote)}".`
+        `${nameOf(who, caseData)} ${f ? 'sama przyznała' : 'sam przyznał'}, że wcześniej nie ${f ? 'mówiła' : 'mówił'} prawdy: „${cleanQuote(r.quote)}”.`
       );
     }
     if (steps.length > before) mentioned.add(who);
@@ -327,9 +327,9 @@ export function materialAgainst({ suspectId, findings, admissions, retractions, 
   const own = admissions.filter((a) => a.suspectId === suspectId);
   const act = own.find((a) => a.scope !== 'element');
   const element = own.find((a) => a.scope === 'element');
-  if (act) out.push(`${name} ${f ? 'przyznała' : 'przyznał'} się do czynu: „${cleanQuote(act.statement)}".`);
+  if (act) out.push(`${name} ${f ? 'przyznała' : 'przyznał'} się do czynu: „${cleanQuote(act.statement)}”.`);
   if (element)
-    out.push(`${name} ${f ? 'przyznała' : 'przyznał'} się do elementu czynu: „${cleanQuote(element.statement)}".`);
+    out.push(`${name} ${f ? 'przyznała' : 'przyznał'} się do elementu czynu: „${cleanQuote(element.statement)}”.`);
   const lies = (findings?.lies ?? []).filter((l) => l.suspectId === suspectId);
   const evidenceLies = [
     ...lies.filter((l) => l.kind === 'evidence' && l.relevance === 'charge'),
@@ -352,7 +352,7 @@ export function materialAgainst({ suspectId, findings, admissions, retractions, 
   }
   for (const r of (retractions ?? []).filter((x) => x.suspectId === suspectId).slice(0, 1)) {
     out.push(
-      `${name} ${f ? 'sama przyznała' : 'sam przyznał'}, że wcześniej nie ${f ? 'mówiła' : 'mówił'} prawdy: „${cleanQuote(r.quote)}".`
+      `${name} ${f ? 'sama przyznała' : 'sam przyznał'}, że wcześniej nie ${f ? 'mówiła' : 'mówił'} prawdy: „${cleanQuote(r.quote)}”.`
     );
   }
   // Do podstawy wskazania trafiają tylko rozbieżności dotyczące czynu.
@@ -364,7 +364,7 @@ export function materialAgainst({ suspectId, findings, admissions, retractions, 
     const mine = c.statementA.suspectId === suspectId ? c.statementA : c.statementB;
     const other = c.statementA.suspectId === suspectId ? c.statementB : c.statementA;
     out.push(
-      `Rozbieżność z zeznaniem: ${nameOf(other.suspectId, caseData)} — „${cleanQuote(mine.text)}" wobec „${cleanQuote(other.text)}".`
+      `Rozbieżność z zeznaniem: ${nameOf(other.suspectId, caseData)} — „${cleanQuote(mine.text)}” wobec „${cleanQuote(other.text)}”.`
     );
   }
   return out;

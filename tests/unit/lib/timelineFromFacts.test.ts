@@ -132,7 +132,7 @@ describe('refutationOf — po identyfikatorach faktów, nie po podobieństwie et
       ...caseData,
       keyEvidence: [{ id: 'ev-x', label: 'Nagranie', type: 'evidence', description: '', suspectIds: [] }],
     } as typeof caseData;
-    expect(refutationOf(['c-1'], findings, data)).toEqual({ kind: 'refuted', reason: 'obalone: dowód „Nagranie"' });
+    expect(refutationOf(['c-1'], findings, data)).toEqual({ kind: 'refuted', reason: 'obalone: dowód „Nagranie”' });
     expect(refutationOf(['c-3'], findings, data)?.kind).toBe('disputed');
     expect(refutationOf(['c-9'], findings, data)).toBeNull();
     expect(refutationOf(undefined, findings, data)).toBeNull();

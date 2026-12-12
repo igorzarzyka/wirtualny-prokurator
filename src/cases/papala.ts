@@ -2,12 +2,12 @@ import { CaseData } from '../types';
 
 export const CASE_DATA_PAPALA: CaseData = {
   id: 'builtin-papala',
-  caseTitle: 'Sprawa Papały',
+  caseTitle: 'Sprawa Rybały',
   caseCode: 'WA/1998/0625/HOMO',
-  synopsis: `Nocą z 25 na 26 czerwca 1998 roku, o godzinie 23:03, przed blokiem przy ul. Rzymowskiego 25 w Warszawie zastrzelony został gen. Marek Papała (44 l.), były Komendant Główny Policji. Sprawca strzelił dwukrotnie z bliska w tył głowy, gdy ofiara wysiadała z samochodu. Zabójca uciekł pieszo w stronę pobliskich zabudowań. Sprawa pozostawała nierozwiązana przez 24 lata. Uwaga: postacie i szczegóły zeznań mają charakter fikcyjny — sprawa jest zainspirowana prawdziwym wydarzeniem.`,
+  synopsis: `Nocą z 25 na 26 czerwca 1998 roku, o godzinie 23:03, przed blokiem przy ul. Rzymowskiego 25 w Warszawie zastrzelony został gen. Marek Rybała (44 l.), były Komendant Główny Policji. Sprawca strzelił dwukrotnie z bliska w tył głowy, gdy ofiara wysiadała z samochodu. Zabójca uciekł pieszo w stronę pobliskich zabudowań. Sprawa pozostawała nierozwiązana przez 24 lata. Uwaga: postacie i szczegóły zeznań mają charakter fikcyjny — sprawa jest zainspirowana prawdziwym wydarzeniem.`,
   crimeDate: '1998-06-25',
   victim: {
-    fullName: 'gen. Marek Papała',
+    fullName: 'gen. Marek Rybała',
     role: 'były Komendant Główny Policji',
     deathTime: '22:30–23:30',
   },
@@ -38,34 +38,34 @@ export const CASE_DATA_PAPALA: CaseData = {
   },
 
   historicalTimeline: [
-    { date: '25.06.1998', event: 'Zabójstwo gen. Papały przed blokiem na Rzymowskiego 25.' },
-    { date: '27.06.1998', event: 'Powołanie specjalnej grupy śledczej "Papała".' },
+    { date: '25.06.1998', event: 'Zabójstwo gen. Rybały przed blokiem na Rzymowskiego 25.' },
+    { date: '27.06.1998', event: 'Powołanie specjalnej grupy śledczej "Rybała".' },
     { date: '2001', event: 'Pierwsze zatrzymania osób z półświatka warszawskiego.' },
     { date: '2005', event: 'Umorzenie postępowania z powodu braku dowodów.' },
     { date: '2013', event: 'Wznowienie śledztwa przez Prokuraturę Krajową.' },
-    { date: '2016', event: 'Zatrzymanie głównego podejrzanego — Ryszarda B.' },
+    { date: '2016', event: 'Zatrzymanie głównego podejrzanego — Tomasza R.' },
     { date: '2022', event: 'Prawomocny wyrok skazujący sprawcy.' },
   ],
 
   suspects: [
     {
       id: 'S1',
-      fullName: 'Ryszard Bogucki',
+      fullName: 'Tomasz Rogalski',
       role: 'osoba z półświatka warszawskiego',
       color: 'rose',
       gender: 'M',
       scenarioTruthful: false,
       publicProfile:
-        'Były bokser, 38 lat. Prowadził firmę ochroniarską "Ryszard-Sec" w Warszawie. Miał kontakty z półświatkiem i osobami z policji. Twierdzi, że tego wieczoru był w domu.',
-      scenarioNotes: `Ryszard Bogucki JEST SPRAWCĄ. Prawdziwa historia:
-- Przyjął zlecenie na Papałę od pośrednika z półświatka za 100 000 USD.
-- Motyw zlecającego: reformy Papały jako komendanta zagrażały interesom kilku grup.
+        'Były bokser, 38 lat. Prowadził firmę ochroniarską "Rogal-Sec" w Warszawie. Miał kontakty z półświatkiem i osobami z policji. Twierdzi, że tego wieczoru był w domu.',
+      scenarioNotes: `Tomasz Rogalski JEST SPRAWCĄ. Prawdziwa historia:
+- Przyjął zlecenie na Rybałę od pośrednika z półświatka za 100 000 USD.
+- Motyw zlecającego: reformy Rybały jako komendanta zagrażały interesom kilku grup.
 - Chronologia 25.06.1998:
   - 18:30 — spotkanie z pośrednikiem w Hotelu Marriott (odbiera zaliczkę)
   - 20:00 — kolacja z żoną (ustanawia fałszywe alibi)
   - 21:15 — wychodzi z domu (Wilanów) w kierunku Mokotowa
   - 22:20 — parkuje BMW E34 w okolicy ul. Rzymowskiego
-  - 22:50 — czeka w bramie sąsiedniej klatki, obserwuje wjazd Papały
+  - 22:50 — czeka w bramie sąsiedniej klatki, obserwuje wjazd Rybały
   - 23:03 — strzela dwa razy z bliska w tył głowy, ucieka pieszo
   - 23:20 — porzuca broń w kanale (nigdy nie znaleziona)
   - 00:15 — wraca do BMW, jedzie na Ochotę
@@ -75,68 +75,68 @@ SŁABE PUNKTY DO EKSPLOATOWANIA:
 - BMW E34 czarne, rej. WWY 8823 — widziane w okolicy Rzymowskiego (świadek "M.K.")
 - Wpłata 100 000 USD na konto firmy 3 tygodnie później (bank PKO)
 - Kontakty telefoniczne z pośrednikiem 24 i 25.06 (billing)
-- Świadek widział mężczyznę z kapturem wysokiego wzrostu przy klatce - Bogucki ma 189 cm
+- Świadek widział mężczyznę z kapturem wysokiego wzrostu przy klatce - Rogalski ma 189 cm
 Ma broń palną w kolekcji (posiadanie legalne — inna niż użyta).`,
     },
     {
       id: 'S2',
-      fullName: 'Andrzej Kolikowski',
+      fullName: 'Marian Dworak',
       role: 'członek grupy warszawskiej',
       color: 'cyan',
       gender: 'M',
       scenarioTruthful: true,
       publicProfile:
-        'Znany w kręgach policyjnych jako "Pershing", 42 lata. Nieformalny lider jednej z grup warszawskich. Twierdzi, że tego wieczoru był w Gdyni z rodziną.',
-      scenarioNotes: `Andrzej Kolikowski mówi prawdę. Jego alibi jest solidne:
+        'Znany w kręgach policyjnych jako "Kapitan", 42 lata. Nieformalny lider jednej z grup warszawskich. Twierdzi, że tego wieczoru był w Gdyni z rodziną.',
+      scenarioNotes: `Marian Dworak mówi prawdę. Jego alibi jest solidne:
 - 25.06.1998 od 15:00 do 01:00 był w Gdyni w klubie "Sunrise" ze swoją siostrą i dziećmi.
 - Ma bilety na prom Świnoujście→Ystad zarezerwowane na 27.06.
 - Nagranie z kamery klubu Sunrise (przekazane sprawie) potwierdza jego obecność.
 Kluczowe informacje które może ujawnić:
-- Słyszał w środowisku o "zleceniu" na Papałę tydzień wcześniej — plotka mafijna. Nie wie kto zlecił.
-- Zna Ryszarda Boguckiego z siłowni i wie że ma "brudne robótki" na koncie.
-- Widział Boguckiego 2 tygodnie wcześniej w Marriotcie ze "znanym mecenasem".
-- Nie miał żadnych sporów z Papałą — Papała pełnił funkcję po zabójstwie kolegi mafijnego, ale to inni ludzie mieli motyw.
-Można go naciskać o powiązania z półświatkiem — powie prawdę o Boguckim.`,
+- Słyszał w środowisku o "zleceniu" na Rybałę tydzień wcześniej — plotka mafijna. Nie wie kto zlecił.
+- Zna Tomasza Rogalskiego z siłowni i wie że ma "brudne robótki" na koncie.
+- Widział Rogalskiego 2 tygodnie wcześniej w Marriotcie ze "znanym mecenasem".
+- Nie miał żadnych sporów z Rybałą — Rybała pełnił funkcję po zabójstwie kolegi mafijnego, ale to inni ludzie mieli motyw.
+Można go naciskać o powiązania z półświatkiem — powie prawdę o Rogalskim.`,
     },
     {
       id: 'S3',
-      fullName: 'Wiesław Nikodem',
+      fullName: 'Zbigniew Kordys',
       role: 'były wysoki funkcjonariusz UOP',
       color: 'amber',
       gender: 'M',
       scenarioTruthful: true,
       publicProfile:
         'Emerytowany oficer Urzędu Ochrony Państwa, 51 lat. Odszedł na emeryturę w 1996 roku. Twierdzi, że tego wieczoru był na kolacji w restauracji Belvedere.',
-      scenarioNotes: `Wiesław Nikodem mówi prawdę. Alibi:
+      scenarioNotes: `Zbigniew Kordys mówi prawdę. Alibi:
 - 25.06.1998 od 20:00 do 23:30 był w restauracji Belvedere na kolacji z byłymi kolegami z UOP.
 - Płaci kartą Amex — paragon zachowany.
 - 3 świadków (byli oficerowie służb) potwierdzają jego obecność.
 Kluczowe informacje:
-- Wiedział o presji na Papałę ze strony grup przestępczych — Papała rozmawiał z nim o tym miesiąc wcześniej.
-- Papała miał listę osób "do rozpracowania" — ta lista później zniknęła z dokumentów Komendy.
-- Zna Bogata w kręgach służb — słyszał że Bogucki wykonywał "prace na zlecenie" dla grup przestępczych.
-- W piątek 19.06 widział Papałę spotykającego się z prokuratorem Kowalikiem — Papała miał ważne dokumenty.
+- Wiedział o presji na Rybałę ze strony grup przestępczych — Rybała rozmawiał z nim o tym miesiąc wcześniej.
+- Rybała miał listę osób "do rozpracowania" — ta lista później zniknęła z dokumentów Komendy.
+- Zna Rogalskiego w kręgach służb — słyszał że Rogalski wykonywał "prace na zlecenie" dla grup przestępczych.
+- W piątek 19.06 widział Rybałę spotykającego się z prokuratorem Kowalikiem — Rybała miał ważne dokumenty.
 Można go pytać o kulisy służb — powie tyle ile może, resztę zbywa "objętym tajemnicą".`,
     },
     {
       id: 'S4',
-      fullName: 'Krzysztof Marchlewski',
-      role: 'biznesmen powiązany z KLD',
+      fullName: 'Henryk Lesiewski',
+      role: 'biznesmen, doradca polityków',
       color: 'violet',
       gender: 'M',
       scenarioTruthful: true,
       publicProfile:
-        'Właściciel spółki "InvestPro" i doradca kilku polityków z Kongresu Liberalno-Demokratycznego, 47 lat. Twierdzi, że tego wieczoru był w klubie golfowym w Konstancinie.',
-      scenarioNotes: `Krzysztof Marchlewski mówi prawdę. Alibi:
+        'Właściciel spółki "InvestPro" i doradca kilku polityków, 47 lat. Twierdzi, że tego wieczoru był w klubie golfowym w Konstancinie.',
+      scenarioNotes: `Henryk Lesiewski mówi prawdę. Alibi:
 - 25.06.1998 od 17:00 do 23:00 grał w golfa i jadł kolację w klubie golfowym w Konstancinie.
 - Rachunek klubu w archiwum + 2 świadków (partnerów golfowych).
 - Wrócił do willi w Wilanowie o 23:45 — sąsiad go widział przy bramie.
 Kluczowe informacje:
-- Miał spór biznesowy z Papałą o kontrakt na dostawy dla policji (spory finansowe rozstrzygały się w sądzie).
-- Papała odrzucił jego ofertę dostaw kamizelek ochronnych — bo Marchlewski współpracował z osobami z półświatka.
-- Marchlewski NIE zlecił zabójstwa — spór był na drodze prawnej. Ale wie że po śmierci Papały jego oferta przeszła.
-- Zna Ryszarda Boguckiego z sylwestra 1997 — Bogucki pracował jako ochroniarz na przyjęciu.
-- Wie że Bogucki chwalił się w kręgach "znajomościami z ludźmi którzy mogą wszystko załatwić".
+- Miał spór biznesowy z Rybałą o kontrakt na dostawy dla policji (spory finansowe rozstrzygały się w sądzie).
+- Rybała odrzucił jego ofertę dostaw kamizelek ochronnych — bo Lesiewski współpracował z osobami z półświatka.
+- Lesiewski NIE zlecił zabójstwa — spór był na drodze prawnej. Ale wie że po śmierci Rybały jego oferta przeszła.
+- Zna Tomasza Rogalskiego z sylwestra 1997 — Rogalski pracował jako ochroniarz na przyjęciu.
+- Wie że Rogalski chwalił się w kręgach "znajomościami z ludźmi którzy mogą wszystko załatwić".
 Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alibi kamienne.`,
     },
   ],
@@ -144,7 +144,7 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
   keyEvidence: [
     {
       id: 'ev-ofiara',
-      label: 'gen. Marek Papała — ofiara',
+      label: 'gen. Marek Rybała — ofiara',
       // Kontekst sprawy, nie materiał do konfrontacji.
       kind: 'scene',
       type: 'event',
@@ -159,13 +159,13 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
       label: 'Czarne BMW E34 pod Rzymowskiego',
       type: 'evidence',
       description:
-        'Świadek M.K. (mieszkanka bloku obok) widziała czarne BMW E34, rejestracja WWY 8823, zaparkowane w okolicy Rzymowskiego około 22:20. Auto zarejestrowane na firmę "Ryszard-Sec" należącą do S1.',
+        'Świadek M.K. (mieszkanka bloku obok) widziała czarne BMW E34, rejestracja WWY 8823, zaparkowane w okolicy Rzymowskiego około 22:20. Auto zarejestrowane na firmę "Rogal-Sec" należącą do Tomasza Rogalskiego.',
       time: '22:20',
       suspectIds: ['S1'],
       location: { lat: 52.1857, lng: 21.0071, address: 'ul. Rzymowskiego 25, Warszawa' },
       confrontation: {
         targetSuspectId: 'S1',
-        text: 'świadek M.K. z sąsiedniego bloku widziała czarne BMW E34 o rejestracji WWY 8823 zaparkowane w okolicy miejsca zbrodni o godz. 22:20. Auto jest zarejestrowane na Pana firmę "Ryszard-Sec". Jak Pan to wyjaśni?',
+        text: 'świadek M.K. z sąsiedniego bloku widziała czarne BMW E34 o rejestracji WWY 8823 zaparkowane w okolicy miejsca zbrodni o godz. 22:20. Auto jest zarejestrowane na Pana firmę "Rogal-Sec". Jak Pan to wyjaśni?',
         expectedFacts: [
           {
             key: 'gdzie_bylo_bmw',
@@ -176,7 +176,7 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
         ],
         deepeningTemplates: [
           'kto poza Panem miał dostęp do kluczyków od tego BMW w tym okresie',
-          'czy w firmie "Ryszard-Sec" pracownik mógł pożyczyć auto na weekend',
+          'czy w firmie "Rogal-Sec" pracownik mógł pożyczyć auto na weekend',
         ],
         availableTopics: [
           'osoby z dostępem do samochodu firmowego',
@@ -190,7 +190,7 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
       label: 'Monitoring bramy 22:57',
       type: 'evidence',
       description:
-        'Kamera bramy sąsiedniego bloku zarejestrowała mężczyznę z kapturem, wysokiego wzrostu (około 190 cm), o godz. 22:57. Rys twarzy nieostry, ale sylwetka pasuje do S1 (189 cm).',
+        'Kamera bramy sąsiedniego bloku zarejestrowała mężczyznę z kapturem, wysokiego wzrostu (około 190 cm), o godz. 22:57. Rys twarzy nieostry, ale sylwetka pasuje do Tomasza Rogalskiego (189 cm).',
       time: '22:57',
       suspectIds: ['S1'],
       location: { lat: 52.1858, lng: 21.0074, address: 'ul. Rzymowskiego 23, Warszawa' },
@@ -216,10 +216,10 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
     },
     {
       id: 'ev-billing',
-      label: 'Billing S1 z 24-25.06',
+      label: 'Billing Rogalskiego z 24–25.06',
       type: 'evidence',
       description:
-        'Wykaz połączeń z telefonu S1 z 24 i 25.06.1998. Wykazuje kilkanaście rozmów z numerem nieznanym (późniejszy pośrednik zlecenia). Ostatnia rozmowa 25.06 o godz. 21:00 tuż przed wyjściem z domu.',
+        'Wykaz połączeń z telefonu Tomasza Rogalskiego z 24 i 25.06.1998. Wykazuje kilkanaście rozmów z numerem nieznanym (późniejszy pośrednik zlecenia). Ostatnia rozmowa 25.06 o godz. 21:00 tuż przed wyjściem z domu.',
       time: '21:00',
       suspectIds: ['S1'],
       confrontation: {
@@ -242,7 +242,7 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
       label: 'Spotkanie w Marriotcie 25.06',
       type: 'evidence',
       description:
-        'Kelner Hotelu Marriott zeznał, że 25.06 około godz. 18:45 obsługiwał stolik przy którym siedział Ryszard Bogucki z mężczyzną w garniturze. Bogucki otrzymał od tego mężczyzny kopertę.',
+        'Kelner Hotelu Marriott zeznał, że 25.06 około godz. 18:45 obsługiwał stolik przy którym siedział Tomasz Rogalski z mężczyzną w garniturze. Rogalski otrzymał od tego mężczyzny kopertę.',
       time: '18:45',
       suspectIds: ['S1'],
       location: { lat: 52.2299, lng: 21.0053, address: 'Al. Jerozolimskie 65, Warszawa' },
@@ -269,7 +269,7 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
       label: 'Wpłata 100 000 USD',
       type: 'evidence',
       description:
-        '17.07.1998 (3 tygodnie po zabójstwie) na konto firmy "Ryszard-Sec" wpłynęło 100 000 USD z konta na Cyprze. Tytuł: "usługi ochronne dla klienta zagranicznego". Brak umowy w archiwum firmy.',
+        '17.07.1998 (3 tygodnie po zabójstwie) na konto firmy "Rogal-Sec" wpłynęło 100 000 USD z konta na Cyprze. Tytuł: "usługi ochronne dla klienta zagranicznego". Brak umowy w archiwum firmy.',
       suspectIds: ['S1'],
       location: { lat: 52.2306, lng: 21.0114, address: 'ul. Puławska 15, Warszawa (bank)' },
       confrontation: {
@@ -299,7 +299,7 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
       label: 'Broń palna w kanale (nigdy nie znaleziona)',
       type: 'evidence',
       description:
-        'Sprawca zabójstwa użył broni krótkiej kalibru 9mm. Wyliczono balistycznie że była to broń automatyczna typu Glock 17 lub podobna. Broń nigdy nie została znaleziona. S1 ma pozwolenie na broń palną (inne modele).',
+        'Sprawca zabójstwa użył broni krótkiej kalibru 9mm. Wyliczono balistycznie że była to broń automatyczna typu Glock 17 lub podobna. Broń nigdy nie została znaleziona. Tomasz Rogalski ma pozwolenie na broń palną (inne modele).',
       suspectIds: ['S1'],
       confrontation: {
         targetSuspectId: 'S1',
@@ -318,10 +318,10 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
     },
     {
       id: 'ev-gdynia',
-      label: 'Alibi S2 — klub Sunrise Gdynia',
+      label: 'Alibi Dworaka — klub Sunrise w Gdyni',
       type: 'evidence',
       description:
-        'Andrzej Kolikowski przedstawił nagranie z kamer klubu Sunrise w Gdyni z 25.06.1998, godz. 19:00-01:00. Widoczny z siostrą i dziećmi. Alibi potwierdzone przez 4 świadków.',
+        'Marian Dworak przedstawił nagranie z kamer klubu Sunrise w Gdyni z 25.06.1998, godz. 19:00-01:00. Widoczny z siostrą i dziećmi. Alibi potwierdzone przez 4 świadków.',
       time: '20:00',
       suspectIds: ['S2'],
       location: { lat: 54.5189, lng: 18.5305, address: 'Klub Sunrise, Gdynia' },
@@ -341,10 +341,10 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
     },
     {
       id: 'ev-belvedere',
-      label: 'Alibi S3 — restauracja Belvedere',
+      label: 'Alibi Kordysa — restauracja Belvedere',
       type: 'evidence',
       description:
-        'Paragon płatności kartą Amex ze restauracji Belvedere w Warszawie, 25.06.1998, godz. 20:00-23:30. Wiesław Nikodem z 3 towarzyszami. Potwierdzone przez kelnera.',
+        'Paragon płatności kartą Amex ze restauracji Belvedere w Warszawie, 25.06.1998, godz. 20:00-23:30. Zbigniew Kordys z 3 towarzyszami. Potwierdzone przez kelnera.',
       time: '20:00',
       suspectIds: ['S3'],
       location: { lat: 52.2149, lng: 21.0294, address: 'Belvedere, Warszawa' },
@@ -364,10 +364,10 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
     },
     {
       id: 'ev-konstancin',
-      label: 'Alibi S4 — klub golfowy Konstancin',
+      label: 'Alibi Lesiewskiego — klub golfowy w Konstancinie',
       type: 'evidence',
       description:
-        'Rachunek klubu golfowego w Konstancinie z 25.06.1998, godz. 17:00-23:00. Krzysztof Marchlewski z 2 partnerami golfowymi. Potwierdzone przez pracowników klubu.',
+        'Rachunek klubu golfowego w Konstancinie z 25.06.1998, godz. 17:00-23:00. Henryk Lesiewski z 2 partnerami golfowymi. Potwierdzone przez pracowników klubu.',
       time: '17:00',
       suspectIds: ['S4'],
       location: { lat: 52.0836, lng: 21.1201, address: 'Konstancin-Jeziorna' },
@@ -393,7 +393,7 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
       expectedFacts: [
         {
           key: 'alibi_s1',
-          label: 'gdzie był Ryszard Bogucki wieczorem 25.06',
+          label: 'gdzie był Tomasz Rogalski wieczorem 25.06',
           keywords: ['w domu', 'z żoną', 'Wilanów', 'oglądałem'],
           questionFragment: 'proszę opisać dokładnie gdzie Pan przebywał 25.06 od 17:00 do 01:00',
         },
@@ -459,43 +459,43 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
   verificationQuestions: [
     {
       targetSuspectId: 'S2',
-      text: 'czy w kręgach warszawskich słyszał Pan o jakichkolwiek osobach które mogły mieć motyw do zaszkodzenia Papale?',
+      text: 'czy w kręgach warszawskich słyszał Pan o jakichkolwiek osobach które mogły mieć motyw do zaszkodzenia Rybale?',
       expectedFacts: [
         {
           key: 'plotki_zlecenie',
-          label: 'wiedza o zleceniu na Papałę',
-          keywords: ['plotki', 'słyszałem', 'nie wiem', 'zlecenie', 'Bogucki'],
-          questionFragment: 'czy słyszał Pan w kręgach o osobach mających motyw zaszkodzenia Papale',
+          label: 'wiedza o zleceniu na Rybałę',
+          keywords: ['plotki', 'słyszałem', 'nie wiem', 'zlecenie', 'Rogalski'],
+          questionFragment: 'czy słyszał Pan w kręgach o osobach mających motyw zaszkodzenia Rybale',
         },
       ],
       availableTopics: ['plotki krążące w półświatku', 'osoby wskazywane jako potencjalni zleceniodawcy'],
     },
     {
       targetSuspectId: 'S3',
-      text: 'czy w Pana rozmowach z Papałą pojawiały się informacje o zagrożeniach ze strony konkretnych grup przestępczych?',
+      text: 'czy w Pana rozmowach z Rybałą pojawiały się informacje o zagrożeniach ze strony konkretnych grup przestępczych?',
       expectedFacts: [
         {
           key: 'zagrozenia_papala',
-          label: 'informacje o zagrożeniach dla Papały',
+          label: 'informacje o zagrożeniach dla Rybały',
           keywords: ['presja', 'grupy', 'zagrożenia', 'dokumenty', 'lista'],
-          questionFragment: 'czy Papała mówił Panu o zagrożeniach ze strony konkretnych grup',
+          questionFragment: 'czy Rybała mówił Panu o zagrożeniach ze strony konkretnych grup',
         },
       ],
-      availableTopics: ['lista osób do rozpracowania', 'presja na Papałę', 'dokumenty Papały które zniknęły'],
+      availableTopics: ['lista osób do rozpracowania', 'presja na Rybałę', 'dokumenty Rybały które zniknęły'],
     },
     {
       targetSuspectId: 'S4',
-      text: 'czy w Pana kontaktach biznesowych pojawiały się osoby powiązane z półświatkiem które mogły mieć powody obawiać się reform Papały?',
+      text: 'czy w Pana kontaktach biznesowych pojawiały się osoby powiązane z półświatkiem które mogły mieć powody obawiać się reform Rybały?',
       expectedFacts: [
         {
           key: 'kontakty_polswiat',
           label: 'kontakty z półświatkiem',
-          keywords: ['ochroniarze', 'Bogucki', 'firma ochroniarska', 'wykonawcy'],
-          questionFragment: 'czy zna Pan osoby z półświatka które obawiały się reform Papały',
+          keywords: ['ochroniarze', 'Rogalski', 'firma ochroniarska', 'wykonawcy'],
+          questionFragment: 'czy zna Pan osoby z półświatka które obawiały się reform Rybały',
         },
       ],
       availableTopics: [
-        'osoby powiązane z firmą Ryszard-Sec',
+        'osoby powiązane z firmą Rogal-Sec',
         'sylwester 1997 i osoby obecne',
         'nieformalne kontakty biznesowe',
       ],
@@ -503,5 +503,5 @@ Można go naciskać o motyw biznesowy — przyznaje że skorzystał, ale ma alib
   ],
 
   verdictTemplate:
-    'Po zgromadzeniu i przedstawieniu materiału dowodowego stwierdzam, że na podstawie art. 148 §2 pkt 3 Kodeksu karnego wnoszę o postawienie zarzutu zabójstwa z motywu zasługującego na szczególne potępienie — wobec Ryszarda Boguckiego. Uzasadnienie: rejestracja czarnego BMW E34 należącego do firmy podejrzanego w miejscu zbrodni; sylwetka na monitoringu bramy sąsiedniego bloku o godz. 22:57 zgodna z wzrostem oskarżonego; billing rozmów telefonicznych 24-25.06 z osobą trzecią, której tożsamość podejrzany odmawia ujawnienia; spotkanie w Hotelu Marriott o godz. 18:45 z odbiorem koperty; wpłata 100 000 USD z konta zagranicznego 3 tygodnie po zabójstwie, bez dokumentacji zlecenia; brak weryfikowalnego alibi (żona podejrzanego zeznaje wbrew pozostałym dowodom). Alibi pozostałych trzech podejrzanych (obecność w klubie Sunrise w Gdyni, kolacja w Belvedere, gra w golfa w Konstancinie) zostało potwierdzone niezależnymi dowodami.',
+    'Po zgromadzeniu i przedstawieniu materiału dowodowego stwierdzam, że na podstawie art. 148 §2 pkt 3 Kodeksu karnego wnoszę o postawienie zarzutu zabójstwa z motywu zasługującego na szczególne potępienie — wobec Tomasza Rogalskiego. Uzasadnienie: rejestracja czarnego BMW E34 należącego do firmy podejrzanego w miejscu zbrodni; sylwetka na monitoringu bramy sąsiedniego bloku o godz. 22:57 zgodna z wzrostem oskarżonego; billing rozmów telefonicznych 24-25.06 z osobą trzecią, której tożsamość podejrzany odmawia ujawnienia; spotkanie w Hotelu Marriott o godz. 18:45 z odbiorem koperty; wpłata 100 000 USD z konta zagranicznego 3 tygodnie po zabójstwie, bez dokumentacji zlecenia; brak weryfikowalnego alibi (żona podejrzanego zeznaje wbrew pozostałym dowodom). Alibi pozostałych trzech podejrzanych (obecność w klubie Sunrise w Gdyni, kolacja w Belvedere, gra w golfa w Konstancinie) zostało potwierdzone niezależnymi dowodami.',
 };

@@ -27,7 +27,7 @@ export function ContradictionsSection({ contradictionList, suspectName }: Contra
               <p className="text-slate-300 text-xs italic">{c.said}</p>
               <p className="text-slate-400 text-xs">{c.basis}</p>
               {(c.more ?? []).length > 0 && (
-                <p className="text-slate-500 text-xs">Także: {(c.more ?? []).map((q) => `„${q}"`).join(', ')}</p>
+                <p className="text-slate-500 text-xs">Także: {(c.more ?? []).map((q) => `„${q}”`).join(', ')}</p>
               )}
             </div>
           ))

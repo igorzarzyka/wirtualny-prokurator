@@ -28,6 +28,7 @@ import {
   type RelationContext,
 } from './factRelations';
 import { clockMentioned } from './polishClock';
+import { encounterKey } from './factNormalize';
 import { sharedTokenCount } from './textLabels';
 import { ACTION_KIND, factLabel, spokenObjectName } from './factLabel';
 import { minutesToTime } from './timelineMerge';
@@ -214,7 +215,7 @@ const PREDICATE_TOPIC: Record<Fact['predicate'], string> = {
 };
 
 /** Temat sporu: podpis faktu albo predykat i podmiot. */
-export function factTopic(f: Fact, caseData: CaseData): string {
+function factTopic(f: Fact, caseData: CaseData): string {
   if (f.label?.trim()) return f.label.trim();
   return `${PREDICATE_TOPIC[f.predicate]} — ${nameOf(f.subject, caseData)}`;
 }
@@ -290,7 +291,7 @@ export function fittingLabel(f: Pick<Fact, 'label' | 'quote'>): string | undefin
 }
 
 /** Czy czynność jest elementem czynu: zabranie rzeczy ofiary albo narzędzia, ukrycie ciała, zacieranie śladów. */
-export function elementOfAct(f: Fact, ctx: RelationContext, actAdmitted = false): boolean {
+function elementOfAct(f: Fact, ctx: RelationContext, actAdmitted = false): boolean {
   if (f.predicate !== 'action' || (f.actionType !== 'take' && f.actionType !== 'conceal')) return false;
   const weapon = ctx.registry.objects.find((o) => o.key === f.object)?.role === 'weapon';
   const span = spanOf(f, ctx.axis, ctx.deathWindow);
@@ -450,7 +451,7 @@ function observedWhile(u: Testimony, other: Fact, claims: Testimony[], ctx: Rela
 }
 
 /** Przedziały, w których świadek sam był w miejscu, o którym mówi. */
-export function observedWindows(u: Testimony, claims: Testimony[], ctx: RelationContext): Span[] {
+function observedWindows(u: Testimony, claims: Testimony[], ctx: RelationContext): Span[] {
   const speaker = u.origin.speakerId;
   if (!u.place) return [];
   const su = spanOf(u, ctx.axis, ctx.deathWindow);
@@ -723,6 +724,9 @@ function priorExit(f: Fact, claims: Fact[], ctx: RelationContext): number | unde
   return back ? undefined : exit;
 }
 
+/** Kategorie, w których dopełnieniem jest rzecz, a nie osoba. */
+const THING_OBJECT: ReadonlySet<Fact['predicate']> = new Set(['knowledge', 'possession', 'action']);
+
 /** Czy nazwa przedmiotu pada w cytacie. */
 function objectNamedInQuote(object: string | undefined, quote: string, registry: CaseRegistry): boolean {
   if (!object || object === ANYONE || object === 'victim' || /^S[1-4]$/.test(object)) return false;
@@ -935,6 +939,12 @@ export function deriveFindings(input: FindingsInput): Findings {
       if (sameSpeaker) {
         // Sprzeczność w jednej odpowiedzi to autokorekta.
         if (rel !== 'contradicts' || a.origin.messageId === b.origin.messageId) continue;
+        // Zmiana wersji o rzeczy wymaga, żeby obie wypowiedzi tę rzecz nazywały, a nie tylko do niej nawiązywały.
+        if (
+          THING_OBJECT.has(a.predicate) &&
+          !(objectNamedInQuote(a.object, a.quote, ctx.registry) && objectNamedInQuote(b.object, b.quote, ctx.registry))
+        )
+          continue;
         pushOwn(a, b, a.polarity !== b.polarity ? 'internal' : 'inconsistency');
         continue;
       }
@@ -1350,7 +1360,8 @@ function connectedGroups<T>(items: T[], keysOf: (item: T) => string[], linked: (
   return [...groups.values()];
 }
 
-const lieKeys = (l: EngineLie) => [`${l.suspectId}|${l.claimId}`, `${l.suspectId}|${l.basisFactId}`];
+// Zaprzeczenie spotkania i zauważenia tej samej osoby, obalone jednym zapisem, to jedna wersja.
+const lieKeys = (l: EngineLie) => [`${l.suspectId}|${l.claimId}`, `${l.suspectId}|${encounterKey(l.basisFactId)}`];
 const unique = <T>(xs: T[]) => Array.from(new Set(xs));
 
 /** Kłamstwa obalone dowodami: jedna pozycja na wersję, „Także” to inne wypowiedzi tej wersji. */

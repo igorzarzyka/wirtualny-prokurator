@@ -24,10 +24,10 @@ export function colorFor(node: TestimonyNode, caseData: CaseData, role: NodeRole
 export const MAX_FIT_ZOOM = 1.5;
 
 /** Tło grafu — do przygaszania kolorów bez kanału alfa. */
-export const GRAPH_BACKGROUND_HEX = '#161411';
+const GRAPH_BACKGROUND_HEX = '#161411';
 
 /** Kolor `hex` z kryciem `alpha` na tle `bg`, jako 7-znakowy kod. */
-export function mixHex(hex: string, bg: string, alpha: number): string {
+function mixHex(hex: string, bg: string, alpha: number): string {
   const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const [a, b] = [rgb(hex), rgb(bg)];
   return `#${a
@@ -40,7 +40,7 @@ export function mixHex(hex: string, bg: string, alpha: number): string {
 }
 
 /** Widok całej sprawy jest oddalony, więc podpisy są większe i zawsze widoczne. */
-export const ALL_SCOPE_STYLE: StylesheetJson = [
+const ALL_SCOPE_STYLE: StylesheetJson = [
   {
     selector: 'node[role != "group"]',
     style: { 'font-size': 20, 'text-max-width': '200px', 'min-zoomed-font-size': 0 },
@@ -263,7 +263,7 @@ export const stylesheet: StylesheetJson = [
 export const allScopeStylesheet: StylesheetJson = [...stylesheet, ...ALL_SCOPE_STYLE];
 
 /** Najmniejszy rozmiar podpisu na ekranie w widoku całej sprawy (px): materiał i osoby / ramki. */
-export const READABLE_PX = { fact: 12, person: 15 };
+const READABLE_PX = { fact: 12, person: 15 };
 
 /** Poniżej tego powiększenia widok całej sprawy podpisuje tylko osoby i fakty z ustaleniem. */
 const QUIET_ZOOM = 0.6;

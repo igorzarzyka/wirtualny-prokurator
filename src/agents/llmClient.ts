@@ -24,7 +24,7 @@ interface ProviderUsage {
 }
 
 /** Błąd HTTP z serwera razem ze statusem i nagłówkami (`retry-after`). */
-export class LLMHttpError extends Error {
+class LLMHttpError extends Error {
   status: number;
   error?: { message?: string };
   headers: Record<string, string>;
@@ -59,7 +59,7 @@ function trackUsage(model: string, usage: ProviderUsage): void {
   m.calls++;
   m.promptTokens += promptTok;
   m.completionTokens += completionTok;
-  console.log(
+  console.debug(
     `[LLM usage] ${model}: ${promptTok}→${completionTok} tok | sesja: ${sessionUsage.promptTokens}→${sessionUsage.completionTokens} tok, ${sessionUsage.calls} wywołań`
   );
 }

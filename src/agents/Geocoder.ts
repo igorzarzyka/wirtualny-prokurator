@@ -19,7 +19,7 @@ interface NominatimResult {
 }
 
 /** Powyżej tej odległości wynik jest oznaczany jako `far`, a nie odrzucany — UI pyta autora o potwierdzenie. */
-export const FAR_DISTANCE_KM = 150;
+const FAR_DISTANCE_KM = 150;
 
 const cache = new Map<string, GeocodeOutcome>();
 /** Zapytania w toku — ten sam adres nie idzie do Nominatim dwa razy (limit: jedno zapytanie na sekundę). */
@@ -233,8 +233,8 @@ async function resolveOutcome(
 }
 
 /** Obszar wyszukiwania nazw z zeznań i maksymalna odległość wyniku. */
-export const MENTION_RADIUS_KM = 40;
-export const MENTION_MAX_KM = 60;
+const MENTION_RADIUS_KM = 40;
+const MENTION_MAX_KM = 60;
 
 /** Wynik dla wołającego, który musi odróżnić brak wyniku od awarii. */
 export type Resolution =

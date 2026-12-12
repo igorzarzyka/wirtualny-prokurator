@@ -8,7 +8,7 @@ import { mentionsPerson, mentionsRole } from './personMentions';
 import { outsidePeriod } from './polishCalendar';
 import { clockMentioned, clockMentions, mentionedClockMinutes } from './polishClock';
 import { resolveSuspectRef } from './suspectIds';
-import { deniesOwnStay, isPastVerb, narrowedNegation, settleMove } from './quoteGrammar';
+import { deniesOwnStay, isPastVerb, narrowedNegation, negationOutsideComplement, settleMove } from './quoteGrammar';
 import {
   ACTION_TYPES,
   ANYONE,
@@ -92,7 +92,7 @@ function parseClock(v: unknown): number | undefined | null {
 }
 
 /** Osoba: id ze sprawy, ofiara, mówiący albo osoba spoza listy. */
-export function resolvePerson(raw: string, ctx: Pick<RawFactContext, 'caseData' | 'speakerId'>): string | null {
+function resolvePerson(raw: string, ctx: Pick<RawFactContext, 'caseData' | 'speakerId'>): string | null {
   const s = raw.trim();
   if (!s) return null;
   const lower = s.toLowerCase();
@@ -285,14 +285,25 @@ export function normalizeRawFact(
   if (object && !PERSON_OBJECT.has(basePredicate) && !objectNamedIn(object, objectSource, ctx)) {
     return { reason: 'przedmiot z rejestru nie padł w źródle' };
   }
-  // „Nikogo poza nim” albo „niczego, co…” nie przeczy widzeniu kogokolwiek.
+  // „Nikogo poza nim”, „niczego, co…” albo „żadnych ważnych spotkań” nie przeczą całej kategorii.
+  // Przy konkretnej osobie zawężenie musi stać w samym cytacie.
   if (
     ctx.origin.kind === 'testimony' &&
     polarity === 'denied' &&
-    object === ANYONE &&
-    narrowedNegation(quote, sourceSentenceOf(anchored.text, ctx.source) ?? anchored.text)
+    ((object === ANYONE && narrowedNegation(quote, sourceSentenceOf(anchored.text, ctx.source) ?? anchored.text)) ||
+      (!!object && object !== ANYONE && PERSON_OBJECT.has(basePredicate) && narrowedNegation(quote, quote)))
   ) {
-    return { reason: 'zawężone przeczenie („nikogo poza…", „niczego, co…")' };
+    return { reason: 'zawężone przeczenie („nikogo poza…", „żadnych ważnych…")' };
+  }
+  // „Nie widziałem powodu, aby…”, „nie sądzę, żeby…” — przeczenie zdania nadrzędnego nie przeczy treści faktu.
+  if (
+    ctx.origin.kind === 'testimony' &&
+    polarity === 'denied' &&
+    basePredicate !== 'knowledge' &&
+    basePredicate !== 'sighting' &&
+    negationOutsideComplement(quote)
+  ) {
+    return { reason: 'przeczenie w zdaniu nadrzędnym („nie sądzę, żeby…")' };
   }
 
   const verb =
@@ -427,9 +438,21 @@ export function normalizeRawFact(
     from = undefined;
     to = undefined;
   }
-  // Zaprzeczenie bez godziny w zdaniu „między X a Y” / „od X do Y” dostaje ten przedział.
-  if (ctx.origin.kind === 'testimony' && polarity === 'denied' && from === undefined && to === undefined) {
-    const range = sentenceRange(sourceSentenceOf(quote, ctx.source) ?? quote, ctx.caseData);
+  // Przedział „od X do Y” / „między X a Y” ze zdania, a gdy zdanie nie podaje godziny — z pytania.
+  // Dostaje go zaprzeczenie bez godziny i fakt, któremu model podał tylko jeden koniec tego przedziału.
+  // Koniec podany w zdaniu („do północy”) wygrywa też z końcem badanego okresu wpisanym przez model.
+  const toPeriodEnd = toBound !== undefined && at === undefined && to === toBound;
+  if (ctx.origin.kind === 'testimony' && !moment && (from === undefined || to === undefined || toPeriodEnd)) {
+    const given = from ?? (toPeriodEnd ? undefined : to);
+    const ranges = [
+      sentenceRange(sourceSentenceOf(quote, ctx.source) ?? quote, ctx.caseData),
+      sentenceClocks.length === 0 && ctx.question ? sentenceRange(ctx.question, ctx.caseData) : null,
+    ];
+    const range = ranges.find(
+      (r) =>
+        !!r &&
+        (given === undefined ? polarity === 'denied' : r.from % 720 === given % 720 || r.to % 720 === given % 720)
+    );
     if (range) {
       from = range.from;
       to = range.to;
@@ -599,16 +622,20 @@ function insideOwnReportedClause(quote: string, sentence: string): boolean {
   return words.some((w) => OWN_PAST.test(w));
 }
 
+/** Słowo „godzina” między przyimkiem a godziną: „od godziny 19:00”, „między godz. 20 a 21”. */
+const HOUR_WORD = '(?:godz(?:\\.|in[aąy])?\\s*)?';
+const RANGE_OPEN = new RegExp(`(?:^|[^a-ząćęłńóśźż])(od|między|pomiędzy)\\s+${HOUR_WORD}$`);
+const RANGE_CLOSE = new RegExp(`^\\s*(do|a)\\s+${HOUR_WORD}$`);
+
 /** Przedział „między X a Y” / „od X do Y” ze zdania, na osi sprawy. */
 function sentenceRange(sentence: string, caseData: CaseData): { from: number; to: number } | null {
   const marks = clockMentions(sentence);
   if (marks.length !== 2) return null;
   const lower = sentence.toLowerCase();
-  const head = lower.slice(Math.max(0, marks[0].index - 10), marks[0].index);
-  const mid = lower.slice(marks[0].end, marks[1].index);
-  const between = /(?:między|pomiędzy)\s*$/.test(head) && /^\s*a\s*$/.test(mid);
-  const fromTo = /od\s*$/.test(head) && /^\s*do\s*$/.test(mid);
-  if (!between && !fromTo) return null;
+  const head = RANGE_OPEN.exec(lower.slice(Math.max(0, marks[0].index - 25), marks[0].index));
+  const mid = RANGE_CLOSE.exec(lower.slice(marks[0].end, marks[1].index));
+  // „od” łączy się z „do”, a „między” z „a”.
+  if (!head || !mid || (head[1] === 'od') !== (mid[1] === 'do')) return null;
   const axis = timeAxis(caseData);
   const onIt = (m: number) => {
     const later = m < 720 ? m + 720 : m;
@@ -825,6 +852,12 @@ export function normalizeRawFacts(raw: unknown, ctx: RawFactContext, limit: numb
     else console.warn(`[facts] odrzucono fakt (${result.reason}):`, typeof r?.quote === 'string' ? r.quote : r);
   });
   return out;
+}
+
+/** Wspólny klucz wariantów jednego spotkania z dowodu: kontaktu i zauważenia tej samej osoby. */
+export function encounterKey(factId: string): string {
+  const m = /^(.*)~(?:meet|saw)~([^~]+)$/.exec(factId);
+  return m ? `${m[1]}~${m[2]}` : factId;
 }
 
 /** Spotkanie z jednego dowodu: dwie osoby w tym samym miejscu i chwili. */

@@ -172,7 +172,7 @@ export function computePresetPositions(
 }
 
 /** Rozpychanie kolizji; półosie elipsy (150/84 px) mieszczą etykietę pod węzłem. */
-export function resolveCollisions(
+function resolveCollisions(
   positions: Record<string, { x: number; y: number }>,
   nodes: TestimonyNode[],
   caseData: CaseData

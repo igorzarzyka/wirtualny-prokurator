@@ -6,7 +6,7 @@ import { mentionsPerson, type MentionablePerson } from './personMentions';
 import { contentTokens } from './textLabels';
 
 /** Czy tekst to sama nazwa osoby. */
-export function isBarePersonName(text: string, setting: CaseSetting): boolean {
+function isBarePersonName(text: string, setting: CaseSetting): boolean {
   const tokens = contentTokens(text ?? '', 4);
   if (tokens.size === 0) return false;
   for (const t of tokens) {

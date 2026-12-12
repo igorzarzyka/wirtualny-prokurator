@@ -836,7 +836,7 @@ export interface AccusedDecision {
 }
 
 /** Gdy model nikogo nie wskazał, a do czynu przyznała się dokładnie jedna osoba, wskazaniem jest ta osoba. */
-export function decideAccused(
+function decideAccused(
   modelAccused: SuspectId | null,
   admissions: NonNullable<VerdictReasoning['admissions']>
 ): AccusedDecision {
@@ -866,7 +866,7 @@ function justificationWithAdmissions(
     const act = own.find((a) => a.scope !== 'element');
     const quote = (act ?? own[0])?.statement ?? '';
     const verb = suspect?.gender === 'F' ? 'przyznała' : 'przyznał';
-    const head = `${suspect?.fullName ?? decision.accusedId} ${verb} się ${act ? 'do czynu' : 'do elementu czynu'}: „${quote}".`;
+    const head = `${suspect?.fullName ?? decision.accusedId} ${verb} się ${act ? 'do czynu' : 'do elementu czynu'}: „${quote}”.`;
     const tail = parseFailed
       ? 'Pełna analiza modelu była niedostępna — wskazanie wynika z reguły: przyznanie się jednej osoby, potwierdzone dosłownym cytatem w protokole.'
       : `Model nie wskazał sprawcy mimo tego przyznania — wskazanie wynika z reguły silnika. ${base}`;
@@ -990,7 +990,7 @@ function settleMotive(
     }
     const who = nameOf(caseData, conflict.origin.speakerId);
     return {
-      motive: `${endWithDot(text)} Podstawa w protokole (${who}): „${cleanQuote(conflict.quote)}".`,
+      motive: `${endWithDot(text)} Podstawa w protokole (${who}): „${cleanQuote(conflict.quote)}”.`,
       motiveSource: 'inferred' as const,
     };
   };
@@ -1004,7 +1004,7 @@ function settleMotive(
   if (own.length === 0) return inferred(model);
   const suspect = caseData.suspects.find((s) => s.id === accusedId);
   const f = suspect?.gender === 'F';
-  const quoted = own.map((q) => `„${q}"`).join('; ');
+  const quoted = own.map((q) => `„${q}”`).join('; ');
   return {
     motive: `${suspect?.fullName ?? accusedId} ${f ? 'sama wskazała' : 'sam wskazał'} powód: ${quoted}.`,
     motiveSource: 'own_words',
@@ -1041,8 +1041,8 @@ function mergeRetractions(
           ? `Dowód ${inQuotes(ev.label)} przeczy temu twierdzeniu`
           : 'Twierdzenie obalone materiałem sprawy'
         : ev
-          ? `Po okazaniu dowodu ${inQuotes(ev.label)} ${f ? 'przyznała' : 'przyznał'}: „${quote}"`
-          : `${f ? 'Sama przyznała' : 'Sam przyznał'}: „${quote}"`,
+          ? `Po okazaniu dowodu ${inQuotes(ev.label)} ${f ? 'przyznała' : 'przyznał'}: „${quote}”`
+          : `${f ? 'Sama przyznała' : 'Sam przyznał'}: „${quote}”`,
       evidenceId: ev ? ev.id : '',
       relevance: r.relevance ?? 'side',
       source: 'engine' as const,
@@ -1063,7 +1063,7 @@ function plannedNote(
   if (!planned) return '';
   const suspect = caseData.suspects.find((s) => s.id === accusedId);
   const f = suspect?.gender === 'F';
-  return `${suspect?.fullName ?? accusedId} ${f ? 'sama opisała' : 'sam opisał'} przygotowanie czynu: „${cleanQuote(planned.quote)}" — to przesądza o zamiarze.`;
+  return `${suspect?.fullName ?? accusedId} ${f ? 'sama opisała' : 'sam opisał'} przygotowanie czynu: „${cleanQuote(planned.quote)}” — to przesądza o zamiarze.`;
 }
 
 const INTENTLESS_CHARGE = 'Art. 155 KK — Nieumyślne spowodowanie śmierci';
@@ -1085,8 +1085,8 @@ function withoutIntentCharge(
   const quote = cleanQuote(noIntent.quote);
   return {
     charge: INTENTLESS_CHARGE,
-    rationale: `${suspect?.fullName ?? accusedId} ${f ? 'zeznała' : 'zeznał'}, że nie ${f ? 'chciała' : 'chciał'} skutku: „${quote}". Materiał nie wskazuje zamiaru pozbawienia życia ani przygotowania czynu, więc przyjęto art. 155 KK; gdyby zamiar obejmował ciężkie obrażenia — właściwy byłby art. 156 §3 KK.`,
-    review: `Model zaproponował kwalifikację „${charge}" mimo opisu braku zamiaru („${quote}") — przyjęto art. 155 KK; kwalifikacja wymaga weryfikacji przez prokuratora (art. 155 KK albo art. 156 §3 KK).`,
+    rationale: `${suspect?.fullName ?? accusedId} ${f ? 'zeznała' : 'zeznał'}, że nie ${f ? 'chciała' : 'chciał'} skutku: „${quote}”. Materiał nie wskazuje zamiaru pozbawienia życia ani przygotowania czynu, więc przyjęto art. 155 KK; gdyby zamiar obejmował ciężkie obrażenia — właściwy byłby art. 156 §3 KK.`,
+    review: `Model zaproponował kwalifikację „${charge}” mimo opisu braku zamiaru („${quote}”) — przyjęto art. 155 KK; kwalifikacja wymaga weryfikacji przez prokuratora (art. 155 KK albo art. 156 §3 KK).`,
     legalBasis: (basis) =>
       [
         INTENTLESS_CHARGE,
@@ -1115,7 +1115,7 @@ function affectNote(
     : 'art. 148 §4 KK albo art. 156 §3 KK';
   return `Uwaga: w zeznaniach padły okoliczności wskazujące na nagłe wzburzenie albo brak zamiaru (${relevant
     .slice(0, 2)
-    .map((c) => `„${cleanQuote(c.quote)}"`)
+    .map((c) => `„${cleanQuote(c.quote)}”`)
     .join('; ')}) — przed przyjęciem art. 148 §1 KK należy rozważyć ${consider}.`;
 }
 

@@ -27,7 +27,7 @@ export function humanizeRefs(text: string, caseData: CaseData): string {
     const group = new RegExp(`\\s*[(\\[]\\s*((?:${idAlt})(?:\\s*[,;/]\\s*(?:${idAlt}))*)\\s*[)\\]]`, 'gi');
     out = out.replace(group, (_m: string, ids: string, offset: number, whole: string) => {
       const labels = ids.split(/\s*[,;/]\s*/).map((id) => labelOf.get(id.toLowerCase()) ?? id);
-      return alreadyNamed(labels, whole, offset) ? '' : ` (${labels.map((l) => `„${l}"`).join(', ')})`;
+      return alreadyNamed(labels, whole, offset) ? '' : ` (${labels.map((l) => `„${l}”`).join(', ')})`;
     });
     // 2. Identyfikator w zdaniu.
     out = out.replace(

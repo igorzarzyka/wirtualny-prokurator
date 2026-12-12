@@ -106,7 +106,7 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, existingCodes = [], o
     // Dwie sprawy z tym samym kodem byłyby nie do odróżnienia na liście, więc blokujemy zapis.
     const code = typeof candidate.caseCode === 'string' ? candidate.caseCode.trim() : '';
     if (code && existingCodes.some((c) => c.trim() === code)) {
-      validationErrors.push(`Sygnatura „${code}" jest już użyta w innej sprawie — nadaj inną.`);
+      validationErrors.push(`Sygnatura „${code}” jest już użyta w innej sprawie — nadaj inną.`);
     }
     if (validationErrors.length > 0) {
       setErrors(validationErrors);
@@ -601,8 +601,8 @@ export const CaseEditor: React.FC<Props> = ({ initialCase, existingCodes = [], o
                   </div>
                   {(s.gender === 'M' || s.gender === 'F') && genderConflict(s.fullName, s.gender) && (
                     <p className="text-[11.5px] text-amber-400 leading-snug">
-                      Wybrana płeć nie pasuje do formy imienia lub nazwiska („{s.fullName}"). Sprawdź — od płci zależy
-                      odmiana w raporcie („Wobec…"), zwrot „Pan/Pani" i formy „byłem/byłam" w symulacji.
+                      Wybrana płeć nie pasuje do formy imienia lub nazwiska („{s.fullName}”). Sprawdź — od płci zależy
+                      odmiana w raporcie („Wobec…”), zwrot „Pan/Pani” i formy „byłem/byłam” w symulacji.
                     </p>
                   )}
                   <Area

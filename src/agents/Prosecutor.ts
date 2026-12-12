@@ -368,7 +368,7 @@ export function unsourcedQuote(text: string, ctx: ProsecutorQuestionContext): st
 }
 
 /** Zasady pytania wspólne dla wszystkich promptów prokuratora. */
-export const QUESTION_DISCIPLINE = `- Pytaj o to, co świadek WIDZIAŁ, SŁYSZAŁ, ZROBIŁ albo WIE z własnej obserwacji — NIE o jego domysły,
+const QUESTION_DISCIPLINE = `- Pytaj o to, co świadek WIDZIAŁ, SŁYSZAŁ, ZROBIŁ albo WIE z własnej obserwacji — NIE o jego domysły,
   przypuszczenia ani opinie o innych osobach.
 - Opieraj pytanie WYŁĄCZNIE na tym, co padło w protokole albo jest w materiale sprawy — nie na własnych
   przypuszczeniach.

@@ -19,7 +19,7 @@ const PAIRS: Record<string, string> = {
 /** Tekst w polskim cudzysłowie; cudzysłów wewnętrzny zamieniamy na «…». */
 export function inQuotes(text: string): string {
   const inner = (text ?? '').trim().replace(/[„“"]([^„“”"]*)[”"]/g, '«$1»');
-  return `„${inner}"`;
+  return `„${inner}”`;
 }
 
 /** Kto wypowiedział cytat: najpierw dosłowne wystąpienie, potem przybliżone (większość słów). */

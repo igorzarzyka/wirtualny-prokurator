@@ -111,6 +111,8 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [currentPhase, setCurrentPhase] = useState<InterrogationPhase>('pouczenie');
   const [verdict, setVerdict] = useState<string | null>(null);
+  // Okno werdyktu zamyka się osobno — zdanie rozstrzygnięcia zostaje dla raportu.
+  const [verdictOpen, setVerdictOpen] = useState(false);
   // Rozumowanie prokuratora z werdyktu.
   const [verdictReasoning, setVerdictReasoning] = useState<VerdictReasoning | null>(null);
   const [isGeneratingReasoning, setIsGeneratingReasoning] = useState(false);
@@ -421,6 +423,7 @@ export default function App() {
           await sleep(1500);
           if (!cancelRef.current) {
             setVerdict(response.verdict);
+            setVerdictOpen(true);
             // Uzasadnienie werdyktu powstaje w tle; okno pokazuje ładowanie.
             setIsGeneratingReasoning(true);
             let reasoning: VerdictReasoning | null = null;
@@ -714,6 +717,7 @@ export default function App() {
     retractionsRef.current = [];
     setCurrentPhase('pouczenie');
     setVerdict(null);
+    setVerdictOpen(false);
     setErrorMsg(null);
     setFocusedNodeId(null);
     // Pierwsza osoba ze sprawy, a nie stałe „S1”.
@@ -943,13 +947,14 @@ export default function App() {
         </main>
 
         <VerdictModal
+          open={verdictOpen}
           verdict={verdict}
           verdictReasoning={verdictReasoning}
           isGeneratingReasoning={isGeneratingReasoning}
           caseData={caseData}
           isDebug={isDebug}
           onOpenReport={() => {
-            setVerdict(null);
+            setVerdictOpen(false);
             setStep('summary');
           }}
           onPrint={() => setPrintView(true)}

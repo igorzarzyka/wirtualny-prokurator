@@ -79,7 +79,7 @@ function crimeDay(caseData: CaseData): { day: number; month: number; weekday: nu
 }
 
 /** Wzmianki o czasie w zdaniu: badany okres czy inny. */
-export function temporalMentions(sentence: string, caseData: CaseData): TemporalMention[] {
+function temporalMentions(sentence: string, caseData: CaseData): TemporalMention[] {
   const text = sentence ?? '';
   const lower = text.toLowerCase();
   const axis = timeAxis(caseData);

@@ -308,19 +308,25 @@ async function extractEvidenceFacts(caseData: CaseData): Promise<EvidenceFactsRe
   });
   if (!registryRaw || !Array.isArray(registryRaw.places)) return unavailable;
   const registry = normalizeRegistry(registryRaw, caseData);
-  const batches = chunks(caseData.keyEvidence ?? [], EVIDENCE_PER_CALL);
-  const parts = await Promise.all(
-    batches.map(async (batch) => {
-      const p = buildFactsPrompt(caseData, registry, batch);
-      const raw = await callLLMJson<UntrustedJson>(p.system, p.user, 0, FACTS_MAX_TOKENS, MODEL_REASONING, null, {
-        timeoutMs: EXTRACTION_TIMEOUT_MS,
-      }).catch((e) => {
-        console.warn(`[EvidenceFacts] fakty dowodów ${batch.map((e2) => e2.id).join(', ')} nieudane:`, e);
-        return null;
-      });
-      return raw && Array.isArray(raw.facts) ? (raw.facts as unknown[]) : null;
-    })
-  );
+  const readBatch = async (batch: Evidence[]): Promise<unknown[] | null> => {
+    const p = buildFactsPrompt(caseData, registry, batch);
+    const raw = await callLLMJson<UntrustedJson>(p.system, p.user, 0, FACTS_MAX_TOKENS, MODEL_REASONING, null, {
+      timeoutMs: EXTRACTION_TIMEOUT_MS,
+    }).catch((e) => {
+      console.warn(`[EvidenceFacts] fakty dowodów ${batch.map((e2) => e2.id).join(', ')} nieudane:`, e);
+      return null;
+    });
+    return raw && Array.isArray(raw.facts) ? (raw.facts as unknown[]) : null;
+  };
+  // Nieudaną porcję czytamy jeszcze raz po jednym dowodzie — krótsza odpowiedź rzadziej się urywa.
+  const parts = (
+    await Promise.all(
+      chunks(caseData.keyEvidence ?? [], EVIDENCE_PER_CALL).map(async (batch) => {
+        const whole = await readBatch(batch);
+        return whole || batch.length === 1 ? [whole] : Promise.all(batch.map((e) => readBatch([e])));
+      })
+    )
+  ).flat();
   const complete = parts.every((part) => part !== null);
   let rawFacts = parts.flatMap((part) => part ?? []);
   // Godzina z opisu dowodu bez faktu oznacza pominięty fakt, więc dopytujemy jeszcze raz.

@@ -146,7 +146,7 @@ function migrateGender(s: CaseData['suspects'][number], notes: string[]): CaseDa
   if (!signal || signal.strength !== 'strong' || signal.gender === s.gender) return s;
   const label = signal.gender === 'F' ? 'kobieta' : 'mężczyzna';
   notes.push(
-    `${s.id} ${s.fullName}: płeć poprawiona na „${label}" — zapisana nie pasowała do imienia i nazwiska. Sprawdź w edytorze.`
+    `${s.id} ${s.fullName}: płeć poprawiona na „${label}” — zapisana nie pasowała do imienia i nazwiska. Sprawdź w edytorze.`
   );
   return { ...s, gender: signal.gender };
 }

@@ -181,6 +181,26 @@ export function narrowedNegation(quote: string, sentence: string): boolean {
   return candidates.length > 0 && candidates.every((i) => narrowed(tokens, i));
 }
 
+/** Spójniki zdania dopełnieniowego: „że”, „żeby”, „aby”, „by”, „iż”. */
+const COMPLEMENT = new Set(['że', 'żeby', 'ażeby', 'aby', 'by', 'iż']);
+/** Słowa przeczenia. */
+const NEGATION_WORDS = new Set(['nie', 'ani', 'nigdy']);
+
+/**
+ * Czy przeczenie stoi tylko w członie tuż przed zdaniem „że/żeby/aby…”, którym cytat się kończy.
+ * „Nie widziałem powodu, aby nasze relacje były złe” nie przeczy samym relacjom.
+ */
+export function negationOutsideComplement(quote: string): boolean {
+  const tokens = tokensOf(quote);
+  const start = tokens.findIndex((t, i) => i > 0 && COMPLEMENT.has(t.word) && tokens[i - 1].clause !== t.clause);
+  if (start < 0) return false;
+  const clause = tokens[start].clause;
+  if (tokens.some((t) => t.clause > clause)) return false;
+  const negations = tokens.filter((t) => NEGATION_WORDS.has(t.word));
+  if (negations.length === 0 || negations.some((t) => t.clause >= clause)) return false;
+  return negations.some((t) => t.clause === tokens[start - 1].clause);
+}
+
 /** Formy „być” w 1. osobie czasu przeszłego. */
 const OWN_BE = new Set(['byłem', 'byłam', 'byliśmy', 'byłyśmy']);
 /** Przysłówki miejsca zastępujące nazwę. */

@@ -22,8 +22,8 @@ describe('splitQuotes — cytaty parami znaków, otwarcie wyznacza zamknięcie',
 
 describe('inQuotes i zagnieżdżone cudzysłowy', () => {
   it('nazwa z cudzysłowem w środku dostaje «…» wewnątrz, bez podwójnego zamknięcia', () => {
-    expect(inQuotes('Wydruk z kasy kawiarni „Ziarno"')).toBe('„Wydruk z kasy kawiarni «Ziarno»"');
-    expect(inQuotes('Nagranie z kamery')).toBe('„Nagranie z kamery"');
+    expect(inQuotes('Wydruk z kasy kawiarni „Ziarno"')).toBe('„Wydruk z kasy kawiarni «Ziarno»”');
+    expect(inQuotes('Nagranie z kamery')).toBe('„Nagranie z kamery”');
   });
 
   it('zagnieżdżony polski cytat jest jednym cytatem', () => {

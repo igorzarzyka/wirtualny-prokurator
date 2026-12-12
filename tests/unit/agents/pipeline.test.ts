@@ -831,7 +831,7 @@ describe('ensureEvidencePresented — pytanie z przypisanym dowodem zawsze go ok
   it('dopisuje nazwę i godzinę dowodu, gdy pytanie go nie wymienia', () => {
     // Okazanie dowodu musi być w treści pytania.
     const out = ensureEvidencePresented('Panie Testowy, gdzie Pan był wieczorem?', evidence);
-    expect(out).toContain('„Nagranie z kamery"');
+    expect(out).toContain('„Nagranie z kamery”');
     expect(out).toContain('21:35');
   });
 
@@ -936,7 +936,7 @@ describe('powrót do odpowiedzi wymijającej — raz na pierwotne pytanie', () =
     const messages = [q1, a1, q2, a2];
     expect(openThreads(messages, baseCaseData()).filter((t) => t.kind === 'evasive')).toEqual([]);
     expect(evasiveFallback(messages, a2.id)).toBe(
-      'wracam do pytania: „z kim Pan rozmawiał o 19:10?". Proszę odpowiedzieć na nie wprost.'
+      'wracam do pytania: „z kim Pan rozmawiał o 19:10?”. Proszę odpowiedzieć na nie wprost.'
     );
   });
 

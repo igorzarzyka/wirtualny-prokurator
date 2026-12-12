@@ -25,13 +25,13 @@ describe('humanizeRefs — w prozie nie zostaje żaden identyfikator', () => {
 
   it('zamienia nawias na nazwę, gdy nazwy przed nim nie było', () => {
     const text = 'Laptop znaleziono w jego samochodzie (ev-skradziony-laptop-ofiary-4).';
-    expect(humanizeRefs(text, caseData)).toBe('Laptop znaleziono w jego samochodzie („Skradziony laptop ofiary").');
+    expect(humanizeRefs(text, caseData)).toBe('Laptop znaleziono w jego samochodzie („Skradziony laptop ofiary”).');
   });
 
   it('zamienia goły identyfikator i listę identyfikatorów', () => {
-    expect(humanizeRefs('Wskazuje na to ev-1.', caseData)).toBe('Wskazuje na to „Log kart dostępu".');
+    expect(humanizeRefs('Wskazuje na to ev-1.', caseData)).toBe('Wskazuje na to „Log kart dostępu”.');
     expect(humanizeRefs('Dwa dowody [ev-1, ev-skradziony-laptop-ofiary-4] go obciążają.', caseData)).toBe(
-      'Dwa dowody („Log kart dostępu", „Skradziony laptop ofiary") go obciążają.'
+      'Dwa dowody („Log kart dostępu”, „Skradziony laptop ofiary”) go obciążają.'
     );
   });
 

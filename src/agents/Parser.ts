@@ -39,7 +39,7 @@ function claimPriority(c: Fact): number {
 const MOTIVE_KINDS: readonly MotiveKind[] = ['conflict', 'reason'];
 
 /** Fakty z odpowiedzi, sprawdzone w `factNormalize.ts`. */
-export function normalizeClaims(raw: unknown, ctx: ParseContext): Fact[] {
+function normalizeClaims(raw: unknown, ctx: ParseContext): Fact[] {
   if (!ctx.facts) return [];
   const { answerText, suspectId, caseData, lastQuestion } = ctx;
   const claims = normalizeRawFacts(
@@ -199,7 +199,7 @@ function admissionsFromClaims(claims: Fact[], ctx: ParseContext): AdmissionFindi
 }
 
 /** Cytat o okolicznościach ataku musi stać blisko opisu ataku. */
-export function mannerNearAct(violence: Fact, claims: Fact[], answerText: string): boolean {
+function mannerNearAct(violence: Fact, claims: Fact[], answerText: string): boolean {
   const vi = sentenceIndexOf(violence.quote, answerText);
   const mi = sentenceIndexOf(violence.mannerQuote ?? '', answerText);
   if (vi < 0 || mi < 0 || Math.abs(vi - mi) > 2) return false;
@@ -515,7 +515,7 @@ const OWN_DENIAL =
   /(?<![a-ząćęłńóśźż])nie\s+(?:[a-ząćęłńóśźż]+\s+){0,2}?[a-ząćęłńóśźż]+(?:łem|łam|liśmy|łyśmy)(?![a-ząćęłńóśźż])/i;
 
 /** Zdania odpowiedzi (co najmniej trzy słowa), z których nie powstał fakt. */
-export function uncoveredSentences(answerText: string, claims: Fact[]): string[] {
+function uncoveredSentences(answerText: string, claims: Fact[]): string[] {
   const covered = new Set(claims.map((c) => sentenceIndexOf(c.quote, answerText)).filter((i) => i >= 0));
   return sentencesOf(answerText).filter((s, i) => !covered.has(i) && s.trim().split(/\s+/).length >= 3);
 }

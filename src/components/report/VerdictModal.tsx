@@ -5,6 +5,7 @@ import type { CaseData, VerdictReasoning } from '../../types';
 import { VerdictSections } from './VerdictSections';
 
 interface VerdictModalProps {
+  open: boolean;
   verdict: string | null;
   verdictReasoning: VerdictReasoning | null;
   isGeneratingReasoning: boolean;
@@ -15,6 +16,7 @@ interface VerdictModalProps {
 }
 
 export function VerdictModal({
+  open,
   verdict,
   verdictReasoning,
   isGeneratingReasoning,
@@ -25,7 +27,7 @@ export function VerdictModal({
 }: VerdictModalProps) {
   return (
     <AnimatePresence>
-      {verdict && (
+      {open && (
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}

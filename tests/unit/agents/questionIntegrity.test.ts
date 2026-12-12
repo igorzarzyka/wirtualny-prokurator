@@ -241,7 +241,7 @@ describe('wątek odpowiedzi wymijającej', () => {
       m('q2', 'prosecutor', 'S1', 'Panie Pierwszy, gdzie był Pan o 22:40?'),
     ];
     expect(evasiveFallback(messages, 'a1')).toBe(
-      'wracam do pytania: „o czym rozmawiał Pan z prezesem przez telefon o 18:05?". Proszę odpowiedzieć na nie wprost.'
+      'wracam do pytania: „o czym rozmawiał Pan z prezesem przez telefon o 18:05?”. Proszę odpowiedzieć na nie wprost.'
     );
   });
 });

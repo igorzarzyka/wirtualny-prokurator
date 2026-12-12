@@ -59,7 +59,7 @@ function backupRawContent(raw: string): string | null {
 /** Komunikat o nieudanym odczycie, z informacją o kopii. */
 function corruptedMessage(backupKey: string | null): string {
   const where = backupKey
-    ? `Kopia poprzedniej zawartości leży w pamięci przeglądarki pod kluczem „${backupKey}".`
+    ? `Kopia poprzedniej zawartości leży w pamięci przeglądarki pod kluczem „${backupKey}”.`
     : 'Nie udało się zrobić kopii zapasowej, ale oryginalny wpis NIE został skasowany.';
   return `Zapis własnych spraw jest uszkodzony i nie dało się go odczytać. ${where}`;
 }

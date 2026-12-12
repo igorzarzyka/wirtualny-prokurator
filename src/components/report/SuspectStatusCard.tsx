@@ -77,10 +77,10 @@ export function SuspectStatusCard({ assessment: a, caseData, tally, suspectName 
           {a.contradictions.map((c, i) => (
             <p key={i} className="text-[12px] text-slate-400 leading-snug">
               <span className="text-slate-300 font-bold">{c.label}</span>
-              {c.said && <span className="italic"> — „{c.said}"</span>}
+              {c.said && <span className="italic"> — „{c.said}”</span>}
               {c.basis && <span> {c.basis}</span>}
               {(c.more ?? []).length > 0 && (
-                <span className="text-slate-500"> Także: {(c.more ?? []).map((q) => `„${q}"`).join(', ')}.</span>
+                <span className="text-slate-500"> Także: {(c.more ?? []).map((q) => `„${q}”`).join(', ')}.</span>
               )}
             </p>
           ))}
@@ -98,7 +98,7 @@ export function SuspectStatusCard({ assessment: a, caseData, tally, suspectName 
               <p key={c.id} className="text-[12px] text-slate-400 leading-snug">
                 {/* Etykieta nazywa sporną kwestię. */}
                 <span className="text-slate-300 font-bold">{contradictionLabel(c, caseData)}</span> —{' '}
-                {suspectName(mine.suspectId)}: „{mine.text}"; {suspectName(other.suspectId)}: „{other.text}".
+                {suspectName(mine.suspectId)}: „{mine.text}”; {suspectName(other.suspectId)}: „{other.text}”.
               </p>
             );
           })}

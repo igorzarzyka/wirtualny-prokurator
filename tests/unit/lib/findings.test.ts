@@ -2501,4 +2501,76 @@ describe('consolidateLies — jedna fałszywa wersja to jedna pozycja', () => {
     ]);
     expect(merged).toHaveLength(2);
   });
+
+  it('zaprzeczenie spotkania i zauważenia obalone tym samym spotkaniem z zapisu to jedna pozycja', () => {
+    const merged = consolidateLies([
+      lie('c1', 'ev:e1#0~meet~victim', 'nie widziałem się z nią tamtego dnia', 'nagranie: oboje przy furtce o 17:05'),
+      lie('c2', 'ev:e1#0~saw~victim', 'w ogóle jej nie spotkałem', 'nagranie: oboje przy furtce o 17:05'),
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].more).toEqual(['w ogóle jej nie spotkałem']);
+    expect(merged[0].factIds).toEqual(['c1', 'ev:e1#0~meet~victim', 'c2', 'ev:e1#0~saw~victim']);
+  });
+
+  it('spotkania z różnymi osobami w jednym zapisie zostają osobnymi pozycjami', () => {
+    const merged = consolidateLies([
+      lie('c1', 'ev:e1#0~meet~victim', 'nie widziałem się z nią tamtego dnia', 'nagranie: oboje przy furtce o 17:05'),
+      lie('c2', 'ev:e1#0~saw~S1', 'jego tam nie było', 'nagranie: obaj przy furtce o 17:05'),
+    ]);
+    expect(merged).toHaveLength(2);
+  });
+});
+
+describe('zmiana wersji o rzeczy wymaga jej nazwania w obu wypowiedziach', () => {
+  it('zaprzeczenie rozmowy o sprawach firmy i „zwykła rozmowa” bez nazwy tych spraw to nie zmiana wersji', () => {
+    const f = run([
+      claim(
+        'S2',
+        {
+          predicate: 'knowledge',
+          object: 'other:sprawy firmy',
+          polarity: 'denied',
+          quote: 'Nie było mowy o sprawach firmy',
+        },
+        1
+      ),
+      claim(
+        'S2',
+        {
+          predicate: 'knowledge',
+          object: 'other:sprawy firmy',
+          polarity: 'affirmed',
+          quote: 'To była zwykła rozmowa przy kolacji',
+        },
+        2
+      ),
+    ]);
+    expect(f.lies.filter((l) => l.kind === 'internal')).toHaveLength(0);
+  });
+
+  it('wiedza zaprzeczona i potwierdzona z nazwą rzeczy w obu wypowiedziach to zmiana wersji', () => {
+    const f = run([
+      claim(
+        'S2',
+        {
+          predicate: 'knowledge',
+          object: 'other:długi wspólnika',
+          polarity: 'denied',
+          quote: 'Nic nie wiedziałem o długach wspólnika',
+        },
+        1
+      ),
+      claim(
+        'S2',
+        {
+          predicate: 'knowledge',
+          object: 'other:długi wspólnika',
+          polarity: 'affirmed',
+          quote: 'O długach wspólnika wiedziałem od dawna',
+        },
+        2
+      ),
+    ]);
+    expect(f.lies.filter((l) => l.kind === 'internal')).toHaveLength(1);
+  });
 });

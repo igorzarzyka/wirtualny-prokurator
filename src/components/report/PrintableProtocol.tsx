@@ -231,7 +231,7 @@ export function PrintableProtocol({
                   <span className="font-bold">{c.label}</span> — {c.suspectIds.map(suspectName).join(', ')}: {c.said}.{' '}
                   <span className="text-slate-600">{c.basis}</span>
                   {(c.more ?? []).length > 0 && (
-                    <span className="text-slate-500"> Także: {(c.more ?? []).map((q) => `„${q}"`).join(', ')}.</span>
+                    <span className="text-slate-500"> Także: {(c.more ?? []).map((q) => `„${q}”`).join(', ')}.</span>
                   )}
                 </li>
               ))}

@@ -1,7 +1,7 @@
 /** Gramatyka cytatu: kierunek ruchu, zawężone przeczenia, zaprzeczony pobyt. */
 
 import { describe, expect, it } from 'vitest';
-import { deniesOwnStay, narrowedNegation, settleMove } from '../../../src/lib/quoteGrammar';
+import { deniesOwnStay, narrowedNegation, negationOutsideComplement, settleMove } from '../../../src/lib/quoteGrammar';
 
 const LIBRARY = [['biblioteka']];
 const FLAT = [['mieszkanie']];
@@ -98,5 +98,22 @@ describe('deniesOwnStay — „nie byłem w X” to zaprzeczony pobyt', () => {
     expect(deniesOwnStay('nie byłem w stanie nic zobaczyć', LIBRARY)).toBe(false);
     expect(deniesOwnStay('nie byłem w bibliotece, więc nic nie widziałem', LIBRARY)).toBe(false);
     expect(deniesOwnStay('nie było tam nikogo', LIBRARY)).toBe(false);
+  });
+});
+
+describe('negationOutsideComplement — przeczenie tylko w zdaniu nadrzędnym', () => {
+  it('„nie widziałem powodu, aby…” i „nie sądzę, żeby…” nie przeczą treści zdania podrzędnego', () => {
+    expect(negationOutsideComplement('nie widziałem powodu, aby nasze relacje były nacechowane agresją')).toBe(true);
+    expect(negationOutsideComplement('Nie sądzę, żeby tam był')).toBe(true);
+  });
+
+  it('przeczenie w zdaniu podrzędnym zostaje przeczeniem treści', () => {
+    expect(negationOutsideComplement('jestem pewien, że potem nie wyjeżdżałem')).toBe(false);
+    expect(negationOutsideComplement('Nie mówię, że tam nie byłem')).toBe(false);
+  });
+
+  it('„że” z dalszego członu albo cytat bez zdania podrzędnego nie zmieniają przeczenia', () => {
+    expect(negationOutsideComplement('Nie wychodziłem z domu, bo bałem się, że ktoś zauważy')).toBe(false);
+    expect(negationOutsideComplement('Nie wychodziłem z domu')).toBe(false);
   });
 });

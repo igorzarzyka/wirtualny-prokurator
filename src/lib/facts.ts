@@ -239,7 +239,7 @@ export function deathWindowSpan(caseData: CaseData, axis: TimeAxis): Span | null
 const PERSONAL_HOME = /^dom:(S[1-4]|victim)$/;
 
 /** Czy miejsce jest znane: z rejestru albo dom konkretnej osoby. */
-export function isKnownPlace(key: string | undefined, registry: CaseRegistry): boolean {
+function isKnownPlace(key: string | undefined, registry: CaseRegistry): boolean {
   if (!key) return false;
   if (PERSONAL_HOME.test(key)) return true;
   return registry.places.some((p) => p.key === key);

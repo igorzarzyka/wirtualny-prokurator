@@ -114,7 +114,7 @@ export function ChatMessage({
                 if (fromEvidence) {
                   return (
                     <span key={i} className="text-blood-200 font-semibold">
-                      „{quoted}"
+                      „{quoted}”
                     </span>
                   );
                 }
@@ -122,7 +122,7 @@ export function ChatMessage({
                 const sourceId = quoteSpeaker(quoted, messages.slice(0, messages.indexOf(m)), m.suspectId);
                 const source = caseData.suspects.find((s) => s.id === sourceId);
                 // Cytat spoza zeznań zostaje w tekście bez ramki.
-                if (!source) return <span key={i}>„{quoted}"</span>;
+                if (!source) return <span key={i}>„{quoted}”</span>;
                 return (
                   <blockquote
                     key={i}
